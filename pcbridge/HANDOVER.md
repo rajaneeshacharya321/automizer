@@ -131,7 +131,7 @@ Connector (2026-12-05): user added pcbridge as Claude's custom connector; throug
 LIVE on the user's real keyboard 2026-12-06 (user-reported, after a server restart): Ctrl+Alt+Insert turned the overlay red and Ctrl+Alt+Shift+Insert cleared it (`server.log` has a "[pcbridge hotkey] emergency stop: ..." line at start). The first supervised run was done in Real desktop mode (user-reported; its first check confirmed the real desktop). NOT yet tested: server + overlay with real tool calls; the real prompt-dim via the Copilot key with the overlay running; multi-monitor on a REAL second screen (code + headless tests only: `select_monitor`, overlay follow, mixed-DPI placement).
 
 Update 2026-12-06 (newer than the two paragraphs above where they differ):
-- Supervised run (user-reported): passes except `window_controls` on the script's own check window.
+- Supervised run (user-reported): `window_controls` FAILS on the script's own check window and the script returns early there, so its mouse and keyboard checks (move, click, typing, keys, drag, scroll) did NOT run. The other checks it reached passed.
 - `window_controls` verified on Calculator (connector chat): clicking 7, +, 8, = at the printed points gave a display of 15.
 - Approval gate verified live (user-reported): Deny blocked `fs_delete`, Approve deleted the file, `git push -h` ran after approval.
 - Known cosmetic issues in `window_controls` output: controls are indented under "Open Navigation"; child Text entries repeat their parent's label.
@@ -145,7 +145,7 @@ The user's own step is DONE (2026-12-06, user-reported from a new chat; that ses
 ## Next steps (agreed direction; user asked for 2-4 to be done in order)
 1. DONE: one-click launcher.
 2. DONE: tunnel + auth hardening, real ngrok run on pcbridge's own domain passed doctor (pcbridge has its OWN ngrok account/domain, LocalBridge keeps the user's other one; both run at once).
-3. PARTLY DONE: tunnel host, `set-host`, tunnel, `doctor` and a first run through Claude's custom connector all passed on 2026-12-05 (see Tested). DONE 2026-12-06 (user-reported): the first real supervised run in Real desktop mode; all passed except the `window_controls` check on the script's own window.
+3. PARTLY DONE: tunnel host, `set-host`, tunnel, `doctor` and a first run through Claude's custom connector all passed on 2026-12-05 (see Tested). DONE 2026-12-06 (user-reported): the first real supervised run in Real desktop mode; the `window_controls` check on the script's own window failed and the script returned early, so the mouse and keyboard checks (move, click, typing, keys, drag, scroll) did NOT run.
 4. DONE: small extras (tray items to show/forget the pinned window, `latest_screenshot_file` tool, action log viewer; see Extras under Layout).
 5. DONE: Playwright browser module, UI Automation tree. Later: phone/ADB module, Linux (X11 first), Kaggle experiments (user's late-phase idea).
 6. DONE 2026-12-06: LocalBridge parity (37 of 37 tools and options, VS Code bridge installed and live). DONE (user-reported 2026-12-06): connector slot swapped to pcbridge and a first check from a new chat passed for `fs_roots`, `get_environment` and `run_tests` (with `cwd='pcbridge'`: 130 passed; see CURRENT GOAL). Optional: open a NON-secret file in VS Code and ask `get_active_editor` once, which closes the one untested bridge path.
