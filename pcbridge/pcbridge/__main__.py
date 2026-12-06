@@ -16,6 +16,7 @@ COMMANDS = {
     "rotate-secret": "new URL secret (the old connector URL stops working)",
     "doctor": "check config, tunnel and the live server",
     "log": "show the last actions Claude took (-n 30)",
+    "scout-token": "print the token to paste into the Manga Scout extension's popup (creates it once)",
     "vscode-install": "build and install the VS Code bridge extension (editor, problems, hover/definition/references)",
 }
 
@@ -63,6 +64,9 @@ def main():
         raise SystemExit(admin.doctor(path))
     elif a.command == "log":
         admin.show_log(config.load(path), a.n)
+    elif a.command == "scout-token":
+        from .scout import load_token
+        print(load_token(config.load(path)))
     elif a.command == "vscode-install":
         from . import vscode_install
         vscode_install.run()

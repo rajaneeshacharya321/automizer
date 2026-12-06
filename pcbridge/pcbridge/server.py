@@ -58,6 +58,8 @@ def build(cfg, dry_run=False):
         raise SystemExit("The URL secret is too short for a public tunnel. Run: python -m pcbridge rotate-secret")
     if cfg.server.overlay_port == cfg.server.port:
         raise SystemExit("server.overlay_port must differ from server.port (the overlay port is never tunneled).")
+    if cfg.scout.enabled and cfg.scout.port in (cfg.server.port, cfg.server.overlay_port):
+        raise SystemExit("scout.port must differ from server.port and server.overlay_port.")
     path = f"/{cfg.server.secret}/mcp"
     mcp_app = server.streamable_http_app(
         streamable_http_path=path,
@@ -135,10 +137,16 @@ async def serve(cfg, dry_run=False):
     main = uvicorn.Server(uvicorn.Config(mcp_app, host=cfg.server.host, port=cfg.server.port, log_level="warning"))
     side = uvicorn.Server(uvicorn.Config(overlay_app(ctx), host="127.0.0.1", port=cfg.server.overlay_port,
                                          log_level="warning"))
+    servers = [main.serve(), side.serve()]
+    hub = getattr(ctx, "scout", None)
+    if hub is not None:                            # Manga Scout extension link: loopback only, its own port
+        from .scout import scout_app
+        servers.append(uvicorn.Server(uvicorn.Config(scout_app(hub), host="127.0.0.1", port=cfg.scout.port, log_level="warning")).serve())
     print(f"pcbridge up. MCP path: http://{cfg.server.host}:{cfg.server.port}/<secret>/mcp  "
-          f"(overlay ws on 127.0.0.1:{cfg.server.overlay_port})")
+          f"(overlay ws on 127.0.0.1:{cfg.server.overlay_port}"
+          + (f", Manga Scout ws on 127.0.0.1:{cfg.scout.port}" if hub is not None else "") + ")")
     try:
-        await asyncio.gather(main.serve(), side.serve())
+        await asyncio.gather(*servers)
     finally:
         if getattr(ctx, "browser", None):          # close Chromium cleanly instead of leaving it to the job object
             await ctx.browser.close()

@@ -86,7 +86,7 @@ class Safety:
     # Tools that always ask, even when a pcbridge.toml overrides safety.require_approval with a shorter list:
     # fs_add_root widens what Claude may touch, so a stale config must never switch its prompt off; the opt-in network
     # tools (git_push/pull/merge, http_request_remote) reach beyond this PC, so the connector URL alone is never enough.
-    ALWAYS_ASK = frozenset({"fs_add_root", "git_push", "git_pull", "git_merge", "http_request_remote"})
+    ALWAYS_ASK = frozenset({"fs_add_root", "git_push", "git_pull", "git_merge", "http_request_remote", "scout_explore"})
 
     async def approve(self, tool: str, summary: str) -> None:
         if tool not in self.cfg.safety.require_approval and tool not in self.ALWAYS_ASK:

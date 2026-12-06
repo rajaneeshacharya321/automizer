@@ -72,6 +72,15 @@ DEFAULTS: dict = {
         "http_allow_private": False,   # true: also allow your own network (192.168.x.x ...); this PC is never allowed
         "blocked_hosts": [],           # extra hosts refused (claude.ai / anthropic.com and your tunnel host always are)
     },
+    "scout": {                         # link to the Manga Scout Chrome extension (your real browser); needs [workspace] roots
+        "enabled": False,              # true: open a local-only websocket for the extension and register the scout_* tools
+        "port": 8767,                  # 127.0.0.1 only, never tunnel it; must differ from server.port and server.overlay_port
+        "extension_id": "",            # optional: pin the extension's id (chrome://extensions) so no other extension can connect
+        "max_zip_mb": 200,             # largest recording accepted from the extension
+        "recordings_dir": "scout_recordings",   # relative to the first workspace root (or absolute inside one)
+        "plugins_dir": "manga_dl_pc/plugins",   # where scout_make_plugin writes <site>.py (manga_dl's plugins folder)
+        "blocked_hosts": [],           # extra sites scout_explore refuses (claude.ai / anthropic.com / your tunnel host always are)
+    },
     "hotkeys": {
         "enabled": True,
         "trigger": "copilot",          # "copilot" (Win+Shift+F23) or "ctrl+alt+space"

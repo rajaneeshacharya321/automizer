@@ -101,6 +101,20 @@ http = true   # http_request_remote
 - **git:** only remotes already configured in the repo, by name (no URLs, paths or options); never a force push; `git_pull` is `--ff-only` and refuses diverged history; `git_merge` leaves conflicts in the working tree (`abort=true` undoes it); commits that touch secret files (`pcbridge.toml`, `.env`, keys, `pcbridge_data`) are never pushed, pulled or merged; the repo must be inside an allowed folder.
 - **http_request_remote:** http(s) to hosts on the internet only. claude.ai, anthropic.com and your tunnel host are always refused, and so are this PC (use `http_request` for that), your own network (unless `http_allow_private`), and URLs with a user name or password. Every redirect is checked again, the answer and the time are capped, and neither the connector secret nor a file that looks secret is ever sent.
 
+### Manga Scout link (extension in your real Chrome)
+Lets Claude say "explore this manga site" and get a manga_dl plugin back, without you browsing or sending zips. The Manga Scout extension (version 1.2.0 or newer, the copy with the pcbridge link) stays in your normal Chrome, so sites see a normal browser and anti-debug scripts have nothing attached to find. pcbridge only sends it commands over a local-only websocket. **Off by default**:
+```toml
+[scout]
+enabled = true                        # restart the server afterwards
+# optional: port = 8767 (127.0.0.1 only, never tunnel it), extension_id = "<id from chrome://extensions>", max_zip_mb = 200,
+#           recordings_dir = "scout_recordings", plugins_dir = "manga_dl_pc/plugins" (both inside an allowed folder), blocked_hosts = []
+```
+1. Chrome, `chrome://extensions`, Developer mode, Load unpacked: pick the extension folder (once).
+2. `.venv\Scripts\python.exe -m pcbridge scout-token`, paste the token in the extension popup under the link field, press Link. The popup then shows `pcbridge link: connected`.
+3. Tools: `scout_status`, `scout_explore(domain)` (**asks in the overlay every time**; claude.ai, anthropic.com, your tunnel host and `[scout] blocked_hosts` are refused), `scout_fetch(domain)` (unpacks the recording into `recordings_dir/<domain>/`), `scout_make_plugin(domain, overwrite=false)` (writes manga_dl's `plugins/<site>.py`).
+- Madara sites get a complete plugin on manga_dl's shared scraper. MangaReader/MangaThemesia sites get a plugin with the theme's usual selectors, marked UNVERIFIED. Other engines get a stub for Claude to finish from the recording. manga_dl needs a restart to load a new plugin.
+- Only an extension origin from this PC with the token can connect (no web page can); the generator accepts only plain host names and never overwrites without `overwrite=true`.
+
 ### VS Code bridge
 `get_active_editor`, `lsp_*` and the full `get_diagnostics` come from VS Code and its language servers. A small extension (`vscode-extension/`) answers
 read-only questions on 127.0.0.1 with a random token and leaves a file in `~/.pcbridge/vscode/` (`[workspace] vscode_dir` changes that folder). Only VS Code
