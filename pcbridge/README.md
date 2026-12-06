@@ -1,0 +1,101 @@
+# pcbridge
+
+An MCP server that lets Claude see and control your Windows PC (screenshots, mouse, keyboard, windows, clipboard),
+reachable through a tunnel, with a visual overlay and hotkeys so you always stay in charge.
+
+> Project folder: `Automizer\pcbridge`. Contributors / new Claude sessions: read `HANDOVER.md` first.
+
+## Features
+- **Tools for Claude:** `screenshot`, `window_screenshot` (one window only, cheaper), `screen_info`, `select_monitor`, `latest_screenshot_file`, `mouse_move/click/drag/scroll`,
+  `key_type`, `key_press`, `window_list/focus/minimize/restore`, `window_controls` (text outline of a window's buttons/menus/fields with click points, via UI Automation; works well on Notepad, File Explorer and Chrome, only lists what is actually in view; Electron apps like VS Code only expose their title-bar buttons, so use a screenshot there), `clipboard_get/set`, `shell_run` (off by default, needs approval).
+- **Automation browser (optional, off by default):** `browser_open`, `browser_snapshot` (text outline of the page, or of one part of it),
+  `browser_click`, `browser_type`, `browser_select` (dropdowns), `browser_press` (Enter, Escape, PageDown...), `browser_back`, `browser_tabs`, `browser_switch_tab`,
+  `browser_screenshot`, `browser_close`. A separate Chromium driven by Playwright with its own
+  profile in `pcbridge_data/browser_profile` (none of your own logins). claude.ai and anthropic.com are always refused (this cannot be
+  switched off in the config), including redirects, clicked links and new tabs, and password fields are never filled. Links that open
+  a new tab are followed automatically. Turn it on with the tray switch "Automation browser" (restarts the server), or
+  `[browser] enabled = true` in `pcbridge.toml`, or `serve --browser`. `doctor` checks that Chromium is installed. Turn on with `[browser] enabled = true`.
+- **Multi-monitor:** `screen_info` lists every monitor, `select_monitor(n)` switches the one Claude controls; the overlay follows it.
+- **Overlay + tray:** edge glow while Claude acts, target ring on every click, dimming while you type a prompt, action label,
+  action-log viewer, server/tunnel controls, "Real desktop mode" and "Automation browser" switches. Overlay windows are click-through and hidden from screenshots.
+- **Hotkeys:** Copilot key (or `ctrl+alt+space`) jumps to a pinned Claude window and pauses the agent; Enter returns you;
+  `Ctrl+Alt+Pause` is the emergency stop, `Ctrl+Alt+Shift+Pause` resets it.
+- **Safety:** dry-run by default, rate limit, pause while you type, blocked window keywords (password managers, UAC),
+  approval prompts, audit log (`pcbridge_data/audit.jsonl`).
+- **Hardened endpoint:** secret URL path, wrong paths get 404 and are throttled (429), overlay websocket is loopback-only and rejects browsers.
+
+## Quick start
+```powershell
+cd Automizer\pcbridge
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pcbridge init          # once: writes pcbridge.toml with the URL secret
+```
+Then double-click `pcbridge.lnk` (or run `.venv\Scripts\pythonw.exe pcbridge.pyw`). It starts the tray overlay and a hidden
+server in **dry-run** mode. Switch on "Real desktop mode" in the tray menu when you are ready for Claude to act for real.
+
+Tunnel and connector:
+```powershell
+.venv\Scripts\python.exe -m pcbridge set-host <hostname> --ngrok   # records your tunnel host + ngrok command
+.venv\Scripts\python.exe -m pcbridge doctor                        # checks everything
+.venv\Scripts\python.exe -m pcbridge url                           # connector URL for Claude (treat like a password)
+```
+Other commands: `rotate-secret` (if the URL leaks), `log -n 30` (last actions), `serve --dry-run`, `vscode-install` (see "VS Code bridge" below). `python -m pcbridge ...` also works with the system `python`: when that one lacks pcbridge's packages, the command re-runs itself with `.venv\Scripts\python.exe`.
+
+## Configuration
+Everything has a default; override in `pcbridge.toml`. Useful keys: `screen.monitor` (start monitor, 1 = primary),
+`screen.max_width`, `input.move_duration`, `safety.blocked_window_keywords`, `safety.block_screenshots_when_sensitive` (default off: also refuse screenshots while a blocked window is focused), `shell.enabled` + `shell.allowed_commands`,
+`hotkeys.trigger`, `server.public_host`, `tunnel.command`, `browser.enabled` / `browser.headless` / `browser.blocked_hosts`.
+The browser needs Chromium once: `.venv\Scripts\python.exe -m playwright install chromium`. `pcbridge.toml` holds your secret: never paste it anywhere.
+
+## Tests
+```powershell
+.venv\Scripts\python.exe -m pytest -q
+```
+Scripts in `scripts/` (smoke tests against the real desktop, overlay self-test) are run by hand, not by pytest.
+
+**Parity with LocalBridge:** `tests/test_parity.py` checks that every one of LocalBridge's 37 tools, and every option each one takes, has a pcbridge counterpart (the list is `tests/localbridge_tools.py`). `scripts\live_parity_check.py` runs the same comparison against a real server and then makes harmless calls for real: files, git, a command, a background process that is stopped again, and the VS Code bridge:
+```powershell
+.venv\Scripts\python.exe scripts\live_parity_check.py           # the running server (it only knows the tools of the code it was started with: restart it after updating)
+.venv\Scripts\python.exe scripts\live_parity_check.py --spawn   # a throwaway copy of the current code on spare ports (dry-run, no hotkeys, no tunnel; your running pcbridge is not touched)
+```
+
+## One connector for everything
+Claude's free plan allows only **one custom connector**, so pcbridge also replaces LocalBridge, tool for tool. Besides controlling the desktop it has
+**workspace tools** limited to the folders in `[workspace] roots` plus any folder you approve at runtime with `fs_add_root` (kept in `pcbridge_data/workspace_roots.json`): list, read, search, write, edit, multi-file patch, undo, create/delete files and folders;
+git (status, diff incl. staged, show, log, branch, init, add, commit, checkout; secrets are never staged); run tests; run commands; background processes
+(start, read output, `read_terminal`, send input, stop); the ports your dev servers listen on and HTTP requests to this PC; an environment report;
+project notes; and code intelligence (active editor, problems, symbols, definition, references, hover).
+
+| LocalBridge | pcbridge |
+|---|---|
+| `read_file`, `write_file` / `create_file`, `edit_file`, `apply_patch`, `undo_edit` | `fs_read`, `fs_write`, `fs_edit`, `fs_patch`, `fs_undo` |
+| `delete_file`, `create_directory`, `delete_directory` | `fs_delete`, `fs_mkdir`, `fs_rmdir` |
+| `glob_files`, `search_file` | `fs_list`, `fs_search` |
+| `git_status`, `git_diff` (also staged), `git_log`, `git_show`, `git_branch` | same names (`git_diff` has `staged=true`); on top: `git_init`, `git_add`, `git_commit`, `git_checkout` |
+| `run_command`, `run_tests` | same names (`run_command` and `start_process` take `shell`: powershell (default), pwsh, cmd, bash or sh, by name or full path; any other shell is refused). `run_tests` auto-detects pytest, npm/pnpm/yarn/bun, cargo, go, Maven or Gradle, or runs your own `command` (PowerShell) under the same rules as `run_command`; `cwd` and `path` both name the folder. Two renames: `timeout_ms` is `timeout_s`, `test` is `script` |
+| `start_process`, `read_process_output`, `read_terminal`, `send_process_input`, `stop_process`, `list_processes`, `list_local_servers` | same names |
+| `http_request` | `http_request` (this PC only) |
+| `get_workspace_info`, `get_environment`, `get_project_context`, `update_project_context` | same names |
+| `get_active_editor`, `get_diagnostics`, `lsp_hover`, `lsp_go_to_definition`, `lsp_find_references` | same names (VS Code bridge) |
+| `lsp_document_symbols` | `file_symbols` |
+| (opening another folder in VS Code) | `fs_add_root` (you approve it in the overlay; whole drives, your user profile, Windows/program folders and credential folders are refused), `fs_remove_root` (no approval needed; folders from `pcbridge.toml` stay) |
+
+**What asks for approval:** ordinary commands and git run right away. Commands that delete or move things, install software, download from the internet or
+rewrite git history pop up an approval in the overlay, and so does `fs_delete` / `fs_rmdir`, `http_request` with POST/PUT/PATCH/DELETE, and `fs_add_root` (that one always asks, even if `pcbridge.toml` shortens `require_approval`). That check catches mistakes, it is not a sandbox: **anyone who gets your connector
+URL can run commands on your PC, so keep it as secret as a password** (`python -m pcbridge rotate-secret` makes a new one). Commands that mention secret files
+(`pcbridge.toml`, `.env`, keys, `pcbridge_data`) are always refused. Not included on purpose: git push/pull/merge and fetching remote URLs.
+
+### VS Code bridge
+`get_active_editor`, `lsp_*` and the full `get_diagnostics` come from VS Code and its language servers. A small extension (`vscode-extension/`) answers
+read-only questions on 127.0.0.1 with a random token and leaves a file in `~/.pcbridge/vscode/` (`[workspace] vscode_dir` changes that folder). Only VS Code
+windows that have one of your roots open are ever asked, and files outside the roots or secret files are never shown.
+1. `.venv\Scripts\python.exe -m pcbridge vscode-install` builds the .vsix and installs it with the `code` command.
+2. In VS Code, with the project folder open: Ctrl+Shift+P, "Developer: Reload Window".
+3. `.venv\Scripts\python.exe -m pcbridge doctor` should print `VS Code bridge connected`.
+
+Without the bridge, `get_diagnostics` and `file_symbols` still work in a simple form (.py/.json syntax, Python symbols via ast);
+`get_active_editor` and the `lsp_*` tools say that VS Code is not connected.
+
+## Rules of the project
+- No automation of the claude.ai chat page: you type prompts yourself. pcbridge only manages windows and visuals around it.
+- Never tunnel the overlay port (8766).

@@ -1,0 +1,4 @@
+pcbridge.toml
+pcbridge_data/
+__pycache__/
+.venv/

@@ -1,0 +1,13 @@
+mcp>=2,<3
+uvicorn>=0.30
+websockets>=12
+mss>=9
+pillow>=10
+pyautogui>=0.9.54
+pynput>=1.7.7; sys_platform == "win32"
+pyperclip>=1.8
+PySide6>=6.6
+pytest>=8
+pytest-asyncio>=0.23
+uiautomation>=2.0; sys_platform == "win32"
+playwright>=1.40
