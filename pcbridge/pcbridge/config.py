@@ -62,6 +62,16 @@ DEFAULTS: dict = {
         "allowed_commands": [],        # first word must be in this list, e.g. ["git", "dir", "python"]
         "timeout_s": 30,
     },
+    "network": {                       # opt-in extras LocalBridge does not have; every call asks in the overlay, always
+        "git": False,                  # true: git_push / git_pull / git_merge (configured remotes only, no force push, pull is --ff-only)
+        "http": False,                 # true: http_request_remote (other hosts on the internet; http_request stays for this PC)
+        "git_timeout_s": 120,          # push / fetch limit (10..600)
+        "http_timeout_s": 30,          # whole-request limit, redirects included
+        "http_max_bytes": 200000,      # answer is cut here
+        "http_max_redirects": 5,       # 0..10, each one re-checked
+        "http_allow_private": False,   # true: also allow your own network (192.168.x.x ...); this PC is never allowed
+        "blocked_hosts": [],           # extra hosts refused (claude.ai / anthropic.com and your tunnel host always are)
+    },
     "hotkeys": {
         "enabled": True,
         "trigger": "copilot",          # "copilot" (Win+Shift+F23) or "ctrl+alt+space"

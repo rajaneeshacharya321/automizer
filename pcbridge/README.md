@@ -86,7 +86,20 @@ project notes; and code intelligence (active editor, problems, symbols, definiti
 **What asks for approval:** ordinary commands and git run right away. Commands that delete or move things, install software, download from the internet or
 rewrite git history pop up an approval in the overlay, and so does `fs_delete` / `fs_rmdir`, `http_request` with POST/PUT/PATCH/DELETE, and `fs_add_root` (that one always asks, even if `pcbridge.toml` shortens `require_approval`). That check catches mistakes, it is not a sandbox: **anyone who gets your connector
 URL can run commands on your PC, so keep it as secret as a password** (`python -m pcbridge rotate-secret` makes a new one). Commands that mention secret files
-(`pcbridge.toml`, `.env`, keys, `pcbridge_data`) are always refused. Not included on purpose: git push/pull/merge and fetching remote URLs.
+(`pcbridge.toml`, `.env`, keys, `pcbridge_data`) are always refused. Not included by default: git push/pull/merge and requests to other hosts. They exist as opt-in tools, see "Opt-in network tools" below.
+
+### Opt-in network tools
+Four extras that LocalBridge does not have, **off by default** and not even registered until you switch them on in `pcbridge.toml` (then restart the server):
+```toml
+[network]
+git = true    # git_push, git_pull, git_merge
+http = true   # http_request_remote
+# optional: git_timeout_s, http_timeout_s = 30, http_max_bytes = 200000, http_max_redirects = 5,
+#           http_allow_private = false (true also allows your own network; this PC is never allowed), blocked_hosts = []
+```
+- **Every call asks for your approval in the overlay**, showing the exact action (repo, remote, branch and number of commits; or method + URL, header names and body), and is refused when no overlay answers. A shortened `safety.require_approval` cannot switch this off. Each use is written to the audit log.
+- **git:** only remotes already configured in the repo, by name (no URLs, paths or options); never a force push; `git_pull` is `--ff-only` and refuses diverged history; `git_merge` leaves conflicts in the working tree (`abort=true` undoes it); commits that touch secret files (`pcbridge.toml`, `.env`, keys, `pcbridge_data`) are never pushed, pulled or merged; the repo must be inside an allowed folder.
+- **http_request_remote:** http(s) to hosts on the internet only. claude.ai, anthropic.com and your tunnel host are always refused, and so are this PC (use `http_request` for that), your own network (unless `http_allow_private`), and URLs with a user name or password. Every redirect is checked again, the answer and the time are capped, and neither the connector secret nor a file that looks secret is ever sent.
 
 ### VS Code bridge
 `get_active_editor`, `lsp_*` and the full `get_diagnostics` come from VS Code and its language servers. A small extension (`vscode-extension/`) answers

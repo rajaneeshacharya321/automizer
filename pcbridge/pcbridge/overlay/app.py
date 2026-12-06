@@ -47,6 +47,8 @@ LABELS = {
     "browser_click": "Clicking in the browser", "browser_type": "Typing in the browser", "browser_press": "Pressing a key in the browser",
     "browser_select": "Choosing an option",
     "browser_back": "Going back", "browser_screenshot": "Looking at the page",
+    "git_push": "Pushing to a remote", "git_pull": "Pulling from a remote", "git_merge": "Merging a branch",
+    "http_request_remote": "Calling a web address",
 }
 DEFAULTS = {"enabled": True, "glow": True, "ring": True, "dim": True, "toast": True,
             "dry_run": True,      # dry_run only matters when the overlay launches the server (--serve)
