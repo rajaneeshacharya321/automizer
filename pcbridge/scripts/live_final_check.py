@@ -12,7 +12,7 @@ quiet        get_active_editor on a normal file (open one in VS Code first), run
              approval dialogs. It opens its own small window (scripts/_check_target.py) and moves, clicks, drags, scrolls and
              types into it, but types only while that window and its field have the focus. Three dialogs ask you to answer, in
              this order: Deny (delete the scratch file), Approve (delete it again), Approve (the command `git push -h`, which
-             only prints usage). Hands off the mouse and keyboard meanwhile; panic key Ctrl+Alt+Pause.
+             only prints usage). Hands off the mouse and keyboard meanwhile; panic key: hotkeys.panic (default Ctrl+Alt+Insert).
 Secrets are never printed. The clipboard is only touched when it holds text, and that text is put back. This file is not
 collected by pytest on purpose.
 """
@@ -37,6 +37,7 @@ from live_parity_check import RESULTS, call, check, has, record, spawned_server 
 from mcp.client import Client  # noqa: E402
 
 from pcbridge import config  # noqa: E402
+from pcbridge.hotkey_spec import resolve  # noqa: E402
 
 TARGET = Path(__file__).with_name("_check_target.py")
 PRIVATE_PARTS = {"pcbridge_data", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".git"}
@@ -244,9 +245,9 @@ async def approvals(client) -> None:
     record("usage: git push" in text, "Approve: a risky-looking command runs (run_command_risky)", text)
 
 
-async def supervised(client) -> None:
+async def supervised(client, cfg) -> None:
     print("-- SUPERVISED: real desktop + approval dialogs --")
-    print("Hands off the mouse and keyboard until it says done. Panic key: Ctrl+Alt+Pause.", flush=True)
+    print(f"Hands off the mouse and keyboard until it says done. Panic key: {resolve(cfg.hotkeys)[0].pretty()}.", flush=True)
     err, wins = await call(client, "window_list")
     dry = any(h == 100 and t == "Claude - Google Chrome" for h, _s, t in parse_windows(wins))
     record(not err and not dry, "the server controls the REAL desktop (not the dry-run fake one)", "dry-run fake desktop" if dry else "")
@@ -291,7 +292,7 @@ def main() -> int:
     async def run(url: str) -> None:
         async with Client(url) as client:
             if a.supervised:
-                await supervised(client)
+                await supervised(client, cfg)
             elif a.git_real:
                 await git_real(client, cfg, a.commit)
             else:

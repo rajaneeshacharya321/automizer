@@ -3,7 +3,7 @@
 trigger  -> remember where you were, jump to the Claude window, pause the agent while you type
 Enter    -> (physical, no Shift, Claude window focused) send you back, agent resumes
 Esc      -> same, but treated as cancel
-panic    -> emergency stop, reset -> clear it
+panic    -> emergency stop, reset -> clear it (both configurable: hotkeys.panic / hotkeys.reset, see hotkey_spec.py)
 """
 from __future__ import annotations
 
@@ -12,27 +12,49 @@ import threading
 from pynput import keyboard
 
 from .backends import winapi
+from .hotkey_spec import ALT, CTRL, LWIN, MEDIA_VKS, MOD_VKS, RWIN, SHIFT, Combo, resolve
 
 WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP = 0x100, 0x104, 0x101, 0x105
 LLKHF_INJECTED = 0x10
-VK = {"enter": 0x0D, "esc": 0x1B, "space": 0x20, "pause": 0x13, "f23": 0x86}
-LWIN, RWIN = 0x5B, 0x5C
-SHIFT, CTRL, ALT = {0xA0, 0xA1, 0x10}, {0xA2, 0xA3, 0x11}, {0xA4, 0xA5, 0x12}
+VK = {"enter": 0x0D, "esc": 0x1B, "space": 0x20, "f23": 0x86}
 
 
 class Hotkeys:
     def __init__(self, cfg, ctx):
         self.cfg, self.ctx = cfg.hotkeys, ctx
         self.down: set[int] = set()
+        self._swallow_up: set[int] = set()       # media keys whose key-down we swallowed: swallow the key-up too
         self.claude_hwnd = 0
         self._why = ""
         self.prev_hwnd = 0
         self.prompt_mode = False
         self.listener: keyboard.Listener | None = None
+        self.panic_combo, self.reset_combo = self._load_combos()
 
     # ---- helpers ----------------------------------------------------------------
     def _held(self, group) -> bool:
         return bool(self.down & group)
+
+    def _load_combos(self) -> tuple[Combo, Combo]:
+        """The emergency keys from the config. A setting that does not work must never leave you without a stop key:
+        say so loudly and use the defaults."""
+        panic, reset, problem = resolve(self.cfg)
+        if problem:
+            self._report(f"hotkeys.panic / hotkeys.reset not usable ({problem}). "
+                         f"Using {panic.pretty()} and {reset.pretty()} instead")
+        return panic, reset
+
+    def _combo_down(self, combo: Combo, vk: int) -> bool:
+        return vk in combo.vks and all(self._held(MOD_VKS[m]) for m in combo.mods)
+
+    def _safety_action(self, vk: int):
+        """Reset first: with the default keys it is panic's chord plus Shift (hotkey_spec.check_pair guarantees that
+        a reset sharing panic's key always has more modifiers)."""
+        if self._combo_down(self.reset_combo, vk):
+            return self.ctx.safety.reset
+        if self._combo_down(self.panic_combo, vk):
+            return self.ctx.safety.panic
+        return None
 
     def _is_trigger(self, vk) -> bool:
         if self.cfg.trigger == "copilot":
@@ -135,6 +157,9 @@ class Hotkeys:
 
         if not is_down:
             self.down.discard(vk)
+            if vk in self._swallow_up:               # key-up of a media key we swallowed: no half keypress for the player
+                self._swallow_up.discard(vk)
+                self.listener.suppress_event()
             if vk == VK["f23"] and self.cfg.trigger == "copilot":
                 self.listener.suppress_event()   # swallow the matching key-up too
             return True
@@ -142,6 +167,16 @@ class Hotkeys:
         first_press = vk not in self.down
         self.down.add(vk)
         if not first_press:                  # key auto-repeat
+            if vk in self._swallow_up:
+                self.listener.suppress_event()
+            return True
+
+        stop = self._safety_action(vk)
+        if stop:                             # emergency keys come first, so no other setting can shadow them
+            stop()
+            if vk in MEDIA_VKS:
+                self._swallow_up.add(vk)
+                self.listener.suppress_event()   # a media key: keep the player from reacting as well
             return True
 
         if self._is_trigger(vk):
@@ -150,8 +185,6 @@ class Hotkeys:
             else:
                 self._spawn(self._open_prompt)
             self.listener.suppress_event()   # keep Windows from launching the Copilot app
-        elif vk == VK["pause"] and self._held(CTRL) and self._held(ALT):
-            (self.ctx.safety.reset if self._held(SHIFT) else self.ctx.safety.panic)()
         elif self.prompt_mode and winapi.foreground_handle() == self.claude_hwnd:
             if vk == VK["enter"] and not self._held(SHIFT):
                 self._spawn(self._close_prompt, True, delay=0.12)   # let Chrome receive the Enter first
@@ -160,6 +193,7 @@ class Hotkeys:
         return True
 
     def start(self):
+        print(f"[pcbridge hotkey] emergency stop: {self.panic_combo.pretty()}, reset: {self.reset_combo.pretty()}", flush=True)
         self.listener = keyboard.Listener(win32_event_filter=self._filter)
         self.listener.daemon = True
         self.listener.start()

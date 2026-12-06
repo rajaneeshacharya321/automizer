@@ -19,7 +19,10 @@ reachable through a tunnel, with a visual overlay and hotkeys so you always stay
 - **Overlay + tray:** edge glow while Claude acts, target ring on every click, dimming while you type a prompt, action label,
   action-log viewer, server/tunnel controls, "Real desktop mode" and "Automation browser" switches. Overlay windows are click-through and hidden from screenshots.
 - **Hotkeys:** Copilot key (or `ctrl+alt+space`) jumps to a pinned Claude window and pauses the agent; Enter returns you;
-  `Ctrl+Alt+Pause` is the emergency stop, `Ctrl+Alt+Shift+Pause` resets it.
+  `Ctrl+Alt+Insert` is the emergency stop, `Ctrl+Alt+Shift+Insert` resets it. Both are configurable with `hotkeys.panic` / `hotkeys.reset`
+  in `pcbridge.toml` (one or more of ctrl/alt/shift/win plus one key, e.g. `panic = "ctrl+alt+f9"`; media keys such as `playpause` work and are swallowed so your
+  player does not react). A setting that cannot work falls back to the defaults with a warning, so there is always a stop key. Keyboards without a Pause key
+  (most laptops) are why the default is Insert. Restart the server after changing it.
 - **Safety:** dry-run by default, rate limit, pause while you type, blocked window keywords (password managers, UAC),
   approval prompts, audit log (`pcbridge_data/audit.jsonl`).
 - **Hardened endpoint:** secret URL path, wrong paths get 404 and are throttled (429), overlay websocket is loopback-only and rejects browsers.

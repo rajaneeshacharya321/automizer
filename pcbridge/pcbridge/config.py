@@ -65,8 +65,13 @@ DEFAULTS: dict = {
     "hotkeys": {
         "enabled": True,
         "trigger": "copilot",          # "copilot" (Win+Shift+F23) or "ctrl+alt+space"
-        "panic": "ctrl+alt+pause",
-        "reset": "ctrl+alt+shift+pause",
+        # Emergency stop and its reset: one or more of ctrl/alt/shift/win plus ONE key, e.g. "ctrl+alt+insert".
+        # Keys: a-z, 0-9, f1-f24, insert, delete, home, end, pageup, pagedown, backspace, space, esc, pause,
+        # scrolllock, printscreen, and the media keys playpause, mute, volumeup, volumedown, nexttrack, prevtrack
+        # (a matched media key is swallowed, so the player does not react). With the same key for both, reset needs
+        # all of panic's modifiers plus at least one more. A setting that does not work falls back to these defaults.
+        "panic": "ctrl+alt+insert",
+        "reset": "ctrl+alt+shift+insert",
         "window_title_match": "Claude",
         "window_class": "Chrome_WidgetWin_1",
         "return_mode": "previous",     # "previous" window or "minimize" the Claude window

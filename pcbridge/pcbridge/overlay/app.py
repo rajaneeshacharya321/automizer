@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QMenu, QMessageBox, QPlain
                                QVBoxLayout, QWidget)
 
 from .. import admin, config
+from ..hotkey_spec import resolve
 from ..launcher import ServerProcess, TunnelProcess
 from ..monitors import match_screen, relative_rect
 
@@ -142,6 +143,7 @@ class Canvas(QWidget):
         self.hole: QRectF | None = None
         self.hole_until = 0.0
         self.toast = ("", 0.0)
+        self.reset_hint = "Ctrl+Alt+Shift+Insert"      # App sets the real one from hotkeys.reset
         self.timer = QTimer(self)
         self.timer.setInterval(33)
         self.timer.timeout.connect(self._tick)
@@ -209,7 +211,7 @@ class Canvas(QWidget):
         if mode == "panic":
             self.glow_t0 = time.monotonic()
             self.glow_until = 0.0
-            self.show_toast("Emergency stop. Ctrl+Alt+Shift+Pause to reset", 6.0)
+            self.show_toast(f"Emergency stop. {self.reset_hint} to reset", 6.0)
             self._wake()
         else:
             self.glow_until = 0.0
@@ -379,6 +381,9 @@ class App(QObject):
         self.cfg = cfg
         self.settings = Settings(cfg.data_dir / "overlay.json")
         self.canvas = Canvas(self.settings)
+        panic, reset, _problem = resolve(cfg.hotkeys)     # the same keys the server's hook uses (it falls back the same way)
+        self.panic_text = panic.pretty()
+        self.canvas.reset_hint = reset.pretty()
         self.server = ServerProcess(ROOT, cfg.data_dir)
         tunnel_cmd = list(getattr(cfg.tunnel, "command", []) or [])
         self.tunnel = TunnelProcess(ROOT, cfg.data_dir, tunnel_cmd) if tunnel_cmd else None
@@ -487,7 +492,7 @@ class App(QObject):
             box.setWindowTitle("pcbridge: real desktop mode")
             box.setText("Let Claude control this PC for real?")
             box.setInformativeText("Claude will be able to move your mouse, click and type on your actual desktop. "
-                                   "Emergency stop: Ctrl+Alt+Pause. Dry-run stays one click away in this menu.")
+                                   f"Emergency stop: {self.panic_text}. Dry-run stays one click away in this menu.")
             box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
             box.setDefaultButton(QMessageBox.No)
             box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
