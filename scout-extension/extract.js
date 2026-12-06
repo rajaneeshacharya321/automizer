@@ -1,0 +1,101 @@
+// Shared page-structure extractor. Loaded as a classic script by content.js (live page)
+// and by offscreen.html (to parse raw HTML in the background). Structure only, no side effects.
+(function (g) {
+  const CH = /(chapter|chap|ch|episode|ep)[\s._-]*\d+/i;
+  const CH_URL = /^(chapter|chap|ch|episode|ep)[-_ ]?\d/i;
+  const GENRE = /\/(manga-genre|manga-genres|genres?|manga-tag|manga-tags|tags?|categor(?:y|ies)|manga-category)\/[^\/?#]+\/?$/i;
+  const ARCHIVE = /^\/(manga|mangas|series|comic|comics|title|titles|webtoon|webtoons|manhwa|manhua|manga-list|list|library|browse)\/?$/i;
+  const LM_TEXT = /^(load more|show more|view more|see more|more|load next|older posts|next page)\b/i;
+  const LM_ATTR = /load[-_ ]?more|loadmore|navigation-ajax|btn-more|more-btn/i;
+  const abs = (u, b) => { try { return new URL(u, b).href; } catch (e) { return null; } };
+
+  const attrs = (img) => ({
+    src: img.getAttribute("src"), dataSrc: img.getAttribute("data-src"), dataLazySrc: img.getAttribute("data-lazy-src"),
+    dataOriginal: img.getAttribute("data-original"), srcset: img.getAttribute("srcset"), dataSrcset: img.getAttribute("data-srcset"),
+    alt: (img.getAttribute("alt") || "").slice(0, 80), cls: (img.className || "").toString().slice(0, 80),
+  });
+  const path = (el, d = 3) => {
+    const out = []; for (let n = el; n && n.tagName && out.length < d; n = n.parentElement) {
+      out.unshift(n.tagName.toLowerCase() + (n.className && typeof n.className === "string" ? "." + n.className.trim().split(/\s+/).slice(0, 2).join(".") : ""));
+    } return out.join(" > ");
+  };
+
+  function findLoadMore(doc, live) {
+    const els = [...doc.querySelectorAll("a, button, div, span, li")];
+    for (const el of els) {
+      if (live && el.getClientRects && !el.getClientRects().length) continue;
+      const text = (el.textContent || "").trim();
+      const idc = (el.id || "") + " " + (typeof el.className === "string" ? el.className : "");
+      const leaf = el.children.length <= 1;
+      if ((LM_ATTR.test(idc) && text.length < 40) || (leaf && text.length < 24 && LM_TEXT.test(text))) return el.querySelector("a,button") || el;
+    }
+    return null;
+  }
+
+  function analyze(doc, base) {
+    const origin = new URL(base).origin;
+    const same = (h) => h && h.startsWith(origin);
+    const anchors = [...doc.querySelectorAll("a[href]")];
+
+    const groups = new Map();
+    for (const a of anchors) {
+      const href = abs(a.getAttribute("href"), base);
+      if (!same(href) || !a.querySelector("img")) continue;
+      const p = a.parentElement, k = p ? p.tagName + "." + (p.className || "") : "x";
+      (groups.get(k) || groups.set(k, []).get(k)).push({ a, href });
+    }
+    let best = []; for (const gr of groups.values()) if (gr.length > best.length) best = gr;
+    const seen = new Set(), cards = [];
+    for (const { a, href } of best) {
+      if (seen.has(href)) continue; seen.add(href);
+      const im = a.querySelector("img");
+      let title = (a.getAttribute("title") || "").trim();
+      if (!title) { const box = a.closest("[class*=item],[class*=card],[class*=post]") || a.parentElement; const h = box && box.querySelector("h1,h2,h3,h4,h5,.post-title,.title"); title = h ? h.textContent.trim() : (im.getAttribute("alt") || a.textContent || "").trim(); }
+      cards.push({ href, title: title.slice(0, 100), img: attrs(im), path: path(a) });
+    }
+
+    const chapters = [], cs = new Set();
+    for (const a of anchors) {
+      const href = abs(a.getAttribute("href"), base);
+      if (!same(href) || cs.has(href)) continue;
+      const text = (a.textContent || "").trim();
+      const last = new URL(href).pathname.split("/").filter(Boolean).pop() || "";
+      if (!(CH.test(text) || CH_URL.test(last))) continue;
+      cs.add(href);
+      const m = text.match(/(?:chapter|chap|ch|episode|ep)[\s._-]*(\d+(?:[.-]\d+)?)/i) || last.match(/(\d+(?:[.-]\d+)?)/);
+      chapters.push({ href, text: text.slice(0, 60), num: m ? parseFloat(m[1].replace("-", ".")) : null });
+    }
+
+    const genres = [], gs = new Set(), archives = [], as = new Set();
+    for (const a of anchors) {
+      const href = abs(a.getAttribute("href"), base); if (!same(href)) continue;
+      const p = new URL(href).pathname;
+      if (GENRE.test(p) && !gs.has(href)) { gs.add(href); genres.push({ href, text: (a.textContent || "").trim().slice(0, 40) }); }
+      if (ARCHIVE.test(p) && !as.has(href)) { as.add(href); archives.push({ href, text: (a.textContent || "").trim().slice(0, 40) }); }
+    }
+
+    const forms = [...doc.forms].map((f) => {
+      const inputs = [...f.elements].filter((e) => e.name);
+      const q = inputs.find((e) => /^(s|q|search|keyword|query|title|key|term)$/i.test(e.name) || e.type === "search");
+      if (!q) return null;
+      const hidden = {}; inputs.filter((e) => e.type === "hidden" && e !== q && !/\[\]$/.test(e.name)).forEach((e) => (hidden[e.name] = e.value));
+      return { action: abs(f.getAttribute("action") || base, base), method: (f.method || "get").toLowerCase(), qName: q.name, hidden, names: inputs.map((e) => e.name + ":" + (e.type || e.tagName.toLowerCase())).slice(0, 12) };
+    }).filter(Boolean);
+
+    let next = null;
+    const rel = doc.querySelector("link[rel=next]"); if (rel) next = abs(rel.getAttribute("href"), base);
+    if (!next) { const a = doc.querySelector("a.nextpostslink, a.next.page-numbers, a[rel=next]"); if (a) next = abs(a.getAttribute("href"), base); }
+    if (!next) { const a = anchors.find((x) => /\/page\/2\/?(\?|$)/.test(x.getAttribute("href") || "")); if (a) next = abs(a.getAttribute("href"), base); }
+
+    const rc = doc.querySelector(".reading-content, #readerarea, .chapter-content, #chapter-reader, .reader-area, .container-chapter-reader");
+    const rimgs = rc ? [...rc.querySelectorAll("img")] : [...doc.querySelectorAll("img.wp-manga-chapter-img, img.ts-main-image")];
+    const lm = findLoadMore(doc, false);
+    return {
+      title: (doc.title || "").slice(0, 200), cards, chapters, genres, archives, forms, next,
+      loadMore: lm ? { tag: lm.tagName, id: lm.id || "", cls: (typeof lm.className === "string" ? lm.className : "").slice(0, 80), text: (lm.textContent || "").trim().slice(0, 30) } : null,
+      readerImgs: rimgs.slice(0, 300).map((i) => ({ img: attrs(i), path: path(i) })),
+      counts: { imgs: doc.querySelectorAll("img").length, anchors: anchors.length },
+    };
+  }
+  g.ScoutExtract = { analyze, findLoadMore, attrs, path };
+})(globalThis);

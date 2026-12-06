@@ -17,3 +17,4 @@ __pycache__/
 .pytest_cache/
 node_modules/
 pcbridge_data/
+scout_recordings/
