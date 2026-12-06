@@ -6,6 +6,17 @@ import ctypes.wintypes as wt
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+TOKEN_QUERY, TOKEN_ELEVATION_CLASS = 0x0008, 20
+
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.OpenProcess.restype = wt.HANDLE
+kernel32.GetCurrentProcess.restype = wt.HANDLE
+kernel32.CloseHandle.argtypes = [wt.HANDLE]
+advapi32.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+advapi32.GetTokenInformation.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD)]
 
 SW_MINIMIZE, SW_RESTORE = 6, 9
 INPUT_KEYBOARD = 1
@@ -100,6 +111,41 @@ def minimize(hwnd: int):
 
 def restore(hwnd: int):
     user32.ShowWindow(hwnd, SW_RESTORE)
+
+
+# ---- elevation (read-only: nothing here ever raises our own rights) ---------------
+def _token_elevated(process) -> bool | None:
+    """Whether this process handle runs elevated; None when Windows will not say."""
+    token = wt.HANDLE()
+    if not advapi32.OpenProcessToken(process, TOKEN_QUERY, ctypes.byref(token)):
+        return None
+    try:
+        value, size = wt.DWORD(), wt.DWORD()
+        if not advapi32.GetTokenInformation(token, TOKEN_ELEVATION_CLASS, ctypes.byref(value), ctypes.sizeof(value),
+                                            ctypes.byref(size)):
+            return None
+        return bool(value.value)
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def self_elevated() -> bool | None:
+    return _token_elevated(kernel32.GetCurrentProcess())     # a pseudo handle: nothing to close
+
+
+def window_elevated(hwnd: int) -> bool | None:
+    """Whether the process that owns this window runs as administrator; None when that cannot be read."""
+    pid = wt.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return None
+    process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not process:
+        return None
+    try:
+        return _token_elevated(process)
+    finally:
+        kernel32.CloseHandle(process)
 
 
 # ---- SendInput (unicode typing) -------------------------------------------------

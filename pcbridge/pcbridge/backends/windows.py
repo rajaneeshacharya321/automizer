@@ -6,7 +6,7 @@ import pyperclip
 from PIL import Image
 
 from . import winapi
-from .base import Backend, Win, clean_control_name, visible_in
+from .base import Backend, ControlList, Win, clean_control_name, visible_in
 
 pyautogui.PAUSE = 0
 pyautogui.FAILSAFE = True   # slam the mouse into a screen corner to abort pyautogui actions
@@ -81,9 +81,10 @@ class WindowsBackend(Backend):
         return _win(winapi.window_info(h)) if h else None
 
     def ui_controls(self, handle, max_items=120, max_depth=12):
-        """Flat list of visible, named controls of a window via UI Automation (never reads edit-box contents)."""
+        """Flat list of visible, named controls of a window via UI Automation (never reads edit-box contents).
+        `.errors` on the result counts the controls it failed on (each skipped, with anything below it)."""
         import uiautomation as auto
-        out: list[dict] = []
+        out = ControlList()
         with auto.UIAutomationInitializerInThread():
             root = auto.ControlFromHandle(handle)
             if not root:
@@ -106,8 +107,11 @@ class WindowsBackend(Backend):
                                         "rect": rect, "enabled": bool(ctl.IsEnabled)})
                     stack.extend((k, depth + 1) for k in reversed(kids))
                 except Exception:
-                    continue                      # a control vanished mid-walk: skip it
+                    out.errors += 1               # vanished mid-walk or refused: skip it, but say so
         return out
+
+    def elevation_blocks(self, handle):
+        return winapi.window_elevated(handle) is True and winapi.self_elevated() is False
 
     def focus(self, handle): winapi.focus(handle)
     def minimize(self, handle): winapi.minimize(handle)

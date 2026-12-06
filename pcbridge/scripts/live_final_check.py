@@ -13,12 +13,16 @@ quiet        get_active_editor on a normal file (open one in VS Code first), run
              types into it, but types only while that window and its field have the focus. Three dialogs ask you to answer, in
              this order: Deny (delete the scratch file), Approve (delete it again), Approve (the command `git push -h`, which
              only prints usage). Hands off the mouse and keyboard meanwhile; panic key: hotkeys.panic (default Ctrl+Alt+Insert).
+Run it from a NORMAL PowerShell. In an administrator one it stops at once: the check window would run as administrator
+too, and pcbridge (which does not) could not read or control it. Every run lists its planned checks first and ends with
+how many passed, failed, were skipped on purpose or never ran; the exit code is 1 if any failed or never ran.
 Secrets are never printed. The clipboard is only touched when it holds text, and that text is put back. This file is not
 collected by pytest on purpose.
 """
 import argparse
 import asyncio
 import base64
+import ctypes
 import fnmatch
 import json
 import re
@@ -43,6 +47,70 @@ TARGET = Path(__file__).with_name("_check_target.py")
 PRIVATE_PARTS = {"pcbridge_data", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".git"}
 PROJECT = "pcbridge"                                  # the project folder, relative to the workspace root
 SCRATCH = f"{PROJECT}/_live_scratch.txt"
+
+# Every check of each mode, in order: listed before the run, and whatever is not reached is reported as never run.
+QUIET_PLAN = [
+    "VS Code active editor on a normal file (open one in VS Code first) (get_active_editor)",
+    "run_tests with a custom command (run_tests)",
+    "run_tests auto-detects pytest and the project's .venv (run_tests)",
+]
+GIT_COMMIT_CHECKS = ["git_commit makes the commit", "a second commit has nothing to do", "git_log lists the commit"]
+GIT_PLAN = ["git_init", "git_add stages files, none secret, private or large", *GIT_COMMIT_CHECKS]
+CLIPBOARD_CHECKS = ["clipboard_set then clipboard_get", "the clipboard holds the user's own text again"]
+SUPERVISED_PLAN = [
+    "the server controls the REAL desktop (not the dry-run fake one)",
+    "screen_info",
+    *CLIPBOARD_CHECKS,
+    "window_list shows the check window",
+    "window_focus (window_focus)",
+    "screenshot returns a real picture",
+    "window_screenshot of the check window",
+    "window_controls lists the field with a click point",
+    "mouse_move (mouse_move)",
+    "mouse_click on the field (mouse_click)",
+    "the click put the focus into the field",
+    "key_type, including a non-ASCII letter",
+    "key_press ctrl+a selects, typing replaces",
+    "mouse_drag across the field",
+    "typing after the drag replaces the selection",
+    "key_press backspace",
+    "mouse_scroll over the field (mouse_scroll)",
+    "fs_write creates a scratch file",
+    "Deny: fs_delete is refused",
+    "the denied file is still there",
+    "Approve: fs_delete deletes the file",
+    "the file is gone (fs_read now fails)",
+    "Approve: a risky-looking command runs (run_command_risky)",
+]
+SKIPPED: dict[str, str] = {}                          # check label -> why it was left out on purpose
+
+ADMIN_STOP = ("Stopped before any check: this shell runs as administrator. The check window would run as administrator too, "
+              "and pcbridge (which does not) could not read or control it. Open a normal PowerShell (not 'Run as "
+              "administrator') and run the check again.")
+
+
+def running_as_admin() -> bool:
+    """True in an administrator (elevated) shell."""
+    windll = getattr(ctypes, "windll", None)          # not there outside Windows
+    return bool(windll and windll.shell32.IsUserAnAdmin())
+
+
+def skip(label: str, why: str) -> None:
+    SKIPPED[label] = why
+    print(f"[SKIP] {label}  ->  {why}")
+
+
+def summarize(plan: list[str], results: list[tuple[bool, str, str]], skipped: dict[str, str]) -> tuple[str, int]:
+    """The closing report and the exit code: 1 when a check failed or never ran. A skip on purpose is fine."""
+    ran = {label for _ok, label, _detail in results}
+    failed = [label for ok, label, _detail in results if not ok]
+    never = [label for label in plan if label not in ran and label not in skipped]
+    lines = [f"{len(results) - len(failed)} passed, {len(failed)} failed, {len(skipped)} skipped, "
+             f"{len(never)} never run ({len(plan)} planned)"]
+    lines += [f"  failed:    {label}" for label in failed]
+    lines += [f"  skipped:   {label} ({why})" for label, why in skipped.items()]
+    lines += [f"  never run: {label}" for label in never]
+    return "\n".join(lines), 1 if failed or never else 0
 
 
 # ---- quiet --------------------------------------------------------------------------------------------------------
@@ -83,8 +151,8 @@ async def git_real(client, cfg, message: str) -> None:
     err, status = await call(client, "git_add", path=PROJECT)
     names = staged_names(status)
     bad = forbidden(names, list(getattr(cfg.workspace, "blocked_files", [])), ROOT)
-    record(not err and bool(names) and not bad, f"git_add staged {len(names)} files, none secret, private or large",
-           "; ".join(bad) or status)
+    record(not err and bool(names) and not bad, "git_add stages files, none secret, private or large",
+           "; ".join(bad) or f"{len(names)} staged. {status}")
     tops = {}
     for n in names:
         top = n.split("/")[0] if "/" in n else "(project root)"
@@ -94,6 +162,8 @@ async def git_real(client, cfg, message: str) -> None:
         print("Not committing. Look at git_status, fix .gitignore, run again.")
         return
     if not message:
+        for label in GIT_COMMIT_CHECKS:
+            skip(label, "no --commit message was given")
         print(f"{len(names)} files are staged. Run again with --commit \"message\" to commit them.")
         return
     err, text = await call(client, "git_commit", message=message, path=PROJECT)
@@ -161,7 +231,8 @@ async def wait_state(path: Path, ok, seconds: float = 4.0) -> tuple[bool, dict]:
 async def clipboard_roundtrip(client) -> None:
     original = await raw_text(client, "clipboard_get")
     if not original.strip():
-        print("[SKIP] clipboard_set/clipboard_get: the clipboard is empty or not text, so it is not touched")
+        for label in CLIPBOARD_CHECKS:
+            skip(label, "the clipboard is empty or not text, so it is not touched")
         return
     probe = "pcbridge-clipboard-" + secrets.token_hex(3)
     await call(client, "clipboard_set", text=probe)
@@ -284,10 +355,17 @@ def main() -> int:
     ap.add_argument("--commit", default="", metavar="MESSAGE", help="with --git-real: commit what was staged")
     ap.add_argument("--supervised", action="store_true", help="real desktop + approval dialogs (see the top of this file)")
     a = ap.parse_args()
+    if running_as_admin():
+        raise SystemExit(ADMIN_STOP)
     cfg = config.load(a.config)
     s = cfg.server
     if not [r for r in cfg.workspace.roots if str(r).strip()]:
         raise SystemExit("No [workspace] roots in the config: nothing to check.")
+    plan = SUPERVISED_PLAN if a.supervised else GIT_PLAN if a.git_real else QUIET_PLAN
+    print(f"Planned checks ({len(plan)}):")
+    for n, label in enumerate(plan, 1):
+        print(f"  {n:2}. {label}")
+    print()
 
     async def run(url: str) -> None:
         async with Client(url) as client:
@@ -308,9 +386,10 @@ def main() -> int:
             asyncio.run(run(f"http://{s.host}:{s.port}/{s.secret}/mcp"))
     except (OSError, ConnectionError) as e:
         raise SystemExit(f"Cannot reach the server ({e}). Start pcbridge first, or use --spawn.")
-    failed = [label for ok, label, _ in RESULTS if not ok]
-    print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} checks passed" + (f"; failed: {', '.join(failed)}" if failed else ""))
-    return 1 if failed else 0
+    finally:                                              # also after a crash: say what never ran
+        report, code = summarize(plan, RESULTS, SKIPPED)
+        print(f"\n{report}")
+    return code
 
 
 if __name__ == "__main__":

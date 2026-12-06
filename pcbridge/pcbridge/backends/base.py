@@ -19,6 +19,11 @@ def clean_control_name(name: str) -> str:
     return " ".join(kept.split())
 
 
+class ControlList(list):
+    """What ui_controls() returns: the controls, plus how many errors were hit while reading them."""
+    errors: int = 0
+
+
 def visible_in(rect, bounds) -> bool:
     """True if rect's centre lies inside bounds (both left, top, right, bottom). Catches controls UIA does not flag as
     offscreen but that are scrolled out of view (e.g. Notepad tabs at negative x)."""
@@ -62,6 +67,10 @@ class Backend:
     def ui_controls(self, handle: int, max_items: int = 120, max_depth: int = 12) -> list[dict]:
         """Named controls of a window: dicts with depth, type, name, id, rect (desktop pixels), enabled."""
         raise NotImplementedError
+    def elevation_blocks(self, handle: int) -> bool:
+        """True when the window runs as administrator and this process does not: the system then hides its controls
+        from us and blocks our clicks and typing."""
+        return False
     # clipboard
     def clipboard_get(self) -> str: raise NotImplementedError
     def clipboard_set(self, text: str): raise NotImplementedError

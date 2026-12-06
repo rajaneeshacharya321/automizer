@@ -1,3 +1,7 @@
+ELEVATED = ("That window runs as administrator and pcbridge does not, so Windows hides its controls and blocks clicks and "
+            "typing into it. Any input there has to be done by the user.")
+
+
 def register(server, ctx):
     def fmt(w):
         state = "minimized" if w.minimized else "open"
@@ -53,6 +57,8 @@ def register(server, ctx):
             try:
                 items = await ctx.sync(ctx.backend.ui_controls, handle, max_items)
             except Exception as e:                      # app without UI Automation support, library missing, ...
+                if await ctx.sync(ctx.backend.elevation_blocks, handle):
+                    return ELEVATED
                 return f"Could not read this window's controls ({type(e).__name__}). Use a screenshot instead."
         ctx.view.update(ox=0, oy=0, scale=1.0)
         lines = [f"{win.title[:60]} (monitor {ctx.backend.monitor_index}, real pixels; click point in brackets)"]
@@ -64,10 +70,18 @@ def register(server, ctx):
             tag = f' #{it["id"]}' if it["id"] else ""
             off = "" if it["enabled"] else " (disabled)"
             lines.append(f'{"  " * (it["depth"] - 1)}{it["type"]} "{it["name"]}"{tag} [{cx},{cy}] {r - l}x{b - t}{off}')
+        errors = getattr(items, "errors", 0)
         if len(lines) == 1:
-            return lines[0] + "\nNo named controls found. This app may not expose them; use a screenshot."
-        if len(items) >= max_items:
+            if await ctx.sync(ctx.backend.elevation_blocks, handle):
+                lines.append(ELEVATED)
+            elif errors:
+                lines.append("No controls could be read. Use a screenshot.")
+            else:
+                lines.append("No named controls found. This app may not expose them; use a screenshot.")
+        elif len(items) >= max_items:
             lines.append(f"(stopped at {max_items} controls; raise max_items for more)")
+        if errors:
+            lines.append(f"({errors} UI Automation error(s) while reading: the list may be incomplete)")
         return "\n".join(lines)
 
     @server.tool()
