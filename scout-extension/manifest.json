@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Manga Scout",
+  "version": "1.2.1",
+  "description": "Linked to pcbridge (Automizer) on 127.0.0.1. Silently records manga sites, then explores them by itself (page 2, load-more, search, chapters, genres). Zips reach pcbridge over the link; saving a copy into Downloads is OFF while linked (popup button).",
+  "permissions": ["webRequest", "tabs", "storage", "unlimitedStorage", "downloads", "offscreen", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "Manga Scout", "default_popup": "popup.html" },
+  "content_scripts": [
+    { "matches": ["<all_urls>"], "js": ["main-hook.js"], "world": "MAIN", "run_at": "document_start" },
+    { "matches": ["<all_urls>"], "js": ["extract.js", "content.js"], "run_at": "document_start" }
+  ]
+}

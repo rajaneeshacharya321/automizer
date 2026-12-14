@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8">
+<style>
+ body{font:13px system-ui,sans-serif;margin:0;width:340px;background:#14111c;color:#eee}
+ h1{font-size:14px;margin:0;padding:12px 14px;background:#1d1830;border-bottom:1px solid #332b4d}
+ .row{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid #251f38}
+ .row b{flex:1;overflow:hidden;text-overflow:ellipsis}.dim{color:#9a93b5;font-size:11px}
+ button{background:#2a2342;color:#eee;border:1px solid #433a66;border-radius:8px;padding:5px 9px;cursor:pointer}
+ button:hover{border-color:#ff7a8a} .bar{display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px}
+ #msg{padding:0 14px 10px;color:#9be3b0;min-height:16px}
+</style>
+<h1>Manga Scout <span class="dim" id="state"></span></h1>
+<div class="bar"><button id="all">Download everything (zip)</button><button id="pause"></button><button id="auto"></button><button id="autosave" title="Save a zip into Downloads/MangaScout by itself after exploring. Off by default while linked to pcbridge (it fetches the zip itself)."></button><button id="force">Scout this site</button><button id="ignore">Ignore + erase this site</button></div>
+<div class="bar"><input id="tok" placeholder="pcbridge token (python -m pcbridge scout-token)" style="flex:1;background:#2a2342;color:#eee;border:1px solid #433a66;border-radius:8px;padding:5px"><button id="save">Link</button></div><div class="dim" style="padding:0 14px 6px" id="link"></div><div id="msg"></div><div id="list"></div><div class="bar"><button id="clear">Erase all data</button></div>
+<script src="popup.js"></script>

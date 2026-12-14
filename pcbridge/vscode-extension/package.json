@@ -1,0 +1,27 @@
+{
+  "name": "pcbridge-vscode",
+  "displayName": "pcbridge VS Code bridge",
+  "description": "Lets the local pcbridge server ask this VS Code window read-only questions: active editor, problems, symbols, definitions, references and hover.",
+  "version": "0.1.0",
+  "publisher": "pcbridge",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "pcbridge.showStatus", "title": "pcbridge: Show bridge status" }
+    ],
+    "configuration": {
+      "title": "pcbridge",
+      "properties": {
+        "pcbridge.announceFolder": {
+          "type": "string",
+          "default": "",
+          "description": "Folder where this window announces itself to pcbridge. Empty means ~/.pcbridge/vscode. It must match [workspace] vscode_dir in pcbridge.toml."
+        }
+      }
+    }
+  }
+}
