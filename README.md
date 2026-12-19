@@ -1,0 +1,55 @@
+# Automizer
+
+An MCP server that lets Claude see and control your own Windows PC, added to claude.ai as a custom connector, together with a Chrome extension that records how manga sites work.
+
+> **Read this first:** anyone who has your connector URL can run commands on your PC. Keep it as secret as a password, and stay in dry-run mode until you want Claude to act for real.
+
+## What is here
+
+| Folder | What it is |
+|---|---|
+| `pcbridge/` | The MCP server: screen, mouse, keyboard and window tools, file, git and command tools for folders you approve, and a tray overlay with approval prompts and an emergency stop. See [setup and details](pcbridge/README.md). |
+| `scout-extension/` | Manga Scout, a Chrome extension. It records a manga site, explores it by itself, and hands the recording to pcbridge on `127.0.0.1`. See [details](scout-extension/README.md). |
+| `scout_sites/` | Helper scripts for the scouting work. |
+
+## Why this exists
+
+A chat assistant can tell you how to do something on your computer, but it cannot do it for you. Automizer closes that gap: Claude works on your own Windows PC, and you stay in charge of it.
+
+## Features
+
+- Screenshot, mouse, keyboard, window and clipboard tools
+- File, git and command tools limited to folders you approve
+- Tray overlay with approval prompts, an audit log and an emergency-stop hotkey
+- Starts in dry-run mode, so nothing real happens until you switch it on
+- Manga Scout, a Chrome extension that records how a manga site works
+
+## Install
+
+You need Windows, Python 3, a tunnel such as [ngrok](https://ngrok.com/) and a claude.ai account that can add custom connectors.
+
+```powershell
+git clone https://github.com/rajaneeshacharya321/automizer.git
+cd automizer\pcbridge
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pcbridge init                          # writes pcbridge.toml with your secret
+.venv\Scripts\python.exe -m pcbridge set-host <hostname> --ngrok   # your tunnel host
+.venv\Scripts\python.exe -m pcbridge doctor                        # checks everything
+.venv\Scripts\python.exe -m pcbridge url                           # the connector URL
+```
+
+Add that URL in claude.ai as a custom connector. Treat it like a password.
+
+**Manga Scout:** open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick `scout-extension`.
+
+## How to use
+
+1. Start it with `.venv\Scripts\pythonw.exe pcbridge.pyw`. A tray icon appears and the server runs in **dry-run** mode.
+2. Switch on **Real desktop mode** in the tray menu when you are ready.
+3. Ask Claude to do something on your PC, and answer the approval prompts.
+4. Press `Ctrl+Alt+Insert` to stop everything; `Ctrl+Alt+Shift+Insert` resets it.
+
+## License
+
+[MIT](LICENSE), copyright 2026 Rajaneesh Acharya.
