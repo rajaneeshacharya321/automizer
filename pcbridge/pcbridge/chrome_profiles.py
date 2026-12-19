@@ -52,6 +52,25 @@ def load_chrome_profiles(local_state: Path | None = None) -> list[dict]:
     return sorted(rows, key=order)
 
 
+def free_profiles(profiles: list[dict], agents: list[dict]) -> list[dict]:
+    """Profiles no agent is bound to yet: the candidates for a fresh window once an AI hit its limit."""
+    taken = {(a.get("chrome_profile_dir") or "").casefold() for a in agents if a.get("chrome_profile_dir")}
+    return [p for p in profiles if p["dir"].casefold() not in taken]
+
+
+def windows_in_profile(windows: list[tuple], profile: dict) -> list[int]:
+    """Handles of the Chrome windows that show this profile's display name. `windows` is [(handle, accessible_name)]."""
+    want = (profile.get("name") or "").strip().casefold()
+    if not want:
+        return []
+    return [h for h, name in windows if (profile_from_window_name(name) or "").casefold() == want]
+
+
+def open_command(profile_dir: str, url: str = "") -> str:
+    """The command that opens a Chrome window in a profile. Only text: nothing here starts a process."""
+    return f'chrome.exe --profile-directory="{profile_dir}"' + (f" {url}" if url else "")
+
+
 def resolve_profile(profiles: list[dict], name: str = "", folder: str = "") -> tuple[dict | None, str]:
     """Pick the one profile that matches a folder (exact) or a display name. Returns (profile, problem);
     a problem is a plain sentence when nothing, or more than one profile, matches."""

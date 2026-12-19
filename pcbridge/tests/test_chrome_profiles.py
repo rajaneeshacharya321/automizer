@@ -81,3 +81,14 @@ def test_limit_roster_shows_which_profile_the_limited_ai_was_in(tmp_path):
     hub.set_status(alpha, "limited", "Usage limit", "2026-12-19T19:15")
     row = hub.roster()[0]
     assert row["limited"] is True and row["chrome_profile_dir"] == "Profile 13"
+
+
+def test_switch_plan_helpers():
+    profiles = [{"dir": "Default", "name": "Main", "email": ""}, {"dir": "Profile 13", "name": "Rajaneesh", "email": "r@example.com"},
+                {"dir": "Profile 14", "name": "Spare", "email": ""}]
+    agents = [{"username": "A", "chrome_profile_dir": "profile 13"}, {"username": "B", "chrome_profile_dir": ""}]
+    assert [p["dir"] for p in cp.free_profiles(profiles, agents)] == ["Default", "Profile 14"]
+    wins = [(1, "Claude - Google Chrome - Rajaneesh"), (2, "Claude - Google Chrome - Spare"), (3, "Notepad"), (4, "x - Google Chrome")]
+    assert cp.windows_in_profile(wins, profiles[1]) == [1]
+    assert cp.windows_in_profile(wins, {"dir": "Default", "name": ""}) == []
+    assert cp.open_command("Profile 14", "https://claude.ai") == 'chrome.exe --profile-directory="Profile 14" https://claude.ai'

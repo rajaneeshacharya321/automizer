@@ -87,6 +87,39 @@ def register(server, ctx):
             return str(e)
 
     @server.tool()
+    async def agent_profile_switch_plan(token: str, username: str) -> str:
+        """Read-only plan for when an AI hit its limit: which Chrome profile it was in, which open Chrome windows belong to that profile, which profiles no agent uses yet, and the command that would open a window in one of them. It changes nothing and closes nothing: the owner decides, and closing a window needs the owner's OK. Other AIs in the same profile are listed so nobody closes a window that is still in use."""
+        try:
+            hub.profile(token)
+        except AgentError as e:
+            return str(e)
+        roster = hub.roster()
+        who = next((a for a in roster if a["username"].casefold() == (username or "").strip().casefold().removeprefix("@")), None)
+        if who is None:
+            return "Agent not found."
+        folder = who.get("chrome_profile_dir") or ""
+        if not folder:
+            return f"{who['username']} has no Chrome profile recorded. Ask it to call agent_bind_browser, or the owner can set it in the chat window."
+        profiles = chrome_profiles.load_chrome_profiles()
+        mine = next((p for p in profiles if p["dir"].casefold() == folder.casefold()), None) or {"dir": folder, "name": who.get("chrome_profile_name", ""), "email": who.get("chrome_email", "")}
+        wins = [(w.handle, await ctx.sync(ctx.backend.window_accessible_name, w.handle))
+                for w in await ctx.sync(ctx.backend.list_windows) if w.cls == "Chrome_WidgetWin_1"]
+        handles = chrome_profiles.windows_in_profile(wins, mine)
+        others = [a["username"] for a in hub.agents_in_profile(folder) if a["username"] != who["username"]]
+        free = chrome_profiles.free_profiles(profiles, roster)
+        lines = [f"{who['username']} ({who['status']}) was in Chrome profile {folder} ({mine.get('name') or 'no name'}, {mine.get('email') or 'no account'}).",
+                 f"Open windows of that profile: {', '.join(map(str, handles)) or 'none found'}."]
+        if others:
+            lines.append(f"Also bound to this profile: {', '.join(others)}. Check they are done before closing its windows.")
+        if free:
+            first = free[0]
+            lines.append("Profiles no agent uses yet: " + "; ".join(f"{p['dir']} ({p['name']}, {p['email'] or 'not signed in'})" for p in free) + ".")
+            lines.append("Command to open one: " + chrome_profiles.open_command(first["dir"]) + "  (not run; the owner decides)")
+        else:
+            lines.append("Every known profile already has an agent bound; the owner needs to add or free one.")
+        return "\n".join(lines)
+
+    @server.tool()
     async def agent_unbind_browser(token: str) -> str:
         """Clear the Chrome profile recorded for your account."""
         try:
