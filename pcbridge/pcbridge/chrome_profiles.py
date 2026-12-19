@@ -24,7 +24,10 @@ def profile_from_window_name(name: str) -> str | None:
     match = _CHROME_NAME.search((name or "").strip())
     if not match:
         return None
-    return (match.group("profile") or "").strip()
+    profile = (match.group("profile") or "").strip()
+    # Chrome writes "<Google account name> (<profile name>)" when the two differ; the profile name is what Chrome lists.
+    inner = re.search(r"\(([^()]+)\)$", profile)
+    return inner.group(1).strip() if inner else profile
 
 
 def default_local_state() -> Path:

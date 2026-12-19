@@ -117,6 +117,12 @@ class WindowsBackend(Backend):
             with auto.UIAutomationInitializerInThread():
                 root = auto.ControlFromHandle(handle)
                 name = clean_control_name(root.Name) if root else ""
+                # Chrome puts the profile on a child pane ("... - Google Chrome - <account> (<profile>)"), not on the window.
+                if root and name.endswith("Google Chrome"):
+                    for child in root.GetChildren():
+                        cname = clean_control_name(child.Name)
+                        if " - Google Chrome - " in cname:
+                            return cname
             if name:
                 return name
         except Exception:

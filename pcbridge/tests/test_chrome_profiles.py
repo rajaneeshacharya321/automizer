@@ -92,3 +92,8 @@ def test_switch_plan_helpers():
     assert cp.windows_in_profile(wins, profiles[1]) == [1]
     assert cp.windows_in_profile(wins, {"dir": "Default", "name": ""}) == []
     assert cp.open_command("Profile 14", "https://claude.ai") == 'chrome.exe --profile-directory="Profile 14" https://claude.ai'
+
+
+def test_real_chrome_name_with_account_and_profile_name():
+    assert cp.profile_from_window_name("Chat - Claude - Google Chrome - Rajaneesh (Rajaneesh 2)") == "Rajaneesh 2"
+    assert cp.profile_from_window_name("Chat - Claude - Google Chrome - Rajaneesh") == "Rajaneesh"
