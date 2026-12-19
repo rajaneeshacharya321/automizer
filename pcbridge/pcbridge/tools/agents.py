@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 
+from .. import chrome_profiles
 from ..agents import AgentError, AgentHub
 
 
@@ -40,6 +41,56 @@ def register(server, ctx):
         """Change your display username without changing your stable account ID or message history."""
         try:
             return str(hub.rename(token, new_username))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_chrome_profiles(token: str) -> str:
+        """List the Chrome profiles on this PC (folder, display name, Google account email) and which open Chrome windows belong to which profile, so you can tell which one your AI runs in. Read-only: it reads Chrome's profile list and window names, never cookies, passwords or history. Then call agent_bind_browser."""
+        try:
+            hub.profile(token)
+        except AgentError as e:
+            return str(e)
+        profiles = chrome_profiles.load_chrome_profiles()
+        wins = await ctx.sync(ctx.backend.list_windows)
+        lines = ["Chrome profiles:"] + [f"- {p['dir']}: name '{p['name']}', account {p['email'] or 'not signed in'}" for p in profiles]
+        if not profiles:
+            lines.append("- none found (Chrome's Local State file could not be read)")
+        lines.append("Open Chrome windows:")
+        found = False
+        for w in wins:
+            if w.cls != "Chrome_WidgetWin_1":
+                continue
+            name = await ctx.sync(ctx.backend.window_accessible_name, w.handle)
+            prof = chrome_profiles.profile_from_window_name(name)
+            if prof is None:
+                continue
+            found = True
+            lines.append(f"- window {w.handle}: {w.title} | profile: {prof or '(Chrome shows no profile name)'}")
+        if not found:
+            lines.append("- none")
+        return "\n".join(lines)
+
+    @server.tool()
+    async def agent_bind_browser(token: str, profile_name: str = "", profile_dir: str = "") -> str:
+        """Record which Chrome profile your AI runs in (for example the profile signed in as your Google account), as an extra identification next to your account. Pass profile_dir (e.g. 'Profile 13') or profile_name from agent_chrome_profiles. Then, when you hit a limit, the owner and other agents can tell which profile's AI it was. The account stays your identity; this only adds the profile. Several AIs may share one profile."""
+        try:
+            hub.profile(token)
+        except AgentError as e:
+            return str(e)
+        profile, problem = chrome_profiles.resolve_profile(chrome_profiles.load_chrome_profiles(), profile_name, profile_dir)
+        if profile is None:
+            return problem
+        try:
+            return str(hub.bind_chrome_profile(token, profile))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_unbind_browser(token: str) -> str:
+        """Clear the Chrome profile recorded for your account."""
+        try:
+            return str(hub.unbind_chrome_profile(token))
         except AgentError as e:
             return str(e)
 

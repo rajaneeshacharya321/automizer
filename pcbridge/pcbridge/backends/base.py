@@ -71,6 +71,10 @@ class Backend:
     def ui_controls(self, handle: int, max_items: int = 120, max_depth: int = 12) -> list[dict]:
         """Named controls of a window: dicts with depth, type, name, id, rect (desktop pixels), enabled."""
         raise NotImplementedError
+    def window_accessible_name(self, handle: int) -> str:
+        """The name assistive tech sees for a window. For Chrome it carries the profile ('... - Google Chrome - Rajaneesh'),
+        which the plain window title does not. Falls back to the plain title."""
+        return next((w.title for w in self.list_windows() if w.handle == handle), "")
     def elevation_blocks(self, handle: int) -> bool:
         """True when the window runs as administrator and this process does not: the system then hides its controls
         from us and blocks our clicks and typing."""

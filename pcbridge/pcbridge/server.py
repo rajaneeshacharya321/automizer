@@ -197,6 +197,28 @@ def overlay_app(ctx: Ctx) -> Starlette:
                             ctx.bus.publish("chat_update", profile=True)
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_bind_chrome":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            from . import chrome_profiles
+                            known = chrome_profiles.load_chrome_profiles()
+                            if msg.get("clear"):
+                                profile = {}
+                            else:
+                                profile, problem = chrome_profiles.resolve_profile(known, str(msg.get("profile_name") or ""), str(msg.get("profile_dir") or ""))
+                                if profile is None:
+                                    raise ValueError(problem)
+                            hub.owner_bind_chrome_profile(str(msg.get("username") or ""), profile)
+                            ctx.bus.publish("chat_update", profile=True)
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_chrome_profiles":
+                    try:
+                        from . import chrome_profiles
+                        await sock.send_text(json.dumps({"type":"chat_chrome_profiles","profiles":chrome_profiles.load_chrome_profiles()}))
+                    except Exception as exc:
+                        await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
                 elif kind == "chat_open_dm":
                     hub = getattr(ctx, "agents", None)
                     if hub is not None:

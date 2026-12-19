@@ -399,6 +399,9 @@ class AgentChatWindow(QDialog):
         self.task_btn.clicked.connect(self.add_task)
         self.register_btn = QPushButton("+ Register AI")
         self.register_btn.clicked.connect(self.register_agent)
+        self.chrome_btn = QPushButton("Set Chrome profile for selected…")
+        self.chrome_btn.clicked.connect(self.pick_chrome_profile)
+        self._chrome_for = ""
         self.limit_btn = QPushButton("Mark selected limited…")
         self.limit_btn.clicked.connect(self.mark_limited)
         self.unlimit_btn = QPushButton("Clear limit (agent confirms)")
@@ -425,6 +428,7 @@ class AgentChatWindow(QDialog):
         left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 2)
         left_lay.addWidget(self.profile_btn)
         left_lay.addWidget(self.register_btn)
+        left_lay.addWidget(self.chrome_btn)
         left_lay.addWidget(self.limit_btn); left_lay.addWidget(self.unlimit_btn)
         left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
@@ -477,6 +481,8 @@ class AgentChatWindow(QDialog):
                 "This password is shown once and is not stored anywhere readable. Give it to that AI now "
                 "(it logs in with agent_login). If it is lost, register the AI again under a new name.")
             self.refresh()
+        elif kind == "chat_chrome_profiles":
+            self.show_chrome_choices(ev.get("profiles", []))
         elif kind == "chat_error":
             QMessageBox.warning(self, "Agent Chat", str(ev.get("message", "Chat request failed")))
 
@@ -508,6 +514,11 @@ class AgentChatWindow(QDialog):
             else:
                 presence = "STALE" if agent.get("presence") == "stale" else "online"
             model = " · ".join(x for x in (agent.get("provider", ""), agent.get("model", ""), agent.get("plan", "")) if x)
+            if agent.get("chrome_profile_dir"):
+                who = agent.get("chrome_email") or agent.get("chrome_profile_name") or ""
+                model += f"\nChrome: {agent['chrome_profile_dir']}" + (f" · {who}" if who else "")
+            else:
+                model += "\nChrome profile: not set"
             item = QListWidgetItem(f"{agent.get('username')}  ·  {status} · {presence}\n{agent.get('activity','')}\n{model}")
             item.setData(Qt.UserRole, agent.get("username"))
             item.setToolTip((agent.get("bio") or "No bio") + "\n" + str(agent.get("default_limit_policy", "")))
@@ -581,6 +592,27 @@ class AgentChatWindow(QDialog):
         plan, ok = QInputDialog.getItem(self, "Register AI", "Plan:", ["Free", "Plus", "Pro", "Business", "unknown"], 0, True)
         if not ok: return
         self.app.client.send({"type": "chat_register_agent", "username": username.strip(), "provider": provider, "model": model.strip(), "plan": plan})
+
+    def pick_chrome_profile(self):
+        item = self.roster.currentItem()
+        if not item:
+            QMessageBox.information(self, "Chrome profile", "Select an agent in the list first."); return
+        self._chrome_for = item.data(Qt.UserRole)
+        self.app.client.send({"type": "chat_chrome_profiles"})
+
+    def show_chrome_choices(self, profiles):
+        username, self._chrome_for = self._chrome_for, ""
+        if not username: return
+        clear = "(none: clear the binding)"
+        labels = [f"{p.get('dir')} · {p.get('name')}" + (f" · {p.get('email')}" if p.get("email") else "") for p in profiles]
+        if not labels:
+            QMessageBox.information(self, "Chrome profile", "No Chrome profiles were found (Chrome's Local State file could not be read)."); return
+        choice, ok = QInputDialog.getItem(self, "Chrome profile", f"Which Chrome profile does {username} run in?", labels + [clear], 0, False)
+        if not ok: return
+        if choice == clear:
+            self.app.client.send({"type": "chat_bind_chrome", "username": username, "clear": True})
+        else:
+            self.app.client.send({"type": "chat_bind_chrome", "username": username, "profile_dir": profiles[labels.index(choice)]["dir"]})
 
     def mark_limited(self):
         item = self.roster.currentItem()

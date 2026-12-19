@@ -70,6 +70,14 @@ class DryBackend(Backend):
 
     def clipboard_get(self): return self.clip
 
+    # Stands in for a Chrome with several profiles: window 100 belongs to the profile "Rajaneesh".
+    profile_suffixes = {100: "Rajaneesh"}
+
+    def window_accessible_name(self, handle):
+        title = next((w.title for w in self.wins if w.handle == handle), "")
+        suffix = self.profile_suffixes.get(handle)
+        return f"{title} - {suffix}" if suffix else title
+
     def ui_controls(self, handle, max_items=120, max_depth=12):
         self._rec("ui_controls", handle)
         if handle != 200:

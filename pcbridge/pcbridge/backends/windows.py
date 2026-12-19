@@ -110,6 +110,19 @@ class WindowsBackend(Backend):
                     out.errors += 1               # vanished mid-walk or refused: skip it, but say so
         return out
 
+    def window_accessible_name(self, handle):
+        """UI Automation name of the window (Chrome adds ' - <profile>' here). Falls back to the plain title."""
+        try:
+            import uiautomation as auto
+            with auto.UIAutomationInitializerInThread():
+                root = auto.ControlFromHandle(handle)
+                name = clean_control_name(root.Name) if root else ""
+            if name:
+                return name
+        except Exception:
+            pass
+        return super().window_accessible_name(handle)
+
     def elevation_blocks(self, handle):
         return winapi.window_elevated(handle) is True and winapi.self_elevated() is False
 

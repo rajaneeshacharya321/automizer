@@ -192,6 +192,9 @@ class AgentHub:
     @staticmethod
     def _public(a):
         p = {k: a.get(k) for k in ("id", "username", "provider", "model", "plan", "status", "activity", "updated_at", "reset_at", "reset_note", "created_at", "bio", "avatar")}
+        # Which Chrome profile this AI runs in. An extra identification only: the account stays the identity.
+        for k in ("chrome_profile_dir", "chrome_profile_name", "chrome_email"):
+            p[k] = a.get(k) or ""
         p["default_limit_policy"] = default_limit_policy(p.get("provider"), p.get("plan"))
         return p
 
@@ -244,6 +247,38 @@ class AgentHub:
         if released:
             self._save(self.tasks_path, self._tasks)
         return released
+
+    def _bind(self, a, profile: dict):
+        a.update(chrome_profile_dir=str(profile.get("dir", ""))[:80], chrome_profile_name=str(profile.get("name", ""))[:80],
+                 chrome_email=str(profile.get("email", ""))[:120])
+        self._save(self.accounts_path, self._accounts)
+        self.audit("agent_chrome_bound", agent_id=a["id"], profile=a["chrome_profile_dir"])
+        return self._public(a)
+
+    def bind_chrome_profile(self, token: str, profile: dict):
+        """Record which Chrome profile this agent's AI runs in. `profile` is {dir, name, email} from Chrome's own list."""
+        with self._lock:
+            return self._bind(self._auth(token), profile)
+
+    def unbind_chrome_profile(self, token: str):
+        with self._lock:
+            a = self._auth(token)
+            return self._bind(a, {})
+
+    def owner_bind_chrome_profile(self, username: str, profile: dict):
+        with self._lock:
+            a = next((x for x in self._accounts.values() if x["username"].casefold() == (username or "").strip().casefold()), None)
+            if not a:
+                raise AgentError("Agent not found.")
+            return self._bind(a, profile)
+
+    def agents_in_profile(self, profile_dir: str):
+        """Every agent bound to this Chrome profile folder (one profile can host several AIs, e.g. Claude and ChatGPT)."""
+        with self._lock:
+            now = time.time()
+            rows = [self._presence(a, now) for a in self._accounts.values()
+                    if profile_dir and (a.get("chrome_profile_dir") or "").casefold() == profile_dir.casefold()]
+            return sorted(rows, key=lambda x: x["username"].casefold())
 
     def owner_set_status(self, username: str, status: str, reset_at: str = "", reset_note: str = ""):
         """The owner can see the provider's limit screen when an agent cannot report it itself."""
