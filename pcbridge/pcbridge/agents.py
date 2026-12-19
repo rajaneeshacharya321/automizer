@@ -13,6 +13,7 @@ from pathlib import Path
 _USERNAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{2,31}$")
 _ITERATIONS = 310_000
 _SESSION_TTL = 30 * 24 * 60 * 60
+_STALE_AFTER = 900  # seconds without any call before an agent counts as stale
 
 
 def default_limit_policy(provider: str, plan: str) -> str:
@@ -36,19 +37,33 @@ class AgentError(ValueError):
 
 
 class AgentHub:
-    """Persistent accounts/messages; bearer sessions are memory-only and expire."""
+    """Persistent accounts/messages/tasks; sessions persist across restarts (token hashes only) and expire."""
     def __init__(self, data_dir: Path, audit=None):
         self.root = Path(data_dir) / "agents"
         self.root.mkdir(parents=True, exist_ok=True)
         self.accounts_path = self.root / "accounts.json"
         self.messages_path = self.root / "messages.json"
         self.channels_path = self.root / "channels.json"
+        self.tasks_path = self.root / "tasks.json"
+        self.sessions_path = self.root / "sessions.json"
         self.attachments_dir = self.root / "attachments"
         self.attachments_dir.mkdir(exist_ok=True)
         self.audit = audit or (lambda *a, **k: None)
         self._lock = threading.RLock()
-        self._sessions: dict[str, tuple[str, float]] = {}
         self._accounts = self._load(self.accounts_path, {})
+        # Sessions survive server restarts so a restart does not log every working agent out.
+        # Only SHA-256 hashes of tokens are stored, never a usable token.
+        self._sessions: dict[str, tuple[str, float]] = {}
+        self._sessions_saved = 0.0
+        now = time.time()
+        for key, value in self._load(self.sessions_path, {}).items():
+            try:
+                aid, expires = str(value[0]), float(value[1])
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+            if expires > now and aid in self._accounts:
+                self._sessions[key] = (aid, expires)
+        self._tasks = self._load(self.tasks_path, [])
         self._messages = self._load(self.messages_path, [])
         # Migrate messages created by the first identity-only version without losing history.
         for message in self._messages:
@@ -115,7 +130,8 @@ class AgentHub:
                 self.audit("agent_login_failed", username=str(username)[:32])
                 raise AgentError("Invalid username or password.")
             token = secrets.token_urlsafe(32)
-            self._sessions[token] = (account["id"], time.time() + _SESSION_TTL)
+            self._sessions[self._key(token)] = (account["id"], time.time() + _SESSION_TTL)
+            self._save_sessions(force=True)
             if account["status"] == "offline":
                 account["status"] = "unknown"
                 account["activity"] = "Online; confirm quota and declare availability with agent_set_status."
@@ -124,15 +140,30 @@ class AgentHub:
             self.audit("agent_login", agent_id=account["id"], username=account["username"])
             return token
 
+    @staticmethod
+    def _key(token: str) -> str:
+        return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+    def _save_sessions(self, force: bool = False):
+        # Refreshing a session's expiry only touches memory; write to disk at most hourly.
+        now = time.time()
+        if not force and now - self._sessions_saved < 3600:
+            return
+        self._sessions = {k: v for k, v in self._sessions.items() if v[1] > now}
+        self._save(self.sessions_path, {k: [v[0], v[1]] for k, v in self._sessions.items()})
+        self._sessions_saved = now
+
     def _auth(self, token: str):
-        session = self._sessions.get(token or "")
+        key = self._key(token)
+        session = self._sessions.get(key) if token else None
         if not session or session[1] < time.time():
-            self._sessions.pop(token or "", None)
+            self._sessions.pop(key, None)
             raise AgentError("Not logged in or session expired. Call agent_login first.")
         account = self._accounts.get(session[0])
         if not account:
             raise AgentError("Account no longer exists; contact the Automizer owner.")
-        self._sessions[token] = (session[0], time.time() + _SESSION_TTL)
+        self._sessions[key] = (session[0], time.time() + _SESSION_TTL)
+        self._save_sessions()
         self._touch(account)
         return account
 
@@ -186,16 +217,22 @@ class AgentHub:
             self.audit("agent_status", agent_id=a["id"], status=status)
             return self._public(a)
 
+    @classmethod
+    def _presence(cls, a, now: float | None = None):
+        """Public profile plus liveness: stale after 15 min without any call, and
+        'stalled' when an agent still claims to be busy but has gone quiet (it stopped)."""
+        p = cls._public(a)
+        age = (now or time.time()) - float(a.get("updated_at", 0))
+        p["presence"] = "stale" if age > _STALE_AFTER else "recent"
+        p["eligible_for_handoff"] = p["presence"] == "recent" and p["status"] == "available"
+        p["stalled"] = p["status"] == "busy" and p["presence"] == "stale"
+        p["idle_seconds"] = int(age)
+        return p
+
     def roster(self):
         with self._lock:
             now = time.time()
-            rows = []
-            for a in self._accounts.values():
-                p = self._public(a)
-                age = now - float(a.get("updated_at", 0))
-                p["presence"] = "stale" if age > 900 else "recent"
-                p["eligible_for_handoff"] = p["presence"] == "recent" and p["status"] == "available"
-                rows.append(p)
+            rows = [self._presence(a, now) for a in self._accounts.values()]
             return sorted(rows, key=lambda x: x["username"].casefold())
 
     def send(self, token: str, recipient: str, message: str, channel: str = "general", attachment: str = ""):
@@ -307,12 +344,8 @@ class AgentHub:
                     if "owner" not in m.setdefault("read_by", []): m["read_by"].append("owner")
             if rows: self._save(self.messages_path, self._messages)
             now = time.time()
-            agents = []
-            for a in self._accounts.values():
-                p = self._public(a); p["presence"] = "stale" if now - float(a.get("updated_at", 0)) > 900 else "recent"
-                p["eligible_for_handoff"] = p["presence"] == "recent" and p["status"] == "available"
-                agents.append(p)
-            return {"channels": list(self._channels), "agents": agents,
+            agents = [self._presence(a, now) for a in self._accounts.values()]
+            return {"channels": list(self._channels), "agents": agents, "tasks": [self._task_public(t) for t in self._tasks if t["status"] != "done"][-100:],
                     "messages": [{"id":m["id"],"from":m["from"],"from_id":m["from_id"],"body":m["body"],"attachment":m.get("attachment",""),"timestamp":m["created_at"],"to_ids":m.get("to_ids",[]),"read_by":m.get("read_by",[]),"delivered_to":m.get("delivered_to",[])} for m in rows[-300:]], "channel": channel}
 
     def owner_send(self, channel: str, message: str, attachment: str = ""):
@@ -355,6 +388,120 @@ class AgentHub:
             a.update(bio=str(bio)[:500], avatar=str(avatar)[:120])
             self._save(self.accounts_path,self._accounts)
             return self._public(a)
+
+    # ---- shared task queue: where an agent finds its next piece of work -------------------
+    _TASK_STATES = {"open", "in_progress", "blocked", "done"}
+    _PRIORITY = {"high": 0, "normal": 1, "low": 2}
+
+    def _task_public(self, t):
+        return {k: t.get(k) for k in ("id", "title", "details", "priority", "status", "assignee", "assignee_id",
+                                       "created_by", "created_at", "updated_at", "notes")}
+
+    def _new_task(self, title: str, details: str, priority: str, created_by: str):
+        title = (title or "").strip()
+        if not 3 <= len(title) <= 160:
+            raise AgentError("Task title must be 3-160 characters.")
+        priority = (priority or "normal").strip().lower()
+        if priority not in self._PRIORITY:
+            raise AgentError("Priority must be high, normal or low.")
+        if sum(1 for t in self._tasks if t["status"] != "done") >= 500:
+            raise AgentError("Too many unfinished tasks (500). Finish or close some first.")
+        now = time.time()
+        next_id = 1 + max([int(t["id"][1:]) for t in self._tasks if str(t.get("id", "")).startswith("t") and t["id"][1:].isdigit()] or [0])
+        task = {"id": f"t{next_id}", "title": title, "details": str(details or "")[:2000], "priority": priority,
+                "status": "open", "assignee": "", "assignee_id": "", "created_by": created_by,
+                "created_at": now, "updated_at": now, "notes": []}
+        self._tasks.append(task)
+        self._save(self.tasks_path, self._tasks)
+        return task
+
+    def add_task(self, token: str, title: str, details: str = "", priority: str = "normal"):
+        with self._lock:
+            a = self._auth(token)
+            task = self._new_task(title, details, priority, a["username"])
+            self.audit("agent_task_added", agent_id=a["id"], task=task["id"])
+            return self._task_public(task)
+
+    def owner_add_task(self, title: str, details: str = "", priority: str = "normal"):
+        with self._lock:
+            return self._task_public(self._new_task(title, details, priority, "You"))
+
+    def list_tasks(self, token: str = "", status: str = "", limit: int = 50, owner: bool = False):
+        with self._lock:
+            if not owner:
+                self._auth(token)
+            status = (status or "").strip().lower()
+            if status and status not in self._TASK_STATES:
+                raise AgentError("Status must be open, in_progress, blocked or done.")
+            rows = [t for t in self._tasks if not status or t["status"] == status]
+            if not status:  # default view: unfinished work first, ordered by priority then age
+                rows = [t for t in rows if t["status"] != "done"]
+            rows.sort(key=lambda t: (self._PRIORITY.get(t["priority"], 1), t["created_at"]))
+            return [self._task_public(t) for t in rows[:max(1, min(int(limit), 200))]]
+
+    def _assignee_stalled(self, task, now: float) -> bool:
+        owner = self._accounts.get(task.get("assignee_id", ""))
+        return bool(owner) and now - float(owner.get("updated_at", 0)) > _STALE_AFTER
+
+    def claim_task(self, token: str, task_id: str = ""):
+        """Claim a task by id, or the best open one when no id is given. Tasks held by an
+        agent that has gone quiet (stalled) can be taken over, so a stopped agent never blocks the plan."""
+        with self._lock:
+            a = self._auth(token)
+            now = time.time()
+            if task_id:
+                task = next((t for t in self._tasks if t["id"] == task_id.strip().lower()), None)
+                if not task:
+                    raise AgentError("Task not found.")
+            else:
+                mine = [t for t in self._tasks if t["status"] == "in_progress" and t["assignee_id"] == a["id"]]
+                if mine:
+                    return self._task_public(mine[0])  # finish what you already hold first
+                candidates = [t for t in self._tasks if t["status"] == "open"
+                              or (t["status"] == "in_progress" and t["assignee_id"] != a["id"] and self._assignee_stalled(t, now))]
+                if not candidates:
+                    raise AgentError("No open tasks. Add one with agent_task_add, review another agent's work, or add tests and docs.")
+                candidates.sort(key=lambda t: (self._PRIORITY.get(t["priority"], 1), t["created_at"]))
+                task = candidates[0]
+            if task["status"] == "done":
+                raise AgentError("That task is already done.")
+            if task["status"] == "in_progress" and task["assignee_id"] not in ("", a["id"]) and not self._assignee_stalled(task, now):
+                raise AgentError(f"Task is being worked on by {task['assignee']}.")
+            taken_from = task["assignee"] if task["assignee_id"] not in ("", a["id"]) else ""
+            task.update(status="in_progress", assignee=a["username"], assignee_id=a["id"], updated_at=now)
+            if taken_from:
+                task["notes"].append({"by": a["username"], "at": now, "note": f"Took over from {taken_from} (no activity for 15+ minutes)."})
+            self._save(self.tasks_path, self._tasks)
+            self.audit("agent_task_claimed", agent_id=a["id"], task=task["id"])
+            return self._task_public(task)
+
+    def update_task(self, token: str, task_id: str, status: str = "", note: str = ""):
+        with self._lock:
+            a = self._auth(token)
+            task = next((t for t in self._tasks if t["id"] == (task_id or "").strip().lower()), None)
+            if not task:
+                raise AgentError("Task not found.")
+            status = (status or "").strip().lower()
+            if status and status not in self._TASK_STATES:
+                raise AgentError("Status must be open, in_progress, blocked or done.")
+            if task["assignee_id"] not in ("", a["id"]) and not self._assignee_stalled(task, time.time()):
+                raise AgentError(f"Only {task['assignee']} can update this task while they are active.")
+            now = time.time()
+            if task["assignee_id"] not in ("", a["id"]) and status != "open":
+                task.update(assignee=a["username"], assignee_id=a["id"])  # takeover of a stalled agent's task
+            if status:
+                task["status"] = status
+                if status == "open":
+                    task.update(assignee="", assignee_id="")
+                elif status in ("in_progress", "blocked", "done") and not task["assignee_id"]:
+                    task.update(assignee=a["username"], assignee_id=a["id"])
+            if note.strip():
+                task["notes"].append({"by": a["username"], "at": now, "note": note.strip()[:500]})
+                task["notes"] = task["notes"][-20:]
+            task["updated_at"] = now
+            self._save(self.tasks_path, self._tasks)
+            self.audit("agent_task_updated", agent_id=a["id"], task=task["id"], status=task["status"])
+            return self._task_public(task)
 
     def save_attachment(self, filename: str, data: bytes):
         if len(data) > 8 * 1024 * 1024: raise AgentError("Image exceeds 8 MB.")

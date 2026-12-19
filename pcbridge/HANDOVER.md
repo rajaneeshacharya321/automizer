@@ -186,6 +186,14 @@ Implementation order: (1) profile/service registry and registration UI; (2) wind
 - Tests: full suite **260 passed in 91.58 s**; `compileall -q pcbridge tests` passed. Targeted identity/tools tests: 23 passed. GUI has compile coverage but has NOT yet been launched live on the user's desktop; test tray menu, websocket chat snapshots, owner sends, DMs, image previews and receipts after restarting both overlay and server.
 - To activate the new tray menu item, fully quit and relaunch the overlay (`pcbridge.lnk`); restart the pcbridge server too so the new MCP tools are registered. Do not commit/push yet: repository contains other unrelated uncommitted changes and untracked files; preserve them.
 
+### Continuous-work workflow support (2026-12-19, later)
+The owner's rule: once an agent starts working in this workflow it never stops until it hits its usage limit (only an owner stop/pause or an irreversible-action approval overrides). The rule text lives in `pcbridge/TASK_DISPLAY.md` ("Continuous work rule") and is sent to every connecting agent through the server instructions; edit that file and restart to change it. Supporting code:
+- **Sessions survive restarts**: `agents.py` writes SHA-256 hashes of session tokens to `pcbridge_data/agents/sessions.json` (never raw tokens), drops expired/orphaned entries on load, and writes expiry refreshes at most hourly. A restart no longer logs a working agent out.
+- **Stall detection**: roster/owner snapshot add `stalled` (status `busy` but no call for 15+ minutes = the agent stopped) and `idle_seconds`. Shared in `AgentHub._presence`.
+- **Shared task queue** (`tasks.json`): tools `agent_task_add`, `agent_tasks`, `agent_task_claim`, `agent_task_update`. Claim with no id returns the best open task by priority (or the one you already hold). A task held by a stalled agent can be taken over, so a stopped agent never blocks the plan. Owner snapshot carries unfinished tasks; there is no task UI in the chat window yet (owner can still add tasks through `AgentHub.owner_add_task`).
+- Tests: `tests/test_agents.py` now 13 tests; full suite 266 passed. The 3 tests that failed once earlier in the session (process-spawn tests) passed on rerun, so treat them as flaky under load rather than a regression.
+- Restart: `scripts/pcbridge-control.ps1 -Action restart` launches a detached helper through WMI (survives the server stopping) and logs to `restart_helper.log`.
+
 ## Next steps (agreed direction; user asked for 2-4 to be done in order)
 1. DONE: one-click launcher.
 2. DONE: tunnel + auth hardening, real ngrok run on pcbridge's own domain passed doctor (pcbridge has its OWN ngrok account/domain, LocalBridge keeps the user's other one; both run at once).

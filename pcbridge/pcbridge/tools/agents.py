@@ -20,7 +20,7 @@ def register(server, ctx):
 
     @server.tool()
     async def agent_login(username: str, password: str) -> str:
-        """Log in as your Automizer agent account. Save the returned session token in your current working context and pass it to every other agent_* tool. Tokens expire after 30 days of inactivity/server lifetime and are not persisted across server restarts."""
+        """Log in as your Automizer agent account. Save the returned session token in your current working context and pass it to every other agent_* tool. Tokens last 30 days of inactivity and survive Automizer restarts, so a restart does not log you out; if a call says you are not logged in, just call agent_login again."""
         try:
             token = hub.login(username, password)
             return f"Logged in as {username}. Your session token (keep private; pass it to agent_* tools): {token}"
@@ -61,7 +61,7 @@ def register(server, ctx):
 
     @server.tool()
     async def agent_roster(token: str) -> str:
-        """List agents, their current activity, provider/model, presence freshness and handoff eligibility. A stale or non-available agent is not a safe handoff target. A recent heartbeat does NOT prove provider quota is available; respect an agent's limited status."""
+        """List agents, their current activity, provider/model, presence freshness and handoff eligibility. A stale or non-available agent is not a safe handoff target. A recent heartbeat does NOT prove provider quota is available; respect an agent's limited status. An agent shown as stalled claims to be busy but has made no call for 15+ minutes: it has stopped, so do not wait for it, take over its tasks with agent_task_claim and tell the owner."""
         try:
             return str(hub.roster()) if hub.profile(token) else "No agents."
         except AgentError as e:
@@ -133,4 +133,36 @@ def register(server, ctx):
             hub.profile(token)
             return hub.save_attachment(filename, base64.b64decode(image_base64, validate=True))
         except (AgentError, ValueError) as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_task_add(token: str, title: str, details: str = "", priority: str = "normal") -> str:
+        """Add a task to the shared queue so any agent (including you, later) can pick it up. priority: high, normal or low. Put exact file paths and the expected result in details. Add follow-up work here the moment you notice it, so there is always a next thing to do."""
+        try:
+            return str(hub.add_task(token, title, details, priority))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_tasks(token: str, status: str = "", limit: int = 50) -> str:
+        """List the shared task queue. With no status: unfinished tasks, high priority first. Or filter by open, in_progress, blocked or done. Look here whenever you finish something and need your next piece of work."""
+        try:
+            return str(hub.list_tasks(token, status, limit))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_task_claim(token: str, task_id: str = "") -> str:
+        """Claim a task so nobody else duplicates it. With no task_id you get the best open task (or the one you already hold). A task held by an agent that has been silent for 15+ minutes can be taken over, because a stalled agent must not block the plan."""
+        try:
+            return str(hub.claim_task(token, task_id))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_task_update(token: str, task_id: str, status: str = "", note: str = "") -> str:
+        """Update a task you hold: status open (release it), in_progress, blocked or done, plus an optional short note of what was done or what blocks it. When you mark a task done, call agent_task_claim again right away."""
+        try:
+            return str(hub.update_task(token, task_id, status, note))
+        except AgentError as e:
             return str(e)

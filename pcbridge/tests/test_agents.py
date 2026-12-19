@@ -102,3 +102,97 @@ def test_owner_chat_snapshot_and_message_receipts(tmp_path):
     snap = hub.owner_snapshot("general")
     agent_message = next(m for m in snap["messages"] if m["from"] == "AgentAlpha")
     assert "owner" in agent_message["read_by"]
+
+
+def _two(tmp_path):
+    hub = make(tmp_path)
+    hub.register("AgentAlpha", "a-strong-password-123")
+    hub.register("AgentBeta", "another-strong-password-456")
+    return hub, hub.login("AgentAlpha", "a-strong-password-123"), hub.login("AgentBeta", "another-strong-password-456")
+
+
+def test_sessions_survive_restart_and_store_no_raw_token(tmp_path):
+    hub = make(tmp_path)
+    hub.register("AgentAlpha", "a-strong-password-123")
+    token = hub.login("AgentAlpha", "a-strong-password-123")
+    assert token not in (tmp_path / "agents" / "sessions.json").read_text(encoding="utf-8")
+    restarted = AgentHub(tmp_path)
+    assert restarted.profile(token)["username"] == "AgentAlpha"
+    with pytest.raises(AgentError, match="Not logged in"):
+        restarted.profile("not-a-real-token")
+
+
+def test_expired_and_orphaned_sessions_are_dropped_on_load(tmp_path):
+    import json
+    hub = make(tmp_path)
+    hub.register("AgentAlpha", "a-strong-password-123")
+    token = hub.login("AgentAlpha", "a-strong-password-123")
+    path = tmp_path / "agents" / "sessions.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data = {k: [v[0], 1.0] for k, v in data.items()}          # expired long ago
+    data["junk"] = "not-a-session"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AgentError, match="Not logged in"):
+        AgentHub(tmp_path).profile(token)
+
+
+def test_busy_agent_that_goes_quiet_is_flagged_stalled(tmp_path):
+    import time
+    hub, alpha, beta = _two(tmp_path)
+    hub.set_status(alpha, "busy", "refactoring")
+    hub.set_status(beta, "available", "idle")
+    rows = {r["username"]: r for r in hub.roster()}
+    assert not rows["AgentAlpha"]["stalled"]
+    for a in hub._accounts.values():
+        a["updated_at"] = time.time() - 3600
+    rows = {r["username"]: r for r in hub.roster()}
+    assert rows["AgentAlpha"]["stalled"] is True              # busy but silent: it stopped
+    assert rows["AgentBeta"]["stalled"] is False              # merely idle/available
+    assert hub.owner_snapshot()["agents"][0]["presence"] == "stale"
+
+
+def test_task_queue_priority_claiming_and_updates(tmp_path):
+    hub, alpha, beta = _two(tmp_path)
+    low = hub.add_task(alpha, "Polish docs", "README pass", "low")
+    high = hub.add_task(alpha, "Fix startup crash", "overlay/app.py", "high")
+    with pytest.raises(AgentError, match="title"):
+        hub.add_task(alpha, "x")
+    with pytest.raises(AgentError, match="Priority"):
+        hub.add_task(alpha, "A valid title", "", "urgent")
+    assert [t["id"] for t in hub.list_tasks(alpha)] == [high["id"], low["id"]]
+    mine = hub.claim_task(alpha)
+    assert mine["id"] == high["id"] and mine["assignee"] == "AgentAlpha"
+    assert hub.claim_task(alpha)["id"] == high["id"]           # finish what you hold first
+    assert hub.claim_task(beta)["id"] == low["id"]             # beta gets the next open one
+    with pytest.raises(AgentError, match="being worked on by AgentAlpha"):
+        hub.claim_task(beta, high["id"])
+    with pytest.raises(AgentError, match="Only AgentAlpha"):
+        hub.update_task(beta, high["id"], "done")
+    done = hub.update_task(alpha, high["id"], "done", "fixed QMenu import")
+    assert done["status"] == "done" and done["notes"][-1]["note"] == "fixed QMenu import"
+    assert [t["status"] for t in hub.list_tasks(alpha, "done")] == ["done"]
+    assert all(t["status"] != "done" for t in hub.list_tasks(alpha))
+    hub.update_task(beta, low["id"], "open")                   # releasing clears the assignee
+    assert hub.list_tasks(alpha, "open")[0]["assignee"] == ""
+
+
+def test_stalled_agents_tasks_can_be_taken_over_and_tasks_persist(tmp_path):
+    import time
+    hub, alpha, beta = _two(tmp_path)
+    task = hub.add_task(alpha, "Port the overlay menu", "", "normal")
+    hub.claim_task(alpha)
+    with pytest.raises(AgentError, match="being worked on"):
+        hub.claim_task(beta, task["id"])
+    hub._accounts[hub._auth(alpha)["id"]]["updated_at"] = time.time() - 3600
+    taken = hub.claim_task(beta)                               # no id: takeover is a candidate too
+    assert taken["assignee"] == "AgentBeta" and "Took over from AgentAlpha" in taken["notes"][-1]["note"]
+    reloaded = AgentHub(tmp_path)
+    assert reloaded.list_tasks(beta)[0]["assignee"] == "AgentBeta"
+    assert reloaded.owner_add_task("Owner task", "", "high")["created_by"] == "You"
+    assert reloaded.claim_task(alpha)["title"] == "Owner task"  # alpha holds nothing now, so it gets the new one
+
+
+def test_claim_with_empty_queue_says_what_to_do_next(tmp_path):
+    hub, alpha, _ = _two(tmp_path)
+    with pytest.raises(AgentError, match="No open tasks"):
+        hub.claim_task(alpha)
