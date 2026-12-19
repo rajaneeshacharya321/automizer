@@ -19,6 +19,7 @@ node_modules/
 pcbridge_data/
 scout_recordings/
 scout_recordings_old/
+restart_helper.log
 /Automizer/
 
 # local browser profiles and logs

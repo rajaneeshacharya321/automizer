@@ -47,13 +47,30 @@ function Stop-Pcbridge {
 
 function Restart-Pcbridge {
     # Stopping pcbridge kills whatever launched this script when it was started
-    # through the bridge itself, so the start step would never run. Hand the
-    # stop+start to a detached PowerShell that survives the server exiting.
+    # through the bridge itself, and the bridge may also run commands inside a job
+    # object that kills every child when the server dies. So the helper is created
+    # through WMI (Win32_Process.Create): Windows' WMI service spawns it, which puts
+    # it outside the server's process tree and job. It logs each step so a failed
+    # restart can be diagnosed instead of guessed at.
     $self = $PSCommandPath
-    $helper = "Start-Sleep -Seconds 2; & '$self' -Action stop; Start-Sleep -Seconds 2; & '$self' -Action start"
-    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -WorkingDirectory $Root `
-        -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $helper)
-    Write-Host 'Restart scheduled in a detached helper (stop, then start in ~4s).'
+    $log = Join-Path $Root 'restart_helper.log'
+    $helper = @"
+`$log = '$log'
+function L(`$m) { Add-Content -Path `$log -Value ((Get-Date -Format 's') + ' ' + `$m) }
+L 'helper started'
+Start-Sleep -Seconds 2
+L 'stopping'
+& '$self' -Action stop *>> `$log
+Start-Sleep -Seconds 2
+L 'starting'
+& '$self' -Action start *>> `$log
+L 'helper done'
+"@
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($helper))
+    $cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $encoded"
+    $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $Root }
+    if ($r.ReturnValue -ne 0) { throw "Could not launch restart helper (WMI return $($r.ReturnValue))." }
+    Write-Host "Restart scheduled via WMI helper (pid $($r.ProcessId)); log: $log"
 }
 
 function Show-Menu {
