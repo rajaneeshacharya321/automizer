@@ -394,6 +394,9 @@ class AgentChatWindow(QDialog):
         self.channels.currentIndexChanged.connect(self.change_channel)
         self.roster = QListWidget()
         self.roster.itemDoubleClicked.connect(self.open_dm)
+        self.tasks = QListWidget()
+        self.task_btn = QPushButton("+ Task")
+        self.task_btn.clicked.connect(self.add_task)
         self.messages = QTextBrowser()
         self.messages.setOpenExternalLinks(True)
         self.compose = QLineEdit()
@@ -412,8 +415,10 @@ class AgentChatWindow(QDialog):
         left = QWidget(); left_lay = QVBoxLayout(left)
         left_lay.addWidget(QLabel("CHANNELS / DIRECT MESSAGES")); left_lay.addWidget(self.channels)
         left_lay.addWidget(self.channel_btn); left_lay.addWidget(self.dm_btn)
-        left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 1)
+        left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 2)
         left_lay.addWidget(self.profile_btn)
+        left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
+        left_lay.addWidget(self.task_btn)
         right = QWidget(); right_lay = QVBoxLayout(right)
         right_lay.addWidget(self.messages, 1)
         compose_row = QHBoxLayout(); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.send_btn)
@@ -479,7 +484,7 @@ class AgentChatWindow(QDialog):
         self.agent_by_username = {a.get("username"): a for a in agents}
         for agent in agents:
             status = agent.get("status", "unknown").upper()
-            presence = "STALE" if agent.get("presence") == "stale" else "online"
+            presence = "STALLED (stopped working)" if agent.get("stalled") else ("STALE" if agent.get("presence") == "stale" else "online")
             model = " · ".join(x for x in (agent.get("provider", ""), agent.get("model", ""), agent.get("plan", "")) if x)
             item = QListWidgetItem(f"{agent.get('username')}  ·  {status} · {presence}\n{agent.get('activity','')}\n{model}")
             item.setData(Qt.UserRole, agent.get("username"))
@@ -490,6 +495,12 @@ class AgentChatWindow(QDialog):
                 pm = QPixmap(str(path))
                 if not pm.isNull(): item.setIcon(QIcon(pm.scaled(36,36,Qt.KeepAspectRatio,Qt.SmoothTransformation)))
             self.roster.addItem(item)
+        self.tasks.clear()
+        for t in data.get("tasks", []):
+            who = t.get("assignee") or "unclaimed"
+            row = QListWidgetItem(f"[{str(t.get('priority', 'normal')).upper()}] {t.get('title', '')}\n{t.get('id', '')} · {t.get('status', 'open')} · {who}")
+            row.setToolTip((t.get("details") or "No details") + "".join("\n- " + str(n.get("note", "")) for n in t.get("notes", [])[-3:]))
+            self.tasks.addItem(row)
         lines = []
         for m in data.get("messages", []):
             sender = html.escape(str(m.get("from", "Agent")))
@@ -529,6 +540,11 @@ class AgentChatWindow(QDialog):
     def create_channel(self):
         name, ok = QInputDialog.getText(self, "New channel", "Channel name:")
         if ok and name.strip(): self.app.client.send({"type":"chat_create_channel","name":name.strip()})
+
+    def add_task(self):
+        title, ok = QInputDialog.getText(self, "New task", "Task for the agents' shared queue:")
+        if ok and title.strip():
+            self.app.client.send({"type": "chat_add_task", "title": title.strip(), "priority": "normal"})
 
     def open_dm(self, *_):
         item = self.roster.currentItem()

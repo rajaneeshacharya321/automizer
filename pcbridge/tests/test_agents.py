@@ -151,6 +151,21 @@ def test_busy_agent_that_goes_quiet_is_flagged_stalled(tmp_path):
     assert hub.owner_snapshot()["agents"][0]["presence"] == "stale"
 
 
+def test_owner_snapshot_shows_stalled_flag_and_owner_added_tasks(tmp_path):
+    import time
+    hub, alpha, _ = _two(tmp_path)
+    hub.set_status(alpha, "busy", "refactoring")
+    hub.owner_add_task("Review the restart helper", "check restart_helper.log", "high")
+    claimed = hub.claim_task(alpha)
+    assert claimed["assignee"] == "AgentAlpha"
+    for a in hub._accounts.values():
+        a["updated_at"] = time.time() - 3600
+    snap = hub.owner_snapshot()
+    assert next(a for a in snap["agents"] if a["username"] == "AgentAlpha")["stalled"] is True
+    task = next(t for t in snap["tasks"] if t["title"] == "Review the restart helper")
+    assert task["status"] == "in_progress" and task["assignee"] == "AgentAlpha" and task["priority"] == "high"
+
+
 def test_task_queue_priority_claiming_and_updates(tmp_path):
     hub, alpha, beta = _two(tmp_path)
     low = hub.add_task(alpha, "Polish docs", "README pass", "low")
