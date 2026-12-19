@@ -24,13 +24,15 @@ from pathlib import Path
 
 import websockets
 from PySide6.QtCore import QDir, QLockFile, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
-                                QFrame, QPushButton, QScrollArea, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
+                                QFrame, QPushButton, QScrollArea, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
+                                QTabWidget, QSlider, QColorDialog, QGroupBox, QGridLayout)
 
 from .. import admin, config
+from . import fx
 from ..hotkey_spec import resolve
 from ..launcher import ServerProcess, TunnelProcess
 from ..monitors import match_screen, relative_rect
@@ -56,45 +58,70 @@ LABELS = {
     "review_record": "Recording a site", "review_walk": "Walking a site", "review_snapshot": "Recording the page",
 }
 DEFAULTS = {"enabled": True, "glow": True, "ring": True, "dim": True, "toast": True,
+            "hud": True,          # status bar: agent name, current action, step count, elapsed time
+            "agent_cursor": True,  # named pointer that glides to each target
             "dry_run": True,      # dry_run only matters when the overlay launches the server (--serve)
             "browser": False}     # pass --browser to the server it launches (automation browser tools)
 MENU_ITEMS = [("enabled", "Overlay on"), ("glow", "Edge glow"), ("ring", "Target ring"),
+              ("hud", "Status bar"), ("agent_cursor", "Agent cursor"),
               ("dim", "Dim while I type a prompt"), ("toast", "Action label")]
+DESIGN_VERSION = 3          # bump to apply AURORA_LOOK once to saved settings made by an older design
+AURORA_LOOK = {"glow_pattern": "bezel", "ring_style": "lock", "hud": True, "agent_cursor": True}
+CLICK_TOOLS = {"mouse_click", "mouse_drag", "browser_click"}
 # Multi-choice options: key -> (menu title, [(value, label), ...]); first value is the default.
 CHOICES = {
     "glow_color": ("Glow colour", [("white", "White"), ("blue", "Ocean blue"), ("purple", "Violet"), ("green", "Mint"),
                                    ("amber", "Amber"), ("pink", "Sakura pink"), ("cyan", "Neon cyan"), ("magenta", "Magenta"),
                                    ("gold", "Gold"), ("lime", "Lime"), ("indigo", "Midnight indigo")]),
     "glow_size": ("Glow size", [("normal", "Normal"), ("thin", "Thin"), ("wide", "Wide"), ("huge", "Huge")]),
-    "glow_style": ("Glow animation", [("breathing", "Breathing"), ("steady", "Steady"), ("pulse", "Fast pulse")]),
+    "glow_pattern": ("Edge design", [("bezel", "Control frame (solid, status tab built in)"), ("aurora", "Aurora (soft bloom + travelling light)"), ("frame", "Full frame"), ("corners", "Corner brackets"), ("rails", "Side rails"), ("dashed", "Dashed perimeter"), ("flow", "Animated dotted circuit"), ("comet", "Comet perimeter")]),
+    "glow_style": ("Glow animation", [("breathing", "Breathing"), ("steady", "Steady"), ("pulse", "Fast pulse"), ("scan", "Scanning light")]),
     "dim_level": ("Dim strength", [("normal", "Normal"), ("light", "Light"), ("dark", "Dark")]),
     "toast_pos": ("Label position", [("bottom", "Bottom"), ("top", "Top"), ("center", "Centre")]),
+    "hud_pos": ("Status bar position", [("top", "Top"), ("bottom", "Bottom")]),
     "toast_size": ("Label size", [("normal", "Normal"), ("small", "Small"), ("large", "Large")]),
-    "toast_style": ("Label style", [("dark", "Dark glass"), ("light", "Light"), ("accent", "Glow colour")]),
-    "ring_style": ("Ring style", [("classic", "Classic"), ("pulse", "Pulse (double ring)"), ("dot", "Dot"), ("cross", "Crosshair")]),
+    "toast_style": ("Label style", [("dark", "Dark glass"), ("light", "Light"), ("accent", "Glow colour"), ("hud", "HUD outline")]),
+    "toast_shape": ("Label shape", [("pill", "Pill"), ("rounded", "Rounded"), ("square", "Sharp corners")]),
+    "ring_style": ("Click effect", [("lock", "Target lock-on (brackets + coordinates)"), ("classic", "Classic ripple"), ("pulse", "Expanding pulse"), ("dot", "Solid dot"), ("cross", "Crosshair"),
+                                    ("square", "Square lock-on"), ("diamond", "Diamond"), ("orbit", "Orbiting markers"), ("brackets", "Four brackets"),
+                                    ("burst", "Particle burst"), ("shockwave", "Double shockwave"), ("radar", "Radar ping")]),
     "ring_size": ("Ring size", [("normal", "Normal"), ("small", "Small"), ("large", "Large")]),
+    "ring_color": ("Click effect colour", [("match", "Match edge glow"), ("white", "White"), ("blue", "Ocean blue"), ("purple", "Violet"),
+                                           ("green", "Mint"), ("amber", "Amber"), ("pink", "Sakura pink"), ("cyan", "Neon cyan"),
+                                           ("magenta", "Magenta"), ("gold", "Gold"), ("lime", "Lime"), ("indigo", "Midnight indigo")]),
+    "toast_font": ("Notification typography", [("modern", "Modern sans"), ("mono", "Monospace"), ("serif", "Editorial serif"), ("condensed", "Condensed")]),
+    "toast_motion": ("Notification entrance", [("fade", "Soft fade"), ("slide", "Slide in"), ("zoom", "Pop / zoom"), ("snap", "Quick snap")]),
+    "trail_style": ("Cursor trail", [("off", "Off"), ("comet", "Comet tail"), ("sparkle", "Sparkles"), ("ribbon", "Light ribbon")]),
 }
 GLOW_COLORS = {"white": (255, 255, 255), "blue": (80, 160, 255), "purple": (170, 110, 255),
                "green": (90, 230, 170), "amber": (255, 190, 70), "pink": (255, 130, 190),
                "cyan": (0, 235, 255), "magenta": (255, 60, 200), "gold": (255, 215, 90),
                "lime": (150, 255, 60), "indigo": (110, 120, 255)}   # red stays reserved for the emergency stop
+CUSTOM_DEFAULTS = {"custom_color": "", "glow_intensity": 80, "toast_opacity": 88, "animation_speed": 100}
 GLOW_SIZES = {"thin": 28, "normal": GLOW_THICKNESS, "wide": 80, "huge": 120}
 DIM_ALPHA = {"light": 90, "normal": 150, "dark": 210}
 RING_SCALE = {"small": 0.7, "normal": 1.0, "large": 1.4}
 TOAST_FONT = {"small": 9, "normal": 11, "large": 14}
 # One-click looks: each sets several CHOICES at once (values must exist in CHOICES).
 PRESETS = {
-    "Classic":    dict(glow_color="white", glow_size="normal", glow_style="breathing", toast_style="dark", ring_style="classic"),
-    "Sakura":     dict(glow_color="pink", glow_size="wide", glow_style="breathing", toast_style="accent", ring_style="pulse"),
-    "Neon Tokyo": dict(glow_color="cyan", glow_size="wide", glow_style="pulse", toast_style="dark", ring_style="cross"),
-    "Aurora":     dict(glow_color="green", glow_size="huge", glow_style="breathing", toast_style="dark", ring_style="pulse"),
-    "Ember":      dict(glow_color="amber", glow_size="normal", glow_style="breathing", toast_style="accent", ring_style="classic"),
-    "Matrix":     dict(glow_color="lime", glow_size="thin", glow_style="steady", toast_style="dark", ring_style="cross"),
-    "Midnight":   dict(glow_color="indigo", glow_size="wide", glow_style="steady", toast_style="dark", ring_style="dot"),
-    "Royal Gold": dict(glow_color="gold", glow_size="normal", glow_style="steady", toast_style="accent", ring_style="pulse"),
-    "Calm":       dict(glow_color="blue", glow_size="thin", dim_level="light", ring_style="classic"),
-    "Focus":      dict(glow_color="amber", glow_size="wide", dim_level="dark", toast_pos="center", ring_style="classic"),
-    "Stealth":    dict(glow_color="white", glow_size="thin", glow_style="steady", dim_level="light", toast_style="dark", toast_size="small", ring_style="dot", ring_size="small"),
+    "Control Frame": dict(glow_color="cyan", glow_size="normal", glow_pattern="bezel", toast_style="hud", toast_shape="square", toast_motion="snap", ring_style="lock", trail_style="comet"),
+    "Aurora": dict(glow_color="cyan", glow_size="wide", glow_style="breathing", glow_pattern="aurora", toast_style="dark", toast_shape="pill", toast_motion="fade", ring_style="shockwave", trail_style="comet"),
+    "Arc Reactor": dict(glow_color="cyan", glow_size="wide", glow_style="pulse", glow_pattern="comet", toast_style="hud", toast_shape="square", toast_motion="snap", ring_style="shockwave", trail_style="comet"),
+    "Ghost Glass": dict(glow_color="blue", glow_size="thin", glow_style="breathing", glow_pattern="corners", toast_style="light", toast_shape="rounded", toast_motion="fade", ring_style="orbit", trail_style="off"),
+    "Synthwave": dict(glow_color="magenta", glow_size="wide", glow_style="pulse", glow_pattern="rails", toast_style="accent", toast_shape="pill", toast_motion="zoom", ring_style="burst", trail_style="ribbon"),
+    "Tactical Radar": dict(glow_color="green", glow_size="thin", glow_style="scan", glow_pattern="flow", toast_style="hud", toast_shape="square", toast_motion="slide", ring_style="radar", trail_style="comet"),
+    "Stardust": dict(glow_color="purple", glow_size="normal", glow_style="breathing", glow_pattern="corners", toast_style="dark", toast_shape="rounded", toast_motion="fade", ring_style="burst", trail_style="sparkle"),
+    "Paper Focus": dict(glow_color="amber", glow_size="thin", glow_style="steady", glow_pattern="rails", toast_style="light", toast_shape="square", toast_motion="snap", ring_style="classic", trail_style="off", dim_level="light"),
+}
+PRESET_DESCRIPTIONS = {
+    "Control Frame": "Solid frame with built-in status tab · action ticks · target lock-on",
+    "Aurora": "Soft edge bloom · travelling light · status bar + named cursor",
+    "Arc Reactor": "Charged perimeter · twin comets · shockwave clicks",
+    "Ghost Glass": "Quiet glass frame · orbit markers · soft labels",
+    "Synthwave": "Neon side rails · ribbon trail · particle bursts",
+    "Tactical Radar": "Scanning circuit · radar sweep · tracking trail",
+    "Stardust": "Breathing corners · sparkles · particle bursts",
+    "Paper Focus": "Minimal rails · restrained labels · subtle ripple",
 }
 
 CHAT_QSS = """
@@ -135,24 +162,43 @@ class Settings:
         self.path = path
         self.values = dict(DEFAULTS)
         self.values.update({k: opts[0][0] for k, (_t, opts) in CHOICES.items()})
+        self.values.update(CUSTOM_DEFAULTS)
+        self.values["design_version"] = DESIGN_VERSION
+        migrate = False
         try:
             saved = json.loads(path.read_text("utf-8"))
             self.values.update({k: bool(v) for k, v in saved.items() if k in DEFAULTS})
             for k, (_t, opts) in CHOICES.items():
                 if saved.get(k) in [o[0] for o in opts]:
                     self.values[k] = saved[k]
+            for k, default in CUSTOM_DEFAULTS.items():
+                value = saved.get(k, default)
+                if k == "custom_color" and isinstance(value, str) and (not value or re.fullmatch(r"#[0-9a-fA-F]{6}", value)):
+                    self.values[k] = value
+                elif k != "custom_color" and isinstance(value, int):
+                    self.values[k] = max(10, min(200 if k == "animation_speed" else 100, value))
+            if isinstance(saved, dict) and saved.get("design_version") != DESIGN_VERSION:
+                self.values.update(AURORA_LOOK)         # settings from an older design get the new look once; colours stay
+                migrate = True
         except (OSError, ValueError, AttributeError):
+            pass
+        if migrate:
+            self._save()
+
+    def _save(self):
+        try:
+            self.path.write_text(json.dumps(self.values, indent=2), "utf-8")
+        except OSError:
             pass
 
     def __getitem__(self, k):
         return self.values[k]
 
     def set(self, k, v):
-        self.values[k] = v if k in CHOICES else bool(v)
-        try:
-            self.path.write_text(json.dumps(self.values, indent=2), "utf-8")
-        except OSError:
-            pass
+        if k in CUSTOM_DEFAULTS and k != "custom_color":
+            v = max(10, min(200 if k == "animation_speed" else 100, int(v)))
+        self.values[k] = v if k in CHOICES or k in CUSTOM_DEFAULTS else bool(v)
+        self._save()
 
 
 # ---- websocket client (own thread, reconnects forever) --------------------------------
@@ -220,10 +266,21 @@ class Canvas(QWidget):
         self.mode = "idle"                      # idle | panic
         self.glow_t0 = self.glow_until = 0.0
         self.rings: list[tuple[float, float, float]] = []
+        self.trail: list[tuple[float, float, float]] = []
         self.hole: QRectF | None = None
         self.hole_until = 0.0
         self.toast = ("", 0.0)
+        self.toast_started = 0.0
         self.reset_hint = "Ctrl+Alt+Shift+Insert"      # App sets the real one from hotkeys.reset
+        self.hud = {"name": "Claude", "action": "", "tool": "", "steps": 0, "t0": 0.0, "state": "run", "recent": []}
+        self.hud_until = 0.0                    # status bar stays up until this time (pushed out while an action runs)
+        self.hud_t_in = 0.0
+        self.cur: list[float] | None = None     # gliding agent cursor: where it is drawn now ...
+        self.cur_to: tuple[float, float] | None = None     # ... and where it is heading (logical px)
+        self.cur_until = 0.0
+        self.cur_t_in = 0.0
+        self.cur_press = -10.0
+        self._last_tick = time.monotonic()
         self.timer = QTimer(self)
         self.timer.setInterval(33)
         self.timer.timeout.connect(self._tick)
@@ -244,10 +301,62 @@ class Canvas(QWidget):
         self.rings.append((px / self.dpr, py / self.dpr, time.monotonic()))
         self._wake()
 
+    def add_trail_point(self, px, py):
+        if not (self.s["enabled"] and self.s["trail_style"] != "off"):
+            return
+        self.trail.append((px / self.dpr, py / self.dpr, time.monotonic()))
+        self.trail = self.trail[-28:]
+        self._wake()
+
     def show_toast(self, text, secs=2.0):
         if not (self.s["enabled"] and self.s["toast"]):
             return
         self.toast = (text, time.monotonic() + secs)
+        self.toast_started = time.monotonic()
+        self._wake()
+
+    def note_action(self, label, tool="", state="run", hold=120.0):
+        """Status bar: show what the agent is doing now. The bar stays up while the action runs (up to `hold`
+        seconds; end_action() shortens it). Returns False when the bar is off, so the caller can fall back to a toast."""
+        if not (self.s["enabled"] and self.s["hud"]):
+            return False
+        now = time.monotonic()
+        h = self.hud
+        if now > self.hud_until:                    # a new burst of work: fresh step count, timer and history
+            h.update(steps=0, t0=now, recent=[], action="")
+            self.hud_t_in = now
+        elif h["action"] and label != h["action"]:
+            h["recent"] = ([(h["action"], now)] + list(h["recent"]))[:4]
+        h.update(action=str(label), tool=tool, state=state)
+        if state == "run":
+            h["steps"] += 1
+        self.hud_until = now + hold
+        self._wake()
+        return True
+
+    def end_action(self, linger=2.5):
+        now = time.monotonic()
+        if self.mode != "panic":
+            self.hud_until = min(self.hud_until, now + linger)
+
+    def glide_cursor(self, px, py, click=False):
+        """Send the agent cursor to a target (physical desktop pixels). It starts from the real pointer, so the
+        eye can follow the jump the real pointer makes instantly."""
+        if not (self.s["enabled"] and self.s["agent_cursor"]):
+            return
+        x, y = px / self.dpr, py / self.dpr
+        now = time.monotonic()
+        if self.cur is None or now > self.cur_until + 0.6:
+            try:
+                here = self.mapFromGlobal(QCursor.pos())
+                self.cur = [float(here.x()), float(here.y())]
+            except Exception:
+                self.cur = [x, y]
+            self.cur_t_in = now
+        self.cur_to = (x, y)
+        self.cur_until = now + 3.0
+        if click:
+            self.cur_press = now + 0.12                 # the squash lands as the glide arrives
         self._wake()
 
     def set_hole(self, rect_px):
@@ -289,36 +398,65 @@ class Canvas(QWidget):
     def set_mode(self, mode):
         self.mode = mode
         if mode == "panic":
-            self.glow_t0 = time.monotonic()
+            now = time.monotonic()
+            self.glow_t0 = now
             self.glow_until = 0.0
+            if self.hud_until < now:
+                self.hud.update(steps=0, t0=now, recent=[])
+                self.hud_t_in = now
+            self.hud.update(action="Emergency stop", state="panic")
+            self.hud_until = now + 1e9                  # stays until reset
             self.show_toast(f"Emergency stop. {self.reset_hint} to reset", 6.0)
             self._wake()
         else:
             self.glow_until = 0.0
+            self.hud_until = 0.0
+            self.hud["state"] = "run"
 
     def clear_all(self):
-        self.rings, self.hole, self.toast, self.glow_until = [], None, ("", 0.0), 0.0
+        self.rings, self.trail, self.hole, self.toast, self.glow_until = [], [], None, ("", 0.0), 0.0
+        self.hud_until, self.cur, self.cur_to = 0.0, None, None
         self.mode = "idle"
 
     # -- internals --
     def _glow_on(self, now):
         return self.s["enabled"] and self.s["glow"] and (self.mode == "panic" or now < self.glow_until)
 
+    def _hud_on(self, now):
+        return self.s["enabled"] and self.s["hud"] and now < self.hud_until and bool(self.hud["action"])
+
+    def _cursor_on(self, now):
+        return (self.s["enabled"] and self.s["agent_cursor"] and self.cur is not None and self.cur_to is not None
+                and now < self.cur_until)
+
+    def _accent(self):
+        c = QColor(self.s["custom_color"])
+        return c if c.isValid() else QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
+
     def _active(self, now):
         if not self.s["enabled"]:
             return False
-        return (self._glow_on(now) or (self.s["dim"] and self.hole is not None)
-                or (self.s["ring"] and bool(self.rings)) or (self.s["toast"] and now < self.toast[1]))
+        return (self._glow_on(now) or (self.s["dim"] and self.hole is not None) or self._hud_on(now) or self._cursor_on(now)
+                or (self.s["ring"] and bool(self.rings)) or bool(self.trail) or (self.s["toast"] and now < self.toast[1]))
 
     def _wake(self):
         if not self.isVisible():
             self.show()
         if not self.timer.isActive():
+            self._last_tick = time.monotonic()
             self.timer.start()
 
     def _tick(self):
         now = time.monotonic()
+        dt, self._last_tick = min(0.1, now - self._last_tick), now
         self.rings = [r for r in self.rings if now - r[2] < RING_LIFE]
+        self.trail = [r for r in self.trail if now - r[2] < 0.65]
+        if self.cur is not None and self.cur_to is not None:      # ease the agent cursor toward its target
+            k = 1.0 - math.exp(-dt * 11.0)
+            self.cur[0] += (self.cur_to[0] - self.cur[0]) * k
+            self.cur[1] += (self.cur_to[1] - self.cur[1]) * k
+            if now > self.cur_until:
+                self.cur = self.cur_to = None
         if self.hole is not None and now > self.hole_until:
             self.hole = None
         if not self._active(now):
@@ -351,13 +489,34 @@ class Canvas(QWidget):
             path.addRect(self.hole)
             p.fillPath(path, QColor(0, 0, 0, DIM_ALPHA.get(self.s["dim_level"], 150)))   # odd-even fill leaves the hole clear
 
+        if self.trail and self.s["trail_style"] != "off":
+            tc = QColor(self.s["custom_color"])
+            if not tc.isValid():
+                tc = QColor(*GLOW_COLORS.get(self.s["glow_color"], (0, 235, 255)))
+            for i in range(1, len(self.trail)):
+                x1, y1, _ = self.trail[i - 1]
+                x2, y2, stamp = self.trail[i]
+                alpha = max(0, int(220 * (1 - (now - stamp) / 0.65) * i / len(self.trail)))
+                if self.s["trail_style"] == "sparkle":
+                    p.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), alpha), 2.2))
+                    p.drawLine(QPointF(x2 - 4, y2 - 4), QPointF(x2 + 4, y2 + 4))
+                    p.drawLine(QPointF(x2 + 4, y2 - 4), QPointF(x2 - 4, y2 + 4))
+                else:
+                    width = 2.0 if self.s["trail_style"] == "comet" else 5.0
+                    p.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), alpha), width, Qt.SolidLine, Qt.RoundCap))
+                    p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
         if self._glow_on(now):
             fade_in = min(1.0, (now - self.glow_t0) / 0.3)
             fade_out = 1.0 if self.mode == "panic" else min(1.0, (self.glow_until - now) / 0.6)
             style = self.s["glow_style"]
-            wave = 1.0 if style == "steady" else (0.7 + 0.3 * math.sin(now * 9.0)) if style == "pulse" else (0.82 + 0.18 * math.sin(now * 3.0))
-            alpha = int(210 * fade_in * fade_out * wave)
-            col = QColor(255, 70, 70) if self.mode == "panic" else QColor(*GLOW_COLORS.get(self.s["glow_color"], (255, 255, 255)))
+            speed = self.s["animation_speed"] / 100.0
+            wave = 1.0 if style == "steady" else (0.7 + 0.3 * math.sin(now * 9.0 * speed)) if style == "pulse" else (0.82 + 0.18 * math.sin(now * 3.0 * speed))
+            if style == "scan":
+                wave = 0.58 + 0.42 * (0.5 + 0.5 * math.sin(now * 2.2 * speed))
+            alpha = int(210 * fade_in * fade_out * wave * self.s["glow_intensity"] / 100)
+            custom = QColor(self.s["custom_color"])
+            col = QColor(255, 70, 70) if self.mode == "panic" else (custom if custom.isValid() else QColor(*GLOW_COLORS.get(self.s["glow_color"], (255, 255, 255))))
             t = GLOW_SIZES.get(self.s["glow_size"], GLOW_THICKNESS)
 
             def band(rect, a, b):
@@ -369,10 +528,62 @@ class Canvas(QWidget):
                 g.setColorAt(1, c0)
                 p.fillRect(rect, QBrush(g))
 
-            band(QRectF(0, 0, w, t), QPointF(0, 0), QPointF(0, t))
-            band(QRectF(0, h - t, w, t), QPointF(0, h), QPointF(0, h - t))
-            band(QRectF(0, 0, t, h), QPointF(0, 0), QPointF(t, 0))
-            band(QRectF(w - t, 0, t, h), QPointF(w, 0), QPointF(w - t, 0))
+            pattern = self.s["glow_pattern"]
+            if pattern == "aurora":
+                fx.paint_aurora(p, w, h, now, col, alpha / 210.0, t, speed)
+            elif pattern == "bezel":
+                pass                                    # drawn below: it also stays up while an action runs
+            elif pattern == "rails":
+                band(QRectF(0, 0, t, h), QPointF(0, 0), QPointF(t, 0))
+                band(QRectF(w - t, 0, t, h), QPointF(w, 0), QPointF(w - t, 0))
+            elif pattern == "corners":
+                length = max(90, min(w, h) * 0.16)
+                for x, y, sx, sy in ((0, 0, 1, 1), (w, 0, -1, 1), (0, h, 1, -1), (w, h, -1, -1)):
+                    band(QRectF(x if sx > 0 else x-t, y if sy > 0 else y-t, length, t), QPointF(x, y), QPointF(x, y+sy*t))
+                    band(QRectF(x if sx > 0 else x-t, y if sy > 0 else y-t, t, length), QPointF(x, y), QPointF(x+sx*t, y))
+            elif pattern == "dashed":
+                p.save()
+                pen = QPen(QColor(col.red(), col.green(), col.blue(), alpha), max(2, t * 0.12), Qt.DashLine, Qt.RoundCap)
+                pen.setDashPattern([2.5, 1.7])
+                p.setPen(pen)
+                p.drawRect(QRectF(t/2, t/2, w-t, h-t))
+                p.restore()
+            elif pattern in ("flow", "comet"):
+                p.save()
+                p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), int(alpha * 0.25)), max(2, t * 0.10)))
+                p.drawRoundedRect(QRectF(t/2, t/2, w-t, h-t), 16, 16)
+                perimeter = max(1.0, 2 * ((w - t) + (h - t)))
+                count = 24 if pattern == "flow" else 2
+                for index in range(count):
+                    q = (now * (260 if pattern == "comet" else 110) * speed + index * perimeter / count) % perimeter
+                    seg = 38 if pattern == "comet" else 5
+                    if q < w-t:
+                        a1, a2 = QPointF(t+q, t/2), QPointF(min(w-t, t+q+seg), t/2)
+                    elif q < w-t+h-t:
+                        v = q-(w-t); a1, a2 = QPointF(w-t/2, t+v), QPointF(w-t/2, min(h-t, t+v+seg))
+                    elif q < 2*(w-t)+h-t:
+                        v = q-(w-t+h-t); a1, a2 = QPointF(w-t-v, h-t/2), QPointF(max(t, w-t-v-seg), h-t/2)
+                    else:
+                        v = q-(2*(w-t)+h-t); a1, a2 = QPointF(t/2, h-t-v), QPointF(t/2, max(t, h-t-v-seg))
+                    p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), alpha), max(2, t * (0.16 if pattern == "comet" else 0.09)), Qt.SolidLine, Qt.RoundCap))
+                    p.drawLine(a1, a2)
+                p.restore()
+            else:
+                band(QRectF(0, 0, w, t), QPointF(0, 0), QPointF(0, t))
+                band(QRectF(0, h - t, w, t), QPointF(0, h), QPointF(0, h - t))
+                band(QRectF(0, 0, t, h), QPointF(0, 0), QPointF(t, 0))
+                band(QRectF(w - t, 0, t, h), QPointF(w, 0), QPointF(w - t, 0))
+
+        bezel_rect = None
+        if (self.s["glow_pattern"] == "bezel" and self.s["enabled"] and self.s["glow"]
+                and (self._glow_on(now) or self._hud_on(now))):
+            on_glow = self._glow_on(now)
+            t0 = self.glow_t0 if on_glow else self.hud_t_in
+            until = max(self.glow_until if self.mode != "panic" else now + 9, self.hud_until)
+            lvl = (min(1.0, (now - t0) / 0.3) * min(1.0, max(0.0, (until - now) / 0.5))
+                   * (0.55 + 0.45 * self.s["glow_intensity"] / 100.0))
+            bezel_rect = fx.paint_bezel(p, w, h, now, self._accent(), lvl, GLOW_SIZES.get(self.s["glow_size"], GLOW_THICKNESS) * 0.18,
+                                        self.s["animation_speed"] / 100.0, self.hud, self.s["hud_pos"], self.s["hud"])
 
         if self.s["ring"]:
             for x, y, t0 in self.rings:
@@ -383,7 +594,70 @@ class Canvas(QWidget):
                 a = 255 if age < 0.35 else int(255 * max(0.0, 1 - (age - 0.35) / (RING_LIFE - 0.35)))
                 p.setBrush(Qt.NoBrush)
                 style = self.s["ring_style"]
-                gc = QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
+                if self.s["ring_color"] == "match":
+                    gc = QColor(self.s["custom_color"])
+                    if not gc.isValid():
+                        gc = QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
+                else:
+                    gc = QColor(*GLOW_COLORS.get(self.s["ring_color"], (120, 170, 255)))
+                if style == "lock":
+                    ease = 1 - (1 - min(1.0, age / 0.30)) ** 3
+                    rr = (58 - 38 * ease) * sc                        # four brackets snap onto the target
+                    arm = 13 * sc
+                    ca = int(a * 0.98)
+                    for pen in (QPen(QColor(0, 0, 0, int(ca * 0.45)), 7, Qt.SolidLine, Qt.SquareCap),
+                                QPen(QColor(gc.red(), gc.green(), gc.blue(), ca), 3.2, Qt.SolidLine, Qt.SquareCap)):
+                        p.setPen(pen)                                 # dark underlay first, so it reads on light windows
+                        for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                            bx, by = x + sx * rr, y + sy * rr
+                            p.drawLine(QPointF(bx, by), QPointF(bx - sx * arm, by))
+                            p.drawLine(QPointF(bx, by), QPointF(bx, by - sy * arm))
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(gc.red(), gc.green(), gc.blue(), ca))
+                    p.drawEllipse(QPointF(x, y), 3.4, 3.4)
+                    if age > 0.12:                                    # coordinate tag, like a targeting readout
+                        tag_font = QFont("Consolas", 8)
+                        tag_font.setBold(True)
+                        p.setFont(tag_font)
+                        label = f"{int(x * self.dpr)}, {int(y * self.dpr)}"
+                        tw = p.fontMetrics().horizontalAdvance(label) + 12
+                        tag = QRectF(x + rr + 6, y - rr - 20, tw, 17)
+                        p.setBrush(QColor(gc.red(), gc.green(), gc.blue(), int(ca * 0.95)))
+                        p.drawRoundedRect(tag, 2, 2)
+                        p.setPen(QColor(14, 16, 24, ca) if (gc.red() * 299 + gc.green() * 587 + gc.blue() * 114) / 1000 > 150 else QColor(255, 255, 255, ca))
+                        p.drawText(tag, Qt.AlignCenter, label)
+                    continue
+                if style == "burst":
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.9)), 2.2, Qt.SolidLine, Qt.RoundCap))
+                    spread = 14 + 42 * min(1.0, age / 0.55)
+                    for j in range(12):
+                        angle = j * math.tau / 12 + 0.12
+                        inner = spread * 0.52
+                        outer = spread + (8 if j % 2 == 0 else 0)
+                        p.drawLine(QPointF(x + math.cos(angle)*inner, y + math.sin(angle)*inner),
+                                   QPointF(x + math.cos(angle)*outer, y + math.sin(angle)*outer))
+                        p.setBrush(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.8)))
+                        p.setPen(Qt.NoPen)
+                        p.drawEllipse(QPointF(x + math.cos(angle)*outer, y + math.sin(angle)*outer), 2.5, 2.5)
+                    continue
+                if style == "shockwave":
+                    p.setBrush(Qt.NoBrush)
+                    for offset, opacity in ((0, 0.95), (22, 0.55)):
+                        rr = (12 + age * 135 + offset) * sc
+                        p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * opacity)), 2.5))
+                        p.drawEllipse(QPointF(x, y), rr, rr)
+                    continue
+                if style == "radar":
+                    p.setBrush(Qt.NoBrush)
+                    rr = (22 + 18 * k) * sc
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.85)), 2))
+                    p.drawEllipse(QPointF(x, y), rr, rr)
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.9)), 2.5))
+                    p.drawLine(QPointF(x, y), QPointF(x + math.cos(now * 8) * rr, y + math.sin(now * 8) * rr))
+                    for mark in range(4):
+                        ang = mark * math.pi / 2
+                        p.drawLine(QPointF(x + math.cos(ang)*(rr-4), y + math.sin(ang)*(rr-4)), QPointF(x + math.cos(ang)*(rr+4), y + math.sin(ang)*(rr+4)))
+                    continue
                 if style == "dot":
                     p.setPen(Qt.NoPen)
                     gc.setAlpha(a)
@@ -391,15 +665,45 @@ class Canvas(QWidget):
                     d = (9 + 5 * (1 - k)) * sc
                     p.drawEllipse(QPointF(x, y), d, d)
                     continue
-                p.setPen(QPen(QColor(120, 170, 255, int(a * 0.6)) if style == "classic" else QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.6)), 6))
+                p.setPen(QPen(QColor(0, 0, 0, int(a * 0.40)), 10))           # dark halo: keeps the ring visible on white windows
+                p.drawEllipse(QPointF(x, y), r + 4, r + 4)
+                p.setPen(QPen(QColor(120, 170, 255, int(a * 0.85)) if style == "classic" else QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.85)), 6))
                 p.drawEllipse(QPointF(x, y), r + 4, r + 4)
                 if style == "cross":
-                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.9)), 2))
                     arm = r + 16 * sc
-                    p.drawLine(QPointF(x - arm, y), QPointF(x - r * 0.35, y))
-                    p.drawLine(QPointF(x + r * 0.35, y), QPointF(x + arm, y))
-                    p.drawLine(QPointF(x, y - arm), QPointF(x, y - r * 0.35))
-                    p.drawLine(QPointF(x, y + r * 0.35), QPointF(x, y + arm))
+                    arms = ((QPointF(x - arm, y), QPointF(x - r * 0.35, y)), (QPointF(x + r * 0.35, y), QPointF(x + arm, y)),
+                            (QPointF(x, y - arm), QPointF(x, y - r * 0.35)), (QPointF(x, y + r * 0.35), QPointF(x, y + arm)))
+                    for pen in (QPen(QColor(0, 0, 0, int(a * 0.40)), 6), QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.95)), 3)):
+                        p.setPen(pen)                                           # dark halo first, then the colour on top
+                        for start, end in arms:
+                            p.drawLine(start, end)
+                elif style == "square":
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.95)), 3))
+                    p.drawRect(QRectF(x-r, y-r, 2*r, 2*r))
+                elif style == "diamond":
+                    diamond = QPainterPath()
+                    diamond.moveTo(x, y-r-7)
+                    diamond.lineTo(x+r+7, y)
+                    diamond.lineTo(x, y+r+7)
+                    diamond.lineTo(x-r-7, y)
+                    diamond.closeSubpath()
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.95)), 2.5))
+                    p.drawPath(diamond)
+                elif style == "orbit":
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.95)), 2.5))
+                    orbit_r = r + 12 * sc
+                    for angle in (now * 2.8, now * 2.8 + 2.094, now * 2.8 + 4.188):
+                        ox, oy = x + math.cos(angle) * orbit_r, y + math.sin(angle) * orbit_r
+                        p.setBrush(QColor(gc.red(), gc.green(), gc.blue(), a))
+                        p.drawEllipse(QPointF(ox, oy), 3.5 * sc, 3.5 * sc)
+                    p.setBrush(Qt.NoBrush)
+                elif style == "brackets":
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.95)), 3, Qt.SolidLine, Qt.RoundCap))
+                    arm = 12 * sc
+                    for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                        bx, by = x + sx * (r + 5), y + sy * (r + 5)
+                        p.drawLine(QPointF(bx, by), QPointF(bx - sx * arm, by))
+                        p.drawLine(QPointF(bx, by), QPointF(bx, by - sy * arm))
                 if style == "pulse":
                     p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.35)), 2))
                     pr = (r + 14 + 22 * min(1.0, age / RING_LIFE)) * 1.0
@@ -408,28 +712,71 @@ class Canvas(QWidget):
                 p.setBrush(QColor(255, 255, 255, int(a * 0.15)))
                 p.drawEllipse(QPointF(x, y), r, r)
 
+        hud_rect, hud_extra = bezel_rect, 0.0
+        if self._hud_on(now) and self.s["glow_pattern"] != "bezel":      # with the control frame the tab IS the status bar
+            appear = min(1.0, (now - self.hud_t_in) / 0.35) * min(1.0, max(0.0, (self.hud_until - now) / 0.45))
+            hud_rect, hud_extra = fx.paint_hud(p, w, h, now, self.hud, self._accent(), self.s["hud_pos"], appear,
+                                               self.s["toast_opacity"] / 100.0)
+        if self._cursor_on(now):
+            lvl = min(1.0, (now - self.cur_t_in) / 0.18) * min(1.0, max(0.0, (self.cur_until - now) / 0.5))
+            press = max(0.0, min(1.0, 1.0 - (now - self.cur_press) / 0.32))
+            fx.paint_cursor(p, self.cur[0], self.cur[1], now, self._accent(), self.hud.get("name") or "Claude", press, lvl)
+
         text, until = self.toast
         if self.s["toast"] and text and now < until:
-            p.setFont(QFont("Segoe UI", TOAST_FONT.get(self.s["toast_size"], 11)))
+            family = {"modern": "Segoe UI", "mono": "Consolas", "serif": "Georgia", "condensed": "Bahnschrift SemiCondensed"}.get(self.s["toast_font"], "Segoe UI")
+            p.setFont(QFont(family, TOAST_FONT.get(self.s["toast_size"], 11)))
             fm = p.fontMetrics()
             tw, th = fm.horizontalAdvance(text) + 40, fm.height() + 18
             pos = self.s["toast_pos"]
             ty = 60 if pos == "top" else (h - th) / 2 if pos == "center" else h - th - 70
+            if hud_rect is not None and pos == self.s["hud_pos"]:        # keep clear of the status bar and its history
+                ty += (hud_rect.height() + hud_extra + 18) * (1 if pos == "top" else -1)
             rect = QRectF((w - tw) / 2, ty, tw, th)
+            motion = self.s["toast_motion"]
+            elapsed = max(0.0, now - self.toast_started)
+            remaining = max(0.0, until - now)
+            entrance = min(1.0, elapsed / (0.28 if motion == "snap" else 0.42))
+            exit_alpha = min(1.0, remaining / 0.22)
+            if motion == "slide":
+                rect.translate(0, (1.0 - entrance) * 34)
+            elif motion == "zoom":
+                scale = 0.82 + 0.18 * entrance
+                rect = QRectF(rect.center().x() - rect.width()*scale/2, rect.center().y() - rect.height()*scale/2, rect.width()*scale, rect.height()*scale)
+            elif motion == "snap":
+                rect.translate(0, (1.0 - entrance) * 10)
             tstyle = self.s["toast_style"]
             if self.mode == "panic":
                 bg, fg = QColor(150, 20, 20, 235), QColor(255, 255, 255, 250)
             elif tstyle == "light":
-                bg, fg = QColor(245, 246, 250, 235), QColor(20, 22, 30, 245)
+                bg, fg = QColor(245, 246, 250, int(235 * self.s["toast_opacity"] / 100)), QColor(20, 22, 30, 245)
             elif tstyle == "accent":
-                ac = QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
-                bg = QColor(ac.red(), ac.green(), ac.blue(), 225)
+                ac = QColor(self.s["custom_color"])
+                if not ac.isValid():
+                    ac = QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
+                bg = QColor(ac.red(), ac.green(), ac.blue(), int(225 * self.s["toast_opacity"] / 100))
                 fg = QColor(15, 15, 20, 245) if (ac.red() * 299 + ac.green() * 587 + ac.blue() * 114) / 1000 > 140 else QColor(255, 255, 255, 245)
+            elif tstyle == "hud":
+                ac = QColor(self.s["custom_color"])
+                if not ac.isValid():
+                    ac = QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
+                bg, fg = QColor(10, 16, 25, int(225 * self.s["toast_opacity"] / 100)), QColor(225, 240, 250, 245)
             else:
-                bg, fg = QColor(20, 20, 24, 215), QColor(255, 255, 255, 240)
-            p.setPen(Qt.NoPen)
+                bg, fg = QColor(20, 20, 24, int(215 * self.s["toast_opacity"] / 100)), QColor(255, 255, 255, 240)
+            if motion == "fade":
+                entrance_alpha = min(1.0, elapsed / 0.35)
+            else:
+                entrance_alpha = entrance
+            bg.setAlpha(int(bg.alpha() * entrance_alpha * exit_alpha))
+            fg.setAlpha(int(fg.alpha() * entrance_alpha * exit_alpha))
+            if tstyle == "hud":
+                p.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 230), 1.4))
+            else:
+                p.setPen(Qt.NoPen)
             p.setBrush(bg)
-            p.drawRoundedRect(rect, th / 2, th / 2)
+            shape = self.s["toast_shape"]
+            radius = 2 if shape == "square" else 8 if shape == "rounded" else th / 2
+            p.drawRoundedRect(rect, radius, radius)
             p.setPen(fg)
             p.drawText(rect, Qt.AlignCenter, text)
         p.end()
@@ -612,40 +959,349 @@ class LogViewer(QDialog):
         self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
 
 
+class PresetPreviewCard(QFrame):
+    """Clickable preset tile with a miniature rendered desktop/effect preview."""
+    def __init__(self, name, look, callback):
+        super().__init__()
+        self.name, self.look, self.callback = name, look, callback
+        self.setObjectName("presetCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumSize(190, 142)
+        self.setToolTip(PRESET_DESCRIPTIONS.get(name, "Apply this complete overlay look"))
+        self.setStyleSheet("QFrame#presetCard { background:#171e2a; border:1px solid #303b50; border-radius:12px; } QFrame#presetCard:hover { background:#202b3c; border:1px solid #7185b8; }")
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.callback(self.name)
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect().adjusted(8, 8, -8, -8)
+        rgb = GLOW_COLORS.get(self.look.get("glow_color", "cyan"), GLOW_COLORS["cyan"])
+        c = QColor(*rgb)
+        # Miniature desktop stage
+        stage = QRectF(r.left(), r.top(), r.width(), 88)
+        p.setPen(QPen(QColor(55, 67, 88), 1))
+        p.setBrush(QColor(9, 14, 23))
+        p.drawRoundedRect(stage, 8, 8)
+        inner = stage.adjusted(5, 5, -5, -5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(22, 31, 45))
+        p.drawRoundedRect(inner, 5, 5)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(c.red(), c.green(), c.blue(), 170), 2.2))
+        pattern = self.look.get("glow_pattern", "frame")
+        if pattern == "corners":
+            for x, sx in ((inner.left()+3, 1), (inner.right()-3, -1)):
+                for y, sy in ((inner.top()+3, 1), (inner.bottom()-3, -1)):
+                    p.drawLine(QPointF(x, y), QPointF(x+sx*18, y))
+                    p.drawLine(QPointF(x, y), QPointF(x, y+sy*15))
+        elif pattern == "rails":
+            p.drawLine(QPointF(inner.left()+4, inner.top()+3), QPointF(inner.left()+4, inner.bottom()-3))
+            p.drawLine(QPointF(inner.right()-4, inner.top()+3), QPointF(inner.right()-4, inner.bottom()-3))
+        elif pattern in ("flow", "comet"):
+            for i in range(12 if pattern == "flow" else 3):
+                x = inner.left()+10+i*(inner.width()-20)/(11 if pattern == "flow" else 2)
+                p.drawPoint(QPointF(x, inner.top()+3))
+            if pattern == "comet":
+                p.setPen(QPen(c, 4, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(inner.left()+12, inner.top()+3), QPointF(inner.left()+48, inner.top()+3))
+        elif pattern == "aurora":
+            p.setBrush(Qt.NoBrush)
+            for i in range(6):                                   # soft bloom: wide faint strokes down to a bright rim
+                k = i / 5
+                p.setPen(QPen(QColor(c.red(), c.green(), c.blue(), int(14 + 120 * k * k)), 1.2 + 9 * (1 - k) ** 1.5))
+                p.drawRoundedRect(inner.adjusted(1, 1, -1, -1), 5, 5)
+        else:
+            p.drawRoundedRect(inner.adjusted(2, 2, -2, -2), 4, 4)
+        # Distinct click-effect glyph
+        cx, cy = inner.center().x(), inner.center().y()+2
+        style = self.look.get("ring_style", "classic")
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(c.red(), c.green(), c.blue(), 230), 1.7))
+        if style in ("shockwave", "pulse", "classic", "radar"):
+            p.drawEllipse(QPointF(cx, cy), 10, 10)
+            if style in ("shockwave", "radar"):
+                p.drawEllipse(QPointF(cx, cy), 16, 16)
+        elif style == "burst":
+            for i in range(8):
+                a = i * math.tau / 8
+                p.drawLine(QPointF(cx+5*math.cos(a), cy+5*math.sin(a)), QPointF(cx+15*math.cos(a), cy+15*math.sin(a)))
+        elif style == "orbit":
+            p.drawEllipse(QPointF(cx, cy), 12, 7)
+            p.drawEllipse(QPointF(cx+12, cy), 2, 2)
+        else:
+            p.drawLine(QPointF(cx-9, cy), QPointF(cx+9, cy))
+            p.drawLine(QPointF(cx, cy-9), QPointF(cx, cy+9))
+        # Small notification sample
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(c.red(), c.green(), c.blue(), 38))
+        toast = QRectF(inner.left()+inner.width()*0.57, inner.bottom()-18, inner.width()*0.34, 10)
+        p.drawRoundedRect(toast, 3, 3)
+        p.setPen(QColor(235, 240, 250))
+        p.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
+        p.drawText(QRectF(r.left()+2, stage.bottom()+6, r.width()-4, 17), Qt.AlignLeft | Qt.AlignVCenter, self.name)
+        p.setPen(QColor(139, 153, 177))
+        p.setFont(QFont("Segoe UI", 7))
+        p.drawText(QRectF(r.left()+2, stage.bottom()+23, r.width()-4, 22), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, PRESET_DESCRIPTIONS.get(self.name, ""))
+
+
 class OverlaySettingsDialog(QDialog):
-    """All overlay options in one window; every change applies and previews immediately."""
+    """Visual overlay studio; settings apply immediately and the preview mirrors the current choices."""
     def __init__(self, app):
         super().__init__()
         self.app = app
         self.setWindowTitle("Automizer — Overlay settings")
-        self.setStyleSheet(CHAT_QSS)
-        self.resize(420, 560)
-        form = QFormLayout()
+        self.setObjectName("overlayStudio")
+        self.setStyleSheet(CHAT_QSS + """
+        QDialog#overlayStudio { background: #10131b; }
+        QDialog#overlayStudio QLabel { color: #9aa5bd; font-size: 11px; letter-spacing: 0; padding-top: 2px; }
+        QDialog#overlayStudio QLabel#studioTitle { color: #f2f5ff; font-size: 21px; font-weight: 700; }
+        QDialog#overlayStudio QLabel#studioSub { color: #8792aa; font-size: 12px; }
+        QDialog#overlayStudio QTabWidget::pane { border: 1px solid #293247; border-radius: 12px; background: #151a25; top: -1px; }
+        QDialog#overlayStudio QTabBar::tab { background: #171d2a; color: #8995ad; padding: 10px 16px; margin-right: 4px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
+        QDialog#overlayStudio QTabBar::tab:selected { background: #29334a; color: #f1f4ff; }
+        QDialog#overlayStudio QComboBox { min-height: 28px; padding: 5px 10px; background: #1c2433; border: 1px solid #303b52; border-radius: 8px; }
+        QDialog#overlayStudio QPushButton { min-height: 28px; }
+        QDialog#overlayStudio QPushButton#testEffects { background: #6269ef; border: 0; color: white; font-weight: 650; padding: 8px 16px; }
+        QDialog#overlayStudio QCheckBox { padding: 5px 8px; background: #1a2231; border: 1px solid #2c374d; border-radius: 8px; }
+        QDialog#overlayStudio QCheckBox::indicator { width: 15px; height: 15px; }
+        """)
+        self.resize(720, 760)
+        self.setMinimumSize(620, 650)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 18, 22, 20)
+        root.setSpacing(12)
+        heading = QLabel("OVERLAY STUDIO")
+        heading.setObjectName("studioTitle")
+        subtitle = QLabel("Shape the way Automizer appears on your desktop. Changes preview as you make them.")
+        subtitle.setObjectName("studioSub")
+        root.addWidget(heading)
+        root.addWidget(subtitle)
+
+        top = QHBoxLayout()
+        top.addWidget(QLabel("THEME PRESET"))
         self.preset = QComboBox()
         self.preset.addItem("Custom")
         self.preset.addItems(list(PRESETS))
         self.preset.activated.connect(lambda i: i > 0 and self.apply(self.preset.itemText(i)))
-        form.addRow("Theme preset", self.preset)
+        self.preset.setMinimumWidth(180)
+        top.addWidget(self.preset)
+        save_btn = QPushButton("Save my look")
+        save_btn.clicked.connect(self.save_theme)
+        top.addWidget(save_btn)
+        top.addStretch(1)
+        test = QPushButton("Preview on desktop")
+        test.setObjectName("testEffects")
+        test.clicked.connect(self.app.test_effects)
+        top.addWidget(test)
+        root.addLayout(top)
+
+        self.preview = OverlayPreview(self.app.settings)
+        root.addWidget(self.preview)
+
+        switches = QGridLayout()
+        switches.setSpacing(7)
+        self.checks = {}
+        for i, (key, label) in enumerate(MENU_ITEMS):
+            cb = QCheckBox(label)
+            cb.toggled.connect(lambda on, k=key: self.toggled(k, on))
+            self.checks[key] = cb
+            switches.addWidget(cb, i // 4, i % 4)
+        root.addLayout(switches)
+
+        self.tabs = QTabWidget()
+        root.addWidget(self.tabs, 1)
         self.combos = {}
-        for key, (title, opts) in CHOICES.items():
+        self._add_gallery_tab()
+        self._add_tab("Edge glow", ["glow_color", "glow_pattern", "glow_size", "glow_style"])
+        self._add_tab("Click effects", ["ring_style", "ring_size", "ring_color"])
+        self._add_tab("Action label", ["toast_style", "toast_shape", "toast_size", "toast_pos", "toast_font", "toast_motion"])
+        self._add_tab("Status bar", ["hud_pos"])
+        self._add_tab("Cursor trail", ["trail_style"])
+        self._add_tab("Screen dim", ["dim_level"])
+        self._add_fine_tab()
+        saved_row = QHBoxLayout()
+        saved_row.addWidget(QLabel("YOUR SAVED LOOKS"))
+        self.saved = QComboBox()
+        self.saved.setMinimumWidth(190)
+        saved_row.addWidget(self.saved)
+        load_btn = QPushButton("Load")
+        load_btn.clicked.connect(self.load_theme)
+        delete_btn = QPushButton("Delete")
+        delete_btn.clicked.connect(self.delete_theme)
+        saved_row.addWidget(load_btn)
+        saved_row.addWidget(delete_btn)
+        root.addLayout(saved_row)
+        self.refresh_saved()
+        self.sync()
+
+    def _add_gallery_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+        intro = QLabel("SIX DISTINCT LOOKS · select a preview to apply the full effect setup.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        grid = QGridLayout(body)
+        grid.setContentsMargins(2, 4, 8, 4)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        for index, name in enumerate(PRESETS):
+            card = PresetPreviewCard(name, PRESETS[name], self.apply)
+            grid.addWidget(card, index // 2, index % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        self.tabs.addTab(page, "Theme gallery")
+
+    def _add_fine_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(14)
+        self.sliders = {}
+        for key, title, tip in (("glow_intensity", "Glow intensity", "Controls the brightness of the edge effect."),
+                                ("toast_opacity", "Notification opacity", "Adjusts how transparent notification cards appear."),
+                                ("animation_speed", "Animation speed", "Slow down or accelerate pulsing and breathing.")):
+            row = QHBoxLayout()
+            label = QLabel(title)
+            label.setMinimumWidth(155)
+            slider = QSlider(Qt.Horizontal)
+            slider.setRange(10, 200 if key == "animation_speed" else 100)
+            value = QLabel()
+            value.setMinimumWidth(48)
+            slider.valueChanged.connect(lambda v, k=key, out=value: self.slider_changed(k, v, out))
+            row.addWidget(label)
+            row.addWidget(slider, 1)
+            row.addWidget(value)
+            layout.addLayout(row)
+            note = QLabel(tip)
+            layout.addWidget(note)
+            self.sliders[key] = (slider, value)
+        color_row = QHBoxLayout()
+        self.color_button = QPushButton("Choose custom glow colour…")
+        self.color_button.clicked.connect(self.choose_color)
+        self.reset_color = QPushButton("Use palette colour")
+        self.reset_color.clicked.connect(lambda: self.set_custom_color(""))
+        color_row.addWidget(self.color_button)
+        color_row.addWidget(self.reset_color)
+        layout.addLayout(color_row)
+        info = QLabel("Fine tuning applies on top of any preset. Pick a custom colour to use a colour outside the built-in palette.")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        layout.addStretch(1)
+        self.tabs.addTab(page, "Fine tuning")
+
+    def slider_changed(self, key, value, label):
+        label.setText(f"{value}%" if key != "animation_speed" else f"{value}%")
+        self.app.settings.set(key, value)
+        self.preview.update()
+
+    def choose_color(self):
+        initial = QColor(self.app.settings["custom_color"] or GLOW_COLORS.get(self.app.settings["glow_color"], (98, 234, 255)))
+        color = QColorDialog.getColor(initial, self, "Choose overlay glow colour", QColorDialog.ShowAlphaChannel)
+        if color.isValid():
+            self.set_custom_color(color.name())
+
+    def set_custom_color(self, value):
+        self.app.settings.set("custom_color", value)
+        self.color_button.setText(f"Custom glow: {value}" if value else "Choose custom glow colour…")
+        self.preview.update()
+
+    def _theme_path(self):
+        return self.app.settings.path.with_name("overlay_themes.json")
+
+    def _read_themes(self):
+        try:
+            data = json.loads(self._theme_path().read_text("utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def refresh_saved(self):
+        if not hasattr(self, "saved"):
+            return
+        current = self.saved.currentText()
+        self.saved.clear()
+        self.saved.addItems(sorted(self._read_themes()))
+        if current:
+            self.saved.setCurrentText(current)
+
+    def save_theme(self):
+        name, ok = QInputDialog.getText(self, "Save overlay look", "Give this look a name:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        data = self._read_themes()
+        data[name] = {key: self.app.settings[key] for key in list(CHOICES) + list(CUSTOM_DEFAULTS)}
+        try:
+            self._theme_path().write_text(json.dumps(data, indent=2), "utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not save look", str(exc))
+            return
+        self.refresh_saved()
+        self.saved.setCurrentText(name)
+
+    def load_theme(self):
+        name = self.saved.currentText()
+        values = self._read_themes().get(name)
+        if not isinstance(values, dict):
+            return
+        for key in list(CHOICES) + list(CUSTOM_DEFAULTS):
+            if key in values:
+                self.app.settings.set(key, values[key])
+        self.sync()
+
+    def delete_theme(self):
+        name = self.saved.currentText()
+        if not name:
+            return
+        data = self._read_themes()
+        data.pop(name, None)
+        try:
+            self._theme_path().write_text(json.dumps(data, indent=2), "utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not delete look", str(exc))
+            return
+        self.refresh_saved()
+
+    def _add_tab(self, name, keys):
+        page = QWidget()
+        page.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(14)
+        form = QFormLayout()
+        form.setHorizontalSpacing(22)
+        form.setVerticalSpacing(13)
+        for key in keys:
+            title, opts = CHOICES[key]
             box = QComboBox()
             for value, label in opts:
                 box.addItem(label, value)
             box.activated.connect(lambda _i, k=key, b=box: self.change(k, b.currentData()))
             self.combos[key] = box
             form.addRow(title, box)
-        self.checks = {}
-        for key, text in MENU_ITEMS:
-            cb = QCheckBox(text)
-            cb.toggled.connect(lambda on, k=key: self.toggled(k, on))
-            self.checks[key] = cb
-            form.addRow("", cb)
-        test = QPushButton("Test effects")
-        test.clicked.connect(self.app.test_effects)
-        lay = QVBoxLayout(self)
-        lay.addLayout(form)
-        lay.addWidget(test)
-        self.sync()
+        layout.addLayout(form)
+        note = QLabel({"Edge glow": "Choose the frame treatment, colour and motion used while Automizer is active.",
+                       "Click effects": "Choose the geometry, scale and independent colour of click feedback.",
+                       "Action label": "Customize the small status notification shown during an action, including its entrance motion.",
+                       "Cursor trail": "Add a short-lived comet, sparkle or ribbon trail to mouse movement. This is independent of click effects.",
+                       "Screen dim": "Control how strongly the desktop is dimmed around a focused window."}.get(name, ""))
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addStretch(1)
+        self.tabs.addTab(page, name)
 
     def sync(self):
         s = self.app.settings
@@ -659,19 +1315,117 @@ class OverlaySettingsDialog(QDialog):
             cb.blockSignals(False)
         match = next((n for n in PRESETS if all(s[k] == v for k, v in self.app.resolve_preset(n).items())), "Custom")
         self.preset.setCurrentIndex(max(0, self.preset.findText(match)))
+        for key, (slider, label) in getattr(self, "sliders", {}).items():
+            slider.blockSignals(True)
+            slider.setValue(self.app.settings[key])
+            slider.blockSignals(False)
+            label.setText(f"{self.app.settings[key]}%")
+        if hasattr(self, "color_button"):
+            value = self.app.settings["custom_color"]
+            self.color_button.setText(f"Custom glow: {value}" if value else "Choose custom glow colour…")
+        self.preview.update()
 
     def change(self, key, value):
         self.app.set_choice(key, value)
+        if key == "glow_color":
+            self.app.settings.set("custom_color", "")
         self.sync()
 
     def apply(self, name):
         self.app.apply_preset(name)
+        self.app.settings.set("custom_color", "")
         self.sync()
 
     def toggled(self, key, on):
         act = self.app.checks.get(key)
         if act is not None:
             act.setChecked(on)          # runs the same handler as the tray menu
+        self.preview.update()
+
+
+class OverlayPreview(QWidget):
+    """Compact, non-interactive mock desktop that reflects the selected overlay appearance."""
+    def __init__(self, settings):
+        super().__init__()
+        self.settings = settings
+        self.setMinimumHeight(176)
+        self.setMaximumHeight(196)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect().adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor(48, 60, 82), 1))
+        p.setBrush(QColor(9, 14, 23))
+        p.drawRoundedRect(r, 12, 12)
+        inner = r.adjusted(12, 12, -12, -12)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(22, 31, 45))
+        p.drawRoundedRect(inner, 7, 7)
+        p.setPen(QColor(105, 120, 145))
+        p.setFont(QFont("Segoe UI", 8))
+        p.drawText(inner.adjusted(10, 7, -8, -5), Qt.AlignTop | Qt.AlignLeft, "AUTOMIZER  /  LIVE PREVIEW")
+        if self.settings["enabled"]:
+            custom = QColor(self.settings["custom_color"])
+            color = custom if custom.isValid() else QColor(*GLOW_COLORS.get(self.settings["glow_color"], (0, 235, 255)))
+            color.setAlpha(int(220 * self.settings["glow_intensity"] / 100))
+            thickness = {"thin": 2, "normal": 4, "wide": 6, "huge": 8}.get(self.settings["glow_size"], 4)
+            left, top, right, bottom = inner.left() + 5, inner.top() + 5, inner.right() - 5, inner.bottom() - 5
+            p.setPen(QPen(color, thickness, Qt.SolidLine, Qt.RoundCap))
+            pattern = self.settings["glow_pattern"]
+            if self.settings["glow"]:
+                if pattern == "aurora":
+                    p.setBrush(Qt.NoBrush)
+                    for i in range(7):
+                        k = i / 6
+                        bloom = QColor(color)
+                        bloom.setAlpha(int(color.alpha() * (0.06 + 0.7 * k * k)))
+                        p.setPen(QPen(bloom, thickness * 3.2 * (1 - k) ** 1.6 + 1.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                        p.drawRoundedRect(QRectF(left, top, right-left, bottom-top), 6, 6)
+                elif pattern == "frame":
+                    p.drawRoundedRect(QRectF(left, top, right-left, bottom-top), 5, 5)
+                elif pattern == "rails":
+                    p.drawLine(QPointF(left, top+8), QPointF(left, bottom-8))
+                    p.drawLine(QPointF(right, top+8), QPointF(right, bottom-8))
+                else:
+                    length = min(48, (right-left) * .22)
+                    for x1, x2 in ((left, left+length), (right-length, right)):
+                        p.drawLine(QPointF(x1, top), QPointF(x2, top))
+                        p.drawLine(QPointF(x1, bottom), QPointF(x2, bottom))
+                    length_y = min(28, (bottom-top) * .25)
+                    for y1, y2 in ((top, top+length_y), (bottom-length_y, bottom)):
+                        p.drawLine(QPointF(left, y1), QPointF(left, y2))
+                        p.drawLine(QPointF(right, y1), QPointF(right, y2))
+            if self.settings["ring"]:
+                cx, cy = inner.center().x(), inner.center().y() + 5
+                scale = {"small": .72, "normal": 1, "large": 1.3}.get(self.settings["ring_size"], 1)
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(color, 2))
+                radius = 15 * scale
+                p.drawEllipse(QPointF(cx, cy), radius, radius)
+                if self.settings["ring_style"] == "cross":
+                    p.drawLine(QPointF(cx-radius-9, cy), QPointF(cx-radius/2, cy))
+                    p.drawLine(QPointF(cx+radius/2, cy), QPointF(cx+radius+9, cy))
+                    p.drawLine(QPointF(cx, cy-radius-9), QPointF(cx, cy-radius/2))
+                    p.drawLine(QPointF(cx, cy+radius/2), QPointF(cx, cy+radius+9))
+                elif self.settings["ring_style"] == "pulse":
+                    p.drawEllipse(QPointF(cx, cy), radius+9, radius+9)
+                elif self.settings["ring_style"] == "dot":
+                    p.setBrush(color)
+                    p.drawEllipse(QPointF(cx, cy), 4, 4)
+            if self.settings["toast"]:
+                label = QRectF(inner.center().x()-82, inner.bottom()-39, 164, 24)
+                style = self.settings["toast_style"]
+                bg = QColor(25, 29, 39, 235) if style in ("dark", "hud") else QColor(238, 241, 248, 235) if style == "light" else QColor(color)
+                fg = QColor(242, 245, 255) if style in ("dark", "hud") or style == "accent" and color.lightness() < 145 else QColor(20, 24, 34)
+                p.setBrush(bg)
+                p.setPen(QPen(color, 1) if style == "hud" else Qt.NoPen)
+                radius = 3 if self.settings["toast_shape"] == "square" else 7 if self.settings["toast_shape"] == "rounded" else 12
+                p.drawRoundedRect(label, radius, radius)
+                p.setPen(fg)
+                p.setFont(QFont("Segoe UI", 8, QFont.DemiBold))
+                p.drawText(label, Qt.AlignCenter, "Clicking target")
+        p.end()
 
 
 class AgentChatWindow(QDialog):
@@ -1338,19 +2092,7 @@ class App(QObject):
         preset_menu = menu.addMenu("Theme presets")
         for name in PRESETS:
             preset_menu.addAction(name).triggered.connect(lambda _=False, n=name: self.apply_preset(n))
-        style_menu = menu.addMenu("Overlay style")
         self.choice_groups = {}
-        for key, (title, opts) in CHOICES.items():
-            sub = style_menu.addMenu(title)
-            group = QActionGroup(sub)
-            group.setExclusive(True)
-            for value, label in opts:
-                a = sub.addAction(label)
-                a.setCheckable(True)
-                a.setChecked(self.settings[key] == value)
-                group.addAction(a)
-                a.triggered.connect(lambda _=False, k=key, v=value: self.set_choice(k, v))
-            self.choice_groups[key] = group
         menu.addSeparator()
         menu.addAction("Test effects").triggered.connect(self.test_effects)
         menu.addAction("Quit (stops the server)").triggered.connect(QApplication.quit)
@@ -1501,6 +2243,9 @@ class App(QObject):
     def apply_preset(self, name):
         for key, value in self.resolve_preset(name).items():
             self.settings.set(key, value)
+        for key in CUSTOM_DEFAULTS:
+            if key in PRESETS.get(name, {}):
+                self.settings.set(key, PRESETS[name][key])
         for key, group in self.choice_groups.items():          # keep the radio marks in the menu in sync
             for a, (value, _label) in zip(group.actions(), CHOICES[key][1]):
                 a.setChecked(self.settings[key] == value)
@@ -1599,13 +2344,22 @@ class App(QObject):
         if t == "intent":
             c.touch_glow()
             tgt = ev.get("target")
+            tool = str(ev.get("tool") or "")
             if tgt and tgt.get("x") is not None and tgt.get("y") is not None:
-                c.add_ring(tgt["x"], tgt["y"])
-            c.show_toast(label_for(ev))
+                c.glide_cursor(tgt["x"], tgt["y"], click=tool in CLICK_TOOLS)
+                if tool == "mouse_move":
+                    c.add_trail_point(tgt["x"], tgt["y"])
+                else:
+                    c.add_ring(tgt["x"], tgt["y"])
+            label = label_for(ev)
+            if not c.note_action(label, tool):          # status bar off: the old floating label
+                c.show_toast(label)
         elif t == "done":
             c.touch_glow()
+            c.end_action()
         elif t in ("blocked", "error"):
             msg = str(ev.get("reason") or ev.get("error") or "")[:90]
+            c.note_action("Blocked" if t == "blocked" else "Error", str(ev.get("tool") or ""), state=t, hold=4.0)
             c.show_toast(("Blocked: " if t == "blocked" else "Error: ") + msg, 4.0)
         elif t == "panic":
             self.allow_all_act.setChecked(False)
