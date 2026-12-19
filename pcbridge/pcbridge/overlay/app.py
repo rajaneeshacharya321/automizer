@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import html
 import ctypes
 import json
 import math
@@ -23,8 +25,9 @@ import websockets
 from PySide6.QtCore import QDir, QLockFile, QObject, QPointF, QRectF, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QDialog, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSystemTrayIcon,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
+                                QPushButton, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import admin, config
 from ..hotkey_spec import resolve
@@ -49,6 +52,7 @@ LABELS = {
     "browser_back": "Going back", "browser_screenshot": "Looking at the page",
     "git_push": "Pushing to a remote", "git_pull": "Pulling from a remote", "git_merge": "Merging a branch",
     "http_request_remote": "Calling a web address",
+    "review_record": "Recording a site", "review_walk": "Walking a site", "review_snapshot": "Recording the page",
 }
 DEFAULTS = {"enabled": True, "glow": True, "ring": True, "dim": True, "toast": True,
             "dry_run": True,      # dry_run only matters when the overlay launches the server (--serve)
@@ -97,7 +101,7 @@ class Client(QThread):
         self._task = asyncio.current_task()
         while True:
             try:
-                async with websockets.connect(self.url) as ws:
+                async with websockets.connect(self.url, max_size=10 * 1024 * 1024) as ws:
                     self.status.emit(True)
                     sender = asyncio.create_task(self._sender(ws))
                     try:
@@ -377,6 +381,179 @@ class LogViewer(QDialog):
         self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
 
 
+class AgentChatWindow(QDialog):
+    """Owner-visible local chat, roster, topic channels, DMs and delivery/read receipts."""
+    def __init__(self, app):
+        super().__init__()
+        self.app, self.channel = app, "general"
+        self.pending_upload = ""
+        self.agent_by_username = {}
+        self.setWindowTitle("Automizer — Agent Chat")
+        self.resize(1120, 720)
+        self.channels = QComboBox()
+        self.channels.currentIndexChanged.connect(self.change_channel)
+        self.roster = QListWidget()
+        self.roster.itemDoubleClicked.connect(self.open_dm)
+        self.messages = QTextBrowser()
+        self.messages.setOpenExternalLinks(True)
+        self.compose = QLineEdit()
+        self.compose.setPlaceholderText("Message this channel…  (agents can use @username in their tools)")
+        self.compose.returnPressed.connect(self.send_message)
+        self.send_btn = QPushButton("Send")
+        self.send_btn.clicked.connect(self.send_message)
+        self.attach_btn = QPushButton("Attach image")
+        self.attach_btn.clicked.connect(self.attach_image)
+        self.channel_btn = QPushButton("+ Channel")
+        self.channel_btn.clicked.connect(self.create_channel)
+        self.dm_btn = QPushButton("DM selected")
+        self.dm_btn.clicked.connect(self.open_dm)
+        self.profile_btn = QPushButton("Edit selected profile")
+        self.profile_btn.clicked.connect(self.edit_profile)
+        left = QWidget(); left_lay = QVBoxLayout(left)
+        left_lay.addWidget(QLabel("CHANNELS / DIRECT MESSAGES")); left_lay.addWidget(self.channels)
+        left_lay.addWidget(self.channel_btn); left_lay.addWidget(self.dm_btn)
+        left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 1)
+        left_lay.addWidget(self.profile_btn)
+        right = QWidget(); right_lay = QVBoxLayout(right)
+        right_lay.addWidget(self.messages, 1)
+        compose_row = QHBoxLayout(); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.send_btn)
+        right_lay.addLayout(compose_row)
+        split = QSplitter(); split.addWidget(left); split.addWidget(right); split.setSizes([270, 850])
+        layout = QVBoxLayout(self); layout.addWidget(split)
+        self.timer = QTimer(self); self.timer.setInterval(3500); self.timer.timeout.connect(self.refresh)
+        self.app.client.event.connect(self.on_event)
+        self.refresh()
+
+    def showEvent(self, event):
+        super().showEvent(event); self.timer.start(); self.refresh()
+
+    def hideEvent(self, event):
+        self.timer.stop(); super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self.timer.stop(); super().closeEvent(event)
+
+    def request(self):
+        self.app.client.send({"type":"chat_snapshot", "channel":self.channel, "request_id":"owner-ui"})
+
+    def refresh(self):
+        if self.isVisible() and self.app.client.isRunning(): self.request()
+
+    def change_channel(self, index):
+        data = self.channels.itemData(index)
+        if data:
+            self.channel = data; self.refresh()
+
+    def on_event(self, ev):
+        kind = ev.get("type")
+        if kind == "chat_snapshot": self.render(ev)
+        elif kind == "chat_update": self.refresh()
+        elif kind == "chat_dm_opened":
+            self.channel = ev.get("channel", "general")
+            i = self.channels.findData(self.channel)
+            if i >= 0: self.channels.setCurrentIndex(i)
+            self.refresh()
+        elif kind == "chat_uploaded":
+            self.pending_upload = ev.get("filename", "")
+            self.compose.setPlaceholderText("Image attached: " + self.pending_upload)
+        elif kind == "chat_error":
+            QMessageBox.warning(self, "Agent Chat", str(ev.get("message", "Chat request failed")))
+
+    def render(self, data):
+        bar = self.messages.verticalScrollBar()
+        stay_bottom = bar.value() >= bar.maximum() - 8
+        old = self.channels.blockSignals(True)
+        current = self.channel
+        self.channels.clear()
+        for room in data.get("channels", []):
+            if room.get("kind") == "dm" and "owner" not in room.get("members", []) and not room.get("owner_dm"):
+                # Still visible to the owner for transparency, even when agents created the DM.
+                pass
+            label = ("# " if room.get("kind") == "channel" else "✉ ") + room.get("name", "chat")
+            self.channels.addItem(label, room.get("id"))
+        idx = self.channels.findData(current)
+        self.channels.setCurrentIndex(max(0, idx)); self.channels.blockSignals(old)
+        self.roster.clear()
+        agents = data.get("agents", [])
+        by_id = {a.get("id"): a for a in agents}
+        self.agent_by_username = {a.get("username"): a for a in agents}
+        for agent in agents:
+            status = agent.get("status", "unknown").upper()
+            presence = "STALE" if agent.get("presence") == "stale" else "online"
+            model = " · ".join(x for x in (agent.get("provider", ""), agent.get("model", ""), agent.get("plan", "")) if x)
+            item = QListWidgetItem(f"{agent.get('username')}  ·  {status} · {presence}\n{agent.get('activity','')}\n{model}")
+            item.setData(Qt.UserRole, agent.get("username"))
+            item.setToolTip((agent.get("bio") or "No bio") + "\n" + str(agent.get("default_limit_policy", "")))
+            avatar = agent.get("avatar")
+            if avatar:
+                path = self.app.cfg.data_dir / "agents" / "attachments" / avatar
+                pm = QPixmap(str(path))
+                if not pm.isNull(): item.setIcon(QIcon(pm.scaled(36,36,Qt.KeepAspectRatio,Qt.SmoothTransformation)))
+            self.roster.addItem(item)
+        lines = []
+        for m in data.get("messages", []):
+            sender = html.escape(str(m.get("from", "Agent")))
+            body = html.escape(str(m.get("body", ""))).replace("\n", "<br>")
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(m.get("timestamp", 0))))
+            if m.get("from_id") == "owner":
+                delivered = len(m.get("delivered_to", [])); seen = len(m.get("read_by", []))
+                targets = max(1, len(m.get("to_ids", [])))
+                receipt = f" · Sent · Delivered {delivered}/{targets} · Seen {seen}/{targets}"
+            else:
+                delivered = len(m.get("delivered_to", [])); seen = len(m.get("read_by", [])); targets = max(1, len(m.get("to_ids", [])))
+                receipt = f" · Sent · Delivered {delivered}/{targets} · Seen {seen}/{targets}"
+            lines.append(f"<p><b>{sender}</b> <small>{stamp}{html.escape(receipt)}</small><br>{body}</p>")
+            attachment = m.get("attachment")
+            if attachment:
+                path = self.app.cfg.data_dir / "agents" / "attachments" / attachment
+                if path.is_file():
+                    lines.append(f'<p><img src="{path.as_uri()}" width="260"></p>')
+        self.messages.setHtml("".join(lines) or "<p><i>No messages yet. Start the conversation.</i></p>")
+        if stay_bottom: self.messages.verticalScrollBar().setValue(self.messages.verticalScrollBar().maximum())
+
+    def send_message(self):
+        body = self.compose.text().strip(); attachment = self.pending_upload
+        if not body and not attachment: return
+        self.app.client.send({"type":"chat_send","channel":self.channel,"message":body,"attachment":attachment})
+        self.compose.clear(); self.pending_upload = ""; self.compose.setPlaceholderText("Message this channel…")
+
+    def attach_image(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Share an image", "", "Images (*.png *.jpg *.jpeg *.gif *.webp)")
+        if not path: return
+        try:
+            raw = Path(path).read_bytes()
+            if len(raw) > 8 * 1024 * 1024: raise ValueError("Image exceeds 8 MB.")
+            self.app.client.send({"type":"chat_upload","filename":Path(path).name,"data":base64.b64encode(raw).decode("ascii")})
+        except Exception as exc: QMessageBox.warning(self, "Attach image", str(exc))
+
+    def create_channel(self):
+        name, ok = QInputDialog.getText(self, "New channel", "Channel name:")
+        if ok and name.strip(): self.app.client.send({"type":"chat_create_channel","name":name.strip()})
+
+    def open_dm(self, *_):
+        item = self.roster.currentItem()
+        if not item: return
+        self.app.client.send({"type":"chat_open_dm","username":item.data(Qt.UserRole)})
+
+    def edit_profile(self):
+        item = self.roster.currentItem()
+        if not item: return
+        username = item.data(Qt.UserRole)
+        agent = self.agent_by_username.get(username, {})
+        bio, ok = QInputDialog.getMultiLineText(self, "Agent profile", f"Bio for {username}:", agent.get("bio", ""))
+        if not ok: return
+        path, _ = QFileDialog.getOpenFileName(self, "Choose profile picture (optional)", "", "Images (*.png *.jpg *.jpeg *.gif *.webp)")
+        if path:
+            try:
+                raw = Path(path).read_bytes()
+                if len(raw) > 8 * 1024 * 1024: raise ValueError("Image exceeds 8 MB.")
+                self.app.client.send({"type":"chat_upload","purpose":"avatar","username":username,"bio":bio,
+                                      "filename":Path(path).name,"data":base64.b64encode(raw).decode("ascii")})
+            except Exception as exc: QMessageBox.warning(self, "Agent profile", str(exc))
+        else:
+            self.app.client.send({"type":"chat_set_profile","username":username,"bio":bio,"avatar":agent.get("avatar", "")})
+
+
 class App(QObject):
     def __init__(self, cfg, serve=False):
         super().__init__()
@@ -407,6 +584,9 @@ class App(QObject):
         self.real_act.setCheckable(True)
         self.real_act.setChecked(not self.settings["dry_run"])
         self.real_act.triggered.connect(self.on_real_toggled)
+        self.allow_all_act = menu.addAction("Allow everything (no approval prompts)")
+        self.allow_all_act.setCheckable(True)           # not saved: always off when the overlay starts
+        self.allow_all_act.triggered.connect(self.on_allow_all_toggled)
         self.browser_act = menu.addAction("Automation browser (separate Chromium)")
         self.browser_act.setCheckable(True)
         if getattr(cfg.browser, "enabled", False):       # already on in pcbridge.toml: nothing to switch here
@@ -427,6 +607,11 @@ class App(QObject):
         self.forget_pin_act = menu.addAction("Forget pinned window")
         self.forget_pin_act.setEnabled(False)
         self.forget_pin_act.triggered.connect(lambda: self.client.send({"type": "forget_pin"}))
+        self.target_hwnd = 0
+        self.target_menu = menu.addMenu("Target window: none")      # the window you want Claude to work on (a note only)
+        self.target_menu.aboutToShow.connect(self.fill_target_menu)
+        self.fill_target_menu()
+        menu.addAction("Open chat window...").triggered.connect(self.show_chat)
         menu.addAction("Action log...").triggered.connect(self.show_log)
         menu.addSeparator()
         self.checks: dict[str, QAction] = {}
@@ -506,6 +691,22 @@ class App(QObject):
             self.restart_server()
         self.refresh()
 
+    def on_allow_all_toggled(self, on):
+        if on:
+            box = QMessageBox()
+            box.setWindowTitle("pcbridge: allow everything")
+            box.setText("Approve everything automatically?")
+            box.setInformativeText("Claude will delete files and folders, run risky commands and use the network tools "
+                                   "without asking you. Some of this cannot be undone. "
+                                   f"Emergency stop ({self.panic_text}) turns this off.")
+            box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+            box.setDefaultButton(QMessageBox.No)
+            box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+            if box.exec() != QMessageBox.Yes:
+                self.allow_all_act.setChecked(False)
+                return
+        self.client.send({"type": "allow_all", "on": bool(on)})
+
     def on_browser_toggled(self, on):
         """Browser tools are registered at server start, so a running server is restarted to apply the switch."""
         self.settings.set("browser", bool(on))
@@ -564,6 +765,8 @@ class App(QObject):
 
     def on_status(self, ok):
         self.status_item.setText("pcbridge: connected" if ok else "pcbridge: waiting for server")
+        if ok and self.allow_all_act.isChecked():       # a restarted server starts with it off
+            self.client.send({"type": "allow_all", "on": True})
 
     def on_pin(self, ev):
         title = (ev.get("title") or "").strip()
@@ -572,6 +775,35 @@ class App(QObject):
         self.pin_item.setText(f"Pinned Claude window: {shown or 'yes'}" if pinned else "Pinned Claude window: none")
         self.forget_pin_act.setEnabled(pinned)
 
+    def on_target(self, ev):
+        from ..window_pick import short
+        self.target_hwnd = int(ev.get("hwnd") or 0)
+        title = short((ev.get("title") or "").strip(), 40).replace("&", "&&")
+        self.target_menu.setTitle(f"Target window: {title or 'yes'}" if self.target_hwnd else "Target window: none")
+
+    def fill_target_menu(self):
+        """Rebuild the list each time the submenu opens. Choosing a window only marks it for Claude: nothing is
+        focused, moved or locked, and you can keep using the window."""
+        from ..window_pick import menu_entries
+        try:
+            from ..backends import winapi
+            wins = winapi.enum_windows()
+        except Exception:
+            wins = []
+        marked = self.target_hwnd if any(w[0] == self.target_hwnd for w in wins) else 0
+        m = self.target_menu
+        m.clear()
+        none = m.addAction("No target (Claude finds the window by its title)")
+        none.setCheckable(True)
+        none.setChecked(not marked)
+        none.triggered.connect(lambda: self.client.send({"type": "clear_target"}))
+        m.addSeparator()
+        for hwnd, label, checked in menu_entries(wins, marked):
+            act = m.addAction(label.replace("&", "&&"))
+            act.setCheckable(True)
+            act.setChecked(checked)
+            act.triggered.connect(lambda _=False, h=hwnd: self.client.send({"type": "set_target", "hwnd": h}))
+
     def show_log(self):
         if getattr(self, "_log_view", None) is None:
             self._log_view = LogViewer(self.cfg.data_dir / "audit.jsonl")
@@ -579,6 +811,13 @@ class App(QObject):
         self._log_view.show()
         self._log_view.raise_()
         self._log_view.activateWindow()
+
+    def show_chat(self):
+        if getattr(self, "_chat_view", None) is None:
+            self._chat_view = AgentChatWindow(self)
+        self._chat_view.show()
+        self._chat_view.raise_()
+        self._chat_view.activateWindow()
 
     def test_effects(self):
         g = self.canvas.geometry()
@@ -600,6 +839,7 @@ class App(QObject):
             msg = str(ev.get("reason") or ev.get("error") or "")[:90]
             c.show_toast(("Blocked: " if t == "blocked" else "Error: ") + msg, 4.0)
         elif t == "panic":
+            self.allow_all_act.setChecked(False)
             c.set_mode("panic")
         elif t == "reset":
             c.set_mode("idle")
@@ -613,6 +853,8 @@ class App(QObject):
             QTimer.singleShot(0, lambda: self.ask(ev))
         elif t == "pin":
             self.on_pin(ev)
+        elif t == "target":
+            self.on_target(ev)
         elif t == "monitor":
             c.follow_monitor(ev)
 
@@ -621,11 +863,20 @@ class App(QObject):
         box.setWindowTitle("pcbridge approval")
         box.setText(f"Claude wants to: {label_for(ev)}")
         box.setInformativeText(str(ev.get("summary", "")))
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        box.setDefaultButton(QMessageBox.No)
+        scope = str(ev.get("scope") or "")[:80]
+        can_remember = bool(ev.get("can_remember")) and bool(scope)
+        once = box.addButton("Approve", QMessageBox.AcceptRole) if not can_remember else None
+        site = box.addButton("Always this site", QMessageBox.AcceptRole) if can_remember else None
+        allsites = box.addButton("Always all sites", QMessageBox.AcceptRole) if can_remember else None
+        deny = box.addButton("Deny", QMessageBox.RejectRole)
+        box.setDefaultButton(deny)
+        box.setEscapeButton(deny)
         box.setWindowFlag(Qt.WindowStaysOnTopHint, True)
-        ok = box.exec() == QMessageBox.Yes
-        self.client.send({"type": "approval", "id": ev.get("id", ""), "ok": ok})
+        box.exec()
+        clicked = box.clickedButton()
+        ok = clicked is not deny and clicked is not None          # closing the box or Esc = deny
+        remember = "all" if clicked is allsites and allsites is not None else (clicked is site and site is not None)
+        self.client.send({"type": "approval", "id": ev.get("id", ""), "ok": ok, "remember": remember})
 
 
 def main(argv=None):

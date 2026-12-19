@@ -45,7 +45,7 @@ DEFAULTS: dict = {
     "browser": {
         "enabled": False,              # separate Chromium driven by Playwright (own profile, none of your logins)
         "headless": False,             # False: you can watch the window
-        "blocked_hosts": ["claude.ai", "anthropic.com"],   # never opened or automated, subdomains included
+        "blocked_hosts": ["anthropic.com"],   # claude.ai chat is allowed
         "max_snapshot_chars": 8000,
     },
     "workspace": {
@@ -70,7 +70,7 @@ DEFAULTS: dict = {
         "http_max_bytes": 200000,      # answer is cut here
         "http_max_redirects": 5,       # 0..10, each one re-checked
         "http_allow_private": False,   # true: also allow your own network (192.168.x.x ...); this PC is never allowed
-        "blocked_hosts": [],           # extra hosts refused (claude.ai / anthropic.com and your tunnel host always are)
+        "blocked_hosts": [],           # extra hosts refused (anthropic.com and your tunnel host always are)
     },
     "scout": {                         # link to the Manga Scout Chrome extension (your real browser); needs [workspace] roots
         "enabled": False,              # true: open a local-only websocket for the extension and register the scout_* tools
@@ -79,7 +79,9 @@ DEFAULTS: dict = {
         "max_zip_mb": 200,             # largest recording accepted from the extension
         "recordings_dir": "scout_recordings",   # relative to the first workspace root (or absolute inside one)
         "plugins_dir": "manga_dl_pc/plugins",   # where scout_make_plugin writes <site>.py (manga_dl's plugins folder)
-        "blocked_hosts": [],           # extra sites scout_explore refuses (claude.ai / anthropic.com / your tunnel host always are)
+        "blocked_hosts": [],           # extra sites scout_explore refuses (anthropic.com / your tunnel host always are)
+        "review_dir": "",              # where Review Scout's files are written. Empty = Downloads/QuizScout
+        "review_extension_id": "",     # optional: pin Review Scout's extension id (extension_id pins Manga Scout's)
     },
     "hotkeys": {
         "enabled": True,

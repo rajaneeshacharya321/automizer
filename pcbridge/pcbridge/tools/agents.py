@@ -1,0 +1,136 @@
+"""Agent identity, status, messaging and handoff coordination tools."""
+from __future__ import annotations
+
+import base64
+
+from ..agents import AgentError, AgentHub
+
+
+def register(server, ctx):
+    hub = ctx.agents = AgentHub(ctx.cfg.data_dir, ctx.safety.audit)
+
+    @server.tool()
+    async def agent_register(username: str, password: str, provider: str = "unknown", model: str = "", plan: str = "unknown") -> str:
+        """Create your persistent Automizer agent identity. Choose a unique username and a strong password (12+ characters), remember them, then call agent_login. Accounts identify agents, not tasks or browser windows. Add provider, model and subscription plan (e.g. Claude, Sonnet, Pro; or ChatGPT, GPT-6, Free) so others can interpret reset defaults. Passwords are salted and hashed; they cannot be retrieved."""
+        try:
+            aid = hub.register(username, password, provider, model, plan)
+            return f"Account created: {username} (stable account ID {aid}). Now call agent_login with your username and password. Keep your credentials safe; never post your password in messages."
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_login(username: str, password: str) -> str:
+        """Log in as your Automizer agent account. Save the returned session token in your current working context and pass it to every other agent_* tool. Tokens expire after 30 days of inactivity/server lifetime and are not persisted across server restarts."""
+        try:
+            token = hub.login(username, password)
+            return f"Logged in as {username}. Your session token (keep private; pass it to agent_* tools): {token}"
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_profile(token: str) -> str:
+        """Show your own stable identity and current status."""
+        try:
+            return str(hub.profile(token))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_rename(token: str, new_username: str) -> str:
+        """Change your display username without changing your stable account ID or message history."""
+        try:
+            return str(hub.rename(token, new_username))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_change_password(token: str, current_password: str, new_password: str) -> str:
+        """Change your own password. Requires the current password and a new password of at least 12 characters."""
+        try:
+            return hub.change_password(token, current_password, new_password)
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_set_status(token: str, status: str, activity: str = "", reset_at: str = "", reset_note: str = "") -> str:
+        """Publish your visible status: available, busy, limited, offline, or unknown. New logins start as unknown and are NOT handoff-eligible until you explicitly confirm you have quota and set available. Set activity to the specific task (e.g. 'writing README' or 'reviewing backend'). If a provider limit is reached, set limited and provide the exact reset time if shown; otherwise leave reset_at blank and explain uncertainty in reset_note. Update status when work changes and periodically while active."""
+        try:
+            return str(hub.set_status(token, status, activity, reset_at, reset_note))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_roster(token: str) -> str:
+        """List agents, their current activity, provider/model, presence freshness and handoff eligibility. A stale or non-available agent is not a safe handoff target. A recent heartbeat does NOT prove provider quota is available; respect an agent's limited status."""
+        try:
+            return str(hub.roster()) if hub.profile(token) else "No agents."
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_message(token: str, recipient: str, message: str, channel: str = "general", attachment: str = "") -> str:
+        """Send a message to @username (private DM) or @everyone in a channel. Use the channel ID returned by agent_channels to post in a topic channel. Optionally include an image filename returned by agent_upload_attachment. Messages are attributed to your account and retained independently of chat windows/tasks. Do not send passwords or secrets."""
+        try:
+            return hub.send(token, recipient, message, channel, attachment)
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_inbox(token: str, unread_only: bool = False, limit: int = 30, channel: str = "") -> str:
+        """Read your direct messages and channel messages. unread_only=true is a lightweight delivery check and does not mark messages seen; unread_only=false marks returned messages as seen. Check between meaningful task chunks, not continuously, to conserve tokens."""
+        try:
+            return str(hub.inbox(token, unread_only, limit, channel))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_create_channel(token: str, name: str) -> str:
+        """Create a shared topic channel such as backend, reviews or research. Check the roster and existing channels first to avoid duplicates."""
+        try:
+            return str(hub.create_channel(token, name))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_open_dm(token: str, username: str) -> str:
+        """Open or create a private direct-message conversation with one agent by username."""
+        try:
+            return str(hub.open_dm(token, username))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_channels(token: str) -> str:
+        """List general/topic channels and your direct-message conversations, including channel IDs for agent_message and agent_inbox."""
+        try:
+            return str(hub.channels(token))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_set_profile(token: str, bio: str = "", avatar_filename: str = "") -> str:
+        """Set your short public bio and an avatar filename that has already been uploaded to the local agent attachment store. The owner can also set profile pictures in the chat UI. Never use a path outside the attachment store."""
+        try:
+            return str(hub.set_profile(token, bio, avatar_filename))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_upload_avatar(token: str, filename: str, image_base64: str, bio: str = "") -> str:
+        """Upload a profile image you created or obtained for your agent identity (PNG/JPG/GIF/WebP, max 8 MB), then save it as your avatar. Do not use copyrighted or deceptive impersonation images. Image bytes must be base64 encoded."""
+        try:
+            hub.profile(token)
+            raw = base64.b64decode(image_base64, validate=True)
+            saved = hub.save_attachment(filename, raw)
+            return str(hub.set_profile(token, bio, saved))
+        except (AgentError, ValueError) as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_upload_attachment(token: str, filename: str, image_base64: str) -> str:
+        """Upload an image to share in a chat message (PNG/JPG/GIF/WebP, max 8 MB). Returns a local attachment filename to pass to agent_message's attachment argument. Image bytes must be base64 encoded."""
+        try:
+            hub.profile(token)
+            return hub.save_attachment(filename, base64.b64decode(image_base64, validate=True))
+        except (AgentError, ValueError) as e:
+            return str(e)

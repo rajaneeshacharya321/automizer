@@ -309,7 +309,7 @@ async def test_http_refuses_this_pc_private_networks_and_blocked_hosts(net_env):
     approve_all(ctx)
     cases = (("http://127.0.0.1:9/x", "this PC"), ("http://[::1]:9/x", "this PC"), ("http://0.0.0.0/x", "this PC"),
              ("http://192.168.1.5/x", "private"), ("http://10.0.0.1/x", "private"), ("http://169.254.169.254/x", "not an ordinary"),
-             ("https://claude.ai/x", "off limits"), ("https://api.claude.ai/x", "off limits"), ("https://anthropic.com/x", "off limits"),
+             ("https://anthropic.com/x", "off limits"),
              ("https://user:pw@files.example/x", "user name"), ("file:///C:/x", "http"), ("javascript:alert(1)", "http"),
              ("https://files.example/a b", "spaces"))
     for url, why in cases:
@@ -409,7 +409,7 @@ def web(net_env, monkeypatch):
             elif p == "/post-to-other":
                 self.send(307, headers={"Location": f"http://other.example:{port}/ok"})
             elif p == "/to-claude":
-                self.send(302, headers={"Location": "http://www.claude.ai/x"})
+                self.send(302, headers={"Location": "http://www.anthropic.com/x"})
             elif p == "/to-private":
                 self.send(302, headers={"Location": f"http://private.example:{port}/ok"})
             else:

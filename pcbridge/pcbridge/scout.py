@@ -60,6 +60,12 @@ def gate_ok(client_host: str | None, origin: str | None, extension_id: str = "")
 class ScoutHub:
     """One extension connection at a time (a newer one replaces an older one: the extension's service worker restarts now and then)."""
 
+    title = "Manga Scout"              # used in messages
+    kind = "scout"                     # prefix of the audit events
+    path = "/scout"                    # websocket path on [scout] port
+    pin_setting = "extension_id"       # [scout] key that may pin the extension's id
+    max_text = MAX_TEXT_CHARS
+
     def __init__(self, cfg, audit):
         self.cfg, self.audit = cfg, audit
         self.token = load_token(cfg)
@@ -76,7 +82,11 @@ class ScoutHub:
         return self.sock is not None
 
     def gate(self, client_host, origin) -> bool:
-        return gate_ok(client_host, origin, getattr(self.cfg.scout, "extension_id", ""))
+        return gate_ok(client_host, origin, getattr(self.cfg.scout, self.pin_setting, ""))
+
+    async def handle(self, sock, m: dict) -> bool:
+        """A message the extension sends on its own (not an answer). True = dealt with."""
+        return False
 
     # ---- one connection ---------------------------------------------------------------------
     async def serve_socket(self, sock) -> None:
@@ -85,12 +95,12 @@ class ScoutHub:
             first = await asyncio.wait_for(sock.receive(), HELLO_TIMEOUT_S)
             hello = json.loads(first.get("text") or "")
         except (asyncio.TimeoutError, ValueError, TypeError, AttributeError):
-            self.audit("scout_ws_refused", reason="no valid hello")
+            self.audit(f"{self.kind}_ws_refused", reason="no valid hello")
             await sock.close(code=1008)
             return
         token = str(hello.get("token", "")) if isinstance(hello, dict) else ""
         if not isinstance(hello, dict) or hello.get("type") != "hello" or not hmac.compare_digest(token.encode(), self.token.encode()):
-            self.audit("scout_ws_refused", reason="bad token")
+            self.audit(f"{self.kind}_ws_refused", reason="bad token")
             await sock.close(code=1008)
             return
         old = self.sock
@@ -102,14 +112,14 @@ class ScoutHub:
             except Exception:
                 pass
         await sock.send_text(json.dumps({"type": "ready"}))
-        self.audit("scout_connected", version=self.hello["version"])
+        self.audit(f"{self.kind}_connected", version=self.hello["version"])
         try:
             await self._read_loop(sock)
         finally:
             if self.sock is sock:
                 self.sock, self.hello = None, {}
-                self._fail_all("The Manga Scout extension disconnected.")
-                self.audit("scout_disconnected")
+                self._fail_all(f"The {self.title} extension disconnected.")
+                self.audit(f"{self.kind}_disconnected")
 
     async def _read_loop(self, sock) -> None:
         while True:
@@ -126,13 +136,15 @@ class ScoutHub:
                     fut.set_result(meta)
                 continue
             text = msg.get("text")
-            if not text or len(text) > MAX_TEXT_CHARS:
+            if not text or len(text) > self.max_text:
                 continue
             try:
                 m = json.loads(text)
             except ValueError:
                 continue
             if not isinstance(m, dict) or m.get("type") in ("ping", "pong"):
+                continue
+            if await self.handle(sock, m):
                 continue
             rid = m.get("id")
             fut = self._pending.get(rid)
@@ -157,8 +169,8 @@ class ScoutHub:
     async def call(self, cmd: str, timeout: float = 30, **args) -> dict:
         sock = self.sock
         if sock is None:
-            raise Blocked("The Manga Scout extension is not connected. In Chrome open the extension's popup, paste the token "
-                          "(python -m pcbridge scout-token) under 'pcbridge link', and keep Chrome open.")
+            raise Blocked(f"The {self.title} extension is not connected. In Chrome open the extension's popup, paste the token "
+                          "(python -m pcbridge scout-token) and press Link, and keep Chrome open.")
         rid, self._next = self._next, self._next + 1
         fut = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
@@ -177,15 +189,20 @@ class ScoutHub:
         return res
 
 
-def scout_app(hub: ScoutHub) -> Starlette:
+def _route(hub: ScoutHub) -> WebSocketRoute:
     async def ws(sock: WebSocket):
         origin = sock.headers.get("origin")
         host = sock.client.host if sock.client else None
         if not hub.gate(host, origin):
-            hub.audit("scout_ws_refused", origin=(origin or "")[:80], host=str(host)[:40])
+            hub.audit(f"{hub.kind}_ws_refused", origin=(origin or "")[:80], host=str(host)[:40])
             await sock.close(code=1008)
             return
         await sock.accept()
         await hub.serve_socket(sock)
 
-    return Starlette(routes=[WebSocketRoute("/scout", ws)])
+    return WebSocketRoute(hub.path, ws)
+
+
+def scout_app(*hubs: ScoutHub | None) -> Starlette:
+    """One local port for every extension hub given (Manga Scout, Review Scout)."""
+    return Starlette(routes=[_route(h) for h in hubs if h is not None])

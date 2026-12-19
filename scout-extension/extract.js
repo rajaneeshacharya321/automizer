@@ -3,7 +3,11 @@
 (function (g) {
   const CH = /(chapter|chap|ch|episode|ep)[\s._-]*\d+/i;
   const CH_URL = /^(chapter|chap|ch|episode|ep)[-_ ]?\d/i;
-  const GENRE = /\/(manga-genre|manga-genres|genres?|manga-tag|manga-tags|tags?|categor(?:y|ies)|manga-category)\/[^\/?#]+\/?$/i;
+  // genre/tag archives: /genre/x/, /manga-genre/x/, /comic-genre/x/, /manhua-genre/x/, /manga-tag/x/, /category/x/ ...
+  const GENRE = /\/(?:[a-z0-9_]+-)?(?:genres?|tags?|categor(?:y|ies))\/[^\/?#]+\/?$/i;
+  // a path segment that is only a chapter number (chapter-5, ch-12-5), or one that ends in one (my-series-chapter-5)
+  const CH_TAIL = /^(?:chapter|chap|ch|episode|ep)[-_ ]?\d+(?:[._-]\d+)*$/i;
+  const CH_END = /(?:^|[-_])(?:chapter|chap|ch|episode|ep)[-_]?\d+(?:[._-]\d+)*$/i;
   const ARCHIVE = /^\/(manga|mangas|series|comic|comics|title|titles|webtoon|webtoons|manhwa|manhua|manga-list|list|library|browse)\/?$/i;
   const LM_TEXT = /^(load more|show more|view more|see more|more|load next|older posts|next page)\b/i;
   const LM_ATTR = /load[-_ ]?more|loadmore|navigation-ajax|btn-more|more-btn/i;
@@ -37,21 +41,66 @@
     const same = (h) => h && h.startsWith(origin);
     const anchors = [...doc.querySelectorAll("a[href]")];
 
+    // The cards are the covers of the MAIN list: the biggest group of picture links that share a parent. Two things must not win that vote:
+    // the logo (it links to the site root, which is no series) and a sidebar / "popular" / slider strip, which on manhwatop holds MORE covers
+    // (18) than the list of the page itself (12) but is not the list. A cover inside such a strip counts a tenth: still used when nothing else
+    // is there (a manga detail page lists only "related" covers), never preferred over a real list.
+    const rootLink = (h) => { try { return new URL(h).pathname.replace(/\/+$/, "") === ""; } catch (e) { return true; } };
+    const SIDE_CLS = /(?:^|\s)(?:widget(?:[-_]\S*)?|c-sidebar|sidebar\S*|popular\S*|trending\S*|slider\S*|carousel\S*|swiper\S*|recommend\S*|related\S*)(?=\s|$)/i;
+    const aside = (el) => {
+      for (let n = el, i = 0; n && n.tagName && i < 8; n = n.parentElement, i++) {
+        if (/^(aside|footer|nav|header)$/i.test(n.tagName) || SIDE_CLS.test(typeof n.className === "string" ? n.className : "") || /sidebar/i.test(n.id || "")) return true;
+      }
+      return false;
+    };
     const groups = new Map();
     for (const a of anchors) {
       const href = abs(a.getAttribute("href"), base);
-      if (!same(href) || !a.querySelector("img")) continue;
+      if (!same(href) || rootLink(href) || !a.querySelector("img")) continue;
       const p = a.parentElement, k = p ? p.tagName + "." + (p.className || "") : "x";
       (groups.get(k) || groups.set(k, []).get(k)).push({ a, href });
     }
-    let best = []; for (const gr of groups.values()) if (gr.length > best.length) best = gr;
+    let best = [], bestScore = 0;
+    for (const gr of groups.values()) { const s = gr.length * (aside(gr[0].a) ? 0.1 : 1); if (s > bestScore) { best = gr; bestScore = s; } }
+
+    // A card's picture often links to the LATEST CHAPTER (mangatop: /series/<slug>/chapter-839/), not to the series page. The card's own title
+    // link, or else the picture link with its chapter tail cut off, is the series page, which is what a scraper needs.
+    const lastSeg = (p) => p.replace(/\/+$/, "").split("/").pop() || "";
+    const chapterish = (h) => CH_END.test(lastSeg(new URL(h).pathname));
+    const related = (seriesPath, chapterPath) => chapterPath.startsWith(seriesPath + "/") || lastSeg(chapterPath).startsWith(lastSeg(seriesPath) + "-");
+    const cardAnchors = new Set(best.map((x) => x.a));
+    function seriesLink(a, href) {
+      if (!chapterish(href)) return href;
+      const cp = new URL(href).pathname;
+      let box = a.parentElement;
+      for (let i = 0; box && i < 6; i++, box = box.parentElement) {
+        let n = 0; for (const x of cardAnchors) if (box.contains(x) && ++n > 1) break;
+        if (n > 1) break;                                                // this box already holds the next card
+        let pick = "", pickLen = 0;
+        for (const t of box.querySelectorAll("a[href]")) {
+          const h = abs(t.getAttribute("href"), base);
+          if (!same(h) || h === href || chapterish(h)) continue;
+          const p = new URL(h).pathname.replace(/\/+$/, "");
+          if (!p || ARCHIVE.test(p + "/") || GENRE.test(p + "/") || !related(p, cp)) continue;
+          if (p.length > pickLen) { pick = h; pickLen = p.length; }
+        }
+        if (pick) return pick;
+      }
+      const segs = cp.split("/").filter(Boolean);
+      if (segs.length > 1 && CH_TAIL.test(segs[segs.length - 1])) {
+        const u = new URL(href); u.pathname = "/" + segs.slice(0, -1).join("/") + "/"; u.search = ""; u.hash = ""; return u.href;
+      }
+      return href;
+    }
+
     const seen = new Set(), cards = [];
-    for (const { a, href } of best) {
+    for (const { a, href: thumb } of best) {
+      const href = seriesLink(a, thumb);
       if (seen.has(href)) continue; seen.add(href);
       const im = a.querySelector("img");
       let title = (a.getAttribute("title") || "").trim();
       if (!title) { const box = a.closest("[class*=item],[class*=card],[class*=post]") || a.parentElement; const h = box && box.querySelector("h1,h2,h3,h4,h5,.post-title,.title"); title = h ? h.textContent.trim() : (im.getAttribute("alt") || a.textContent || "").trim(); }
-      cards.push({ href, title: title.slice(0, 100), img: attrs(im), path: path(a) });
+      cards.push({ href, thumb: href !== thumb ? thumb : undefined, title: title.slice(0, 100), img: attrs(im), path: path(a) });
     }
 
     const chapters = [], cs = new Set();

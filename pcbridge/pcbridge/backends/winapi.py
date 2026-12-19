@@ -18,7 +18,7 @@ kernel32.CloseHandle.argtypes = [wt.HANDLE]
 advapi32.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
 advapi32.GetTokenInformation.argtypes = [wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD)]
 
-SW_MINIMIZE, SW_RESTORE = 6, 9
+SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE = 3, 6, 9
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0002, 0x0004
 VK_RETURN = 0x0D
@@ -111,6 +111,15 @@ def minimize(hwnd: int):
 
 def restore(hwnd: int):
     user32.ShowWindow(hwnd, SW_RESTORE)
+
+
+def maximize(hwnd: int) -> bool:
+    """Maximize the window (a minimized one comes back maximized). False when it is not maximized afterwards, which
+    happens for fixed-size windows such as dialogs."""
+    if not user32.IsWindow(hwnd):
+        raise ValueError("Window no longer exists")
+    user32.ShowWindow(hwnd, SW_MAXIMIZE)
+    return bool(user32.IsZoomed(hwnd))
 
 
 # ---- elevation (read-only: nothing here ever raises our own rights) ---------------

@@ -18,3 +18,9 @@ __pycache__/
 node_modules/
 pcbridge_data/
 scout_recordings/
+scout_recordings_old/
+/Automizer/
+
+# local browser profiles and logs
+_an/
+logs/

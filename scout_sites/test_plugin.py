@@ -1,9 +1,9 @@
-r"""Real check of a generated manga_dl plugin: search, chapter list, chapter images, ONE image fetch, home feed.
+﻿r"""Real check of a generated manga_dl plugin: search, chapter list, chapter images, ONE image fetch, home feed.
 
 Run it with the Python that manga_dl uses (it has requests + bs4), from anywhere:
   & 'C:\Users\alexis\AppData\Local\Programs\Python\Python312\python.exe' -B scout_sites\test_plugin.py <plugins\site.py> [query]
 
-The plugin is copied to a temp folder with a throwaway id (<id>_scouttest) and a domain alias (www.<domain>), because manga_dl's
+The plugin is copied to a temp folder with a throwaway id (<id>_scouttest) and a domain alias (scouttest.<domain>), because manga_dl's
 plugin_loader skips a plugin whose id or domain sites.py already has. It is then loaded through the REAL plugin_loader and its
 functions are called on the live site. Logs and caches go to a temp working folder that is deleted at the end: nothing is written
 into manga_dl_pc and no image is saved (only the first bytes of one image are read to see that it really is an image).
@@ -42,9 +42,9 @@ def number(title):
 
 
 def alias(src):
-    """Throwaway id + www. domain so the loader does not skip the plugin as a duplicate of a site sites.py already has."""
+    """Throwaway id + scouttest. domain so the loader does not skip the plugin as a duplicate of a site sites.py already has."""
     src, n1 = re.subn(r"""("id"\s*:\s*)(['"])([^'"]+)\2""", lambda m: f"{m[1]}{m[2]}{m[3]}_scouttest{m[2]}", src, count=1)
-    src, n2 = re.subn(r"""("domain"\s*:\s*)(['"])([^'"]+)\2""", lambda m: f"{m[1]}{m[2]}www.{m[3]}{m[2]}", src, count=1)
+    src, n2 = re.subn(r"""("domain"\s*:\s*)(['"])([^'"]+)\2""", lambda m: f"{m[1]}{m[2]}scouttest.{m[3]}{m[2]}", src, count=1)
     return src if (n1 and n2) else None
 
 
@@ -68,7 +68,7 @@ def check(plugin_path, query, work):
     if not loaded:
         return say("FAIL", "plugin_loader did not load it: " + " | ".join(" ".join(n.split())[-300:] for n in notes))
     site = sites.SITES_BY_ID[loaded[0]]
-    real = site["domain"].removeprefix("www.")
+    real = site["domain"].removeprefix("scouttest.")
     say("PASS", f"plugin_loader loaded {loaded[0]!r} (domain alias {site['domain']})")
     sess = requests.Session()
 
@@ -151,6 +151,10 @@ def check(plugin_path, query, work):
             say("PASS" if home else "WARN", f"home feed page 1: {len(home)} item(s)")
             for x in home[:3]:
                 print(f"    {x.get('title')} -> {x.get('url')}")
+            chapterish = [x for x in home if re.search(r"(?:^|[-_])(?:chapter|chap|ch|episode|ep)[-_]?\d+(?:[._-]\d+)*$",
+                                                       urlsplit(x.get("url") or "").path.rstrip("/").rsplit("/", 1)[-1], re.I)]
+            if home:                    # mangatop's covers link to the latest chapter; the generated plugin must hand on the series page
+                say("PASS" if not chapterish else "WARN", f"home feed items that link to a chapter, not the series: {len(chapterish)} of {len(home)}")
         except Exception as e:
             say("WARN", f"home feed: {short(e)}")
 
@@ -185,3 +189,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

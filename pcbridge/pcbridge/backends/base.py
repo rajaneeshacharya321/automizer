@@ -64,6 +64,10 @@ class Backend:
     def focus(self, handle: int): raise NotImplementedError
     def minimize(self, handle: int): raise NotImplementedError
     def restore(self, handle: int): raise NotImplementedError
+    def maximize(self, handle: int) -> bool:
+        """Maximize a window (a minimized one comes back maximized). False when Windows leaves it as it is, which
+        happens for fixed-size windows such as dialogs."""
+        raise NotImplementedError
     def ui_controls(self, handle: int, max_items: int = 120, max_depth: int = 12) -> list[dict]:
         """Named controls of a window: dicts with depth, type, name, id, rect (desktop pixels), enabled."""
         raise NotImplementedError

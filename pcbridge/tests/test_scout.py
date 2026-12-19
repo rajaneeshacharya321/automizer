@@ -49,7 +49,7 @@ def make_env(tmp_path, enabled=True):
 def approve_all(ctx):
     asked = []
 
-    async def yes(tool, summary):
+    async def yes(tool, summary, scope=None):
         asked.append((tool, summary))
     ctx.safety.approve = yes
     return asked
@@ -66,6 +66,64 @@ def test_madara_plugin_is_complete_and_compiles(monkeypatch):
                                                                      get_chapter_image_urls=None, get_home_listing=None))
     exec(compile(src, "plugin", "exec"), ns)
     assert ns["SITE"]["id"] == "example" and ns["SITE"]["domain"] == "example.com"
+
+
+def test_madara_home_feed_lists_series_pages_not_the_latest_chapter(monkeypatch):
+    """mangatop: the cover of a home-feed item links to .../chapter-65/, madara.get_home_listing takes that link, the series page is wanted."""
+    import sys, types
+    src, *_ = scout_plugin.render("example.com", profile(), "r", "d")
+    asked = []
+
+    def listing(base, page=1, session=None):
+        asked.append((base, page, session))
+        return [{"title": "A", "url": "https://example.com/series/a/chapter-65/", "thumbnail": "t1"},
+                {"title": "B", "url": "https://example.com/manga/b/ch-12-5/", "thumbnail": None},
+                {"title": "C", "url": "https://example.com/series/c/", "thumbnail": "t3"},                # already the series page
+                {"title": "D", "url": "https://example.com/chapter-9/", "thumbnail": None},               # nothing above it to cut back to
+                {"title": "E", "url": "/series/e/episode-3/?x=1#y", "thumbnail": None},                   # relative; query and fragment go with it
+                {"title": "F", "url": "https://example.com/series/f/chapter-x/", "thumbnail": None},      # not a chapter number: left alone
+                {"title": "G", "thumbnail": None}, "not a dict"]                                           # odd shapes pass through
+    monkeypatch.setitem(sys.modules, "madara", types.SimpleNamespace(smart_search=None, get_chapter_list=None, get_chapter_image_urls=None,
+                                                                     get_home_listing=listing))
+    ns: dict = {}
+    exec(compile(src, "plugin", "exec"), ns)
+    out = ns["SITE"]["home_fn"](page=3, session="S")
+    assert asked == [("https://example.com", 3, "S")]                                  # same call as before, page and session handed on
+    assert [x["url"] for x in out[:6]] == ["https://example.com/series/a/", "https://example.com/manga/b/", "https://example.com/series/c/",
+                                           "https://example.com/chapter-9/", "/series/e/", "https://example.com/series/f/chapter-x/"]
+    assert out[0] == {"title": "A", "url": "https://example.com/series/a/", "thumbnail": "t1"}      # only the address changes
+    assert out[6] == {"title": "G", "thumbnail": None} and out[7] == "not a dict"
+
+    ns["madara"] = types.SimpleNamespace(get_home_listing=lambda *a, **k: [])          # the plugin looks `madara` up in its own namespace
+    assert ns["SITE"]["home_fn"](page=1) == []                                         # a failed fetch (manga_dl answers []) stays []
+
+
+def test_madara_chapter_list_drops_untitled_and_series_page_links():
+    """lhtranslation / mangaforfree: next to chapters the theme lists an untitled link (the series page, or a duplicate chapter URL)."""
+    import sys, types
+    src, *_ = scout_plugin.render("example.com", profile(), "r", "d")
+    series = "https://example.com/manga/a/"
+    seen = []
+
+    def chapters(url, *a, **k):
+        seen.append((url, a, k))
+        return [{"title": "", "url": series}, {"title": "Chapter 1", "url": series + "chapter-1/"},
+                {"title": "", "url": series + "chapter-1/"}, {"title": "Chapter 2", "url": series + "chapter-2/"},
+                {"title": "Series", "url": series}, "odd"]
+    monkeypatch_mod = types.SimpleNamespace(smart_search=None, get_chapter_list=chapters, get_chapter_image_urls=None, get_home_listing=None)
+    old = sys.modules.get("madara")
+    sys.modules["madara"] = monkeypatch_mod
+    try:
+        ns: dict = {}
+        exec(compile(src, "plugin", "exec"), ns)
+        out = ns["SITE"]["chapter_list_fn"](series, "S", x=1)
+    finally:
+        if old is None:
+            sys.modules.pop("madara", None)
+        else:
+            sys.modules["madara"] = old
+    assert [c if isinstance(c, str) else c["title"] for c in out] == ["Chapter 1", "Chapter 2", "odd"]
+    assert seen == [(series, ("S",), {"x": 1})]
 
 
 def test_base_url_follows_a_redirect_only_within_the_same_domain():
@@ -205,7 +263,7 @@ async def test_explore_asks_with_the_site_and_refuses_blocked_hosts(stub_ext):
     assert "Exploring example.com" in out
     assert asked[0][0] == "scout_explore" and "https://example.com/" in asked[0][1]
     assert calls == [("explore", {"domain": "example.com", "homeUrl": "https://example.com/"})]
-    for host in ("claude.ai", "chat.claude.ai", "anthropic.com", "x.com/../y", "localhost"):
+    for host in ("anthropic.com", "api.anthropic.com", "x.com/../y", "localhost"):
         with pytest.raises(Exception):
             await call(server, "scout_explore", domain=host)
     assert len(asked) == 1                                                          # refusals never bothered the user

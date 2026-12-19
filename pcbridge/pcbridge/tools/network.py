@@ -8,7 +8,7 @@ git_push / git_pull / git_merge: only remotes that are already configured in the
 push, pull is --ff-only, and nothing that looks secret travels: commits that would be pushed, or that a pull or merge would bring in, are
 refused when they touch a blocked file (pcbridge.toml, .env, keys ...) or pcbridge_data. The repository must lie inside a workspace folder.
 
-http_request_remote: the browser module's URL guard (http/https only, claude.ai and anthropic.com always refused, plus the configured hosts and
+http_request_remote: the browser module's URL guard (http/https only, anthropic.com always refused, plus the configured hosts and
 pcbridge's own tunnel host), no user:password in the URL, this PC and (unless allowed) your own network refused, the connection goes to the
 address that was checked, every redirect is checked again, the response is capped, the whole call has a time limit, and neither the connector
 secret nor a file that looks secret is ever sent.
@@ -109,7 +109,7 @@ def clean_url(url: str, blocked_hosts, secret: str) -> tuple[str, str, str, int,
     if len(raw) > MAX_URL or re.search(r"[\s\x00-\x1f\x7f]", raw):
         raise Blocked("The URL is too long or contains spaces or control characters.")
     try:
-        clean = check_url(raw, blocked_hosts)           # the browser module's guard: http(s) only, claude.ai / anthropic.com and the configured hosts refused
+        clean = check_url(raw, blocked_hosts)           # the browser module's guard: http(s) only, anthropic.com and configured hosts refused
     except Blocked as e:
         raise Blocked(str(e).replace("the browser tools", "pcbridge's network tools"))
     parts = urllib.parse.urlsplit(clean)
@@ -555,7 +555,7 @@ def register_http(server, ctx, ws, net, vetted):
     async def http_request_remote(method: str, url: str, headers: dict[str, str] | None = None, body: str = "",
                                   body_file: str = "", timeout_ms: int = 15000) -> str:
         """HTTP request to a host on the internet (http_request is for this PC). Needs the user's approval in the overlay every time, showing
-        the method and the exact URL, and is refused when no overlay answers. claude.ai and anthropic.com are always refused; so are this PC,
+        the method and the exact URL, and is refused when no overlay answers. anthropic.com is always refused; so are this PC,
         your own network, URLs with a user name or password in them, and the connector secret anywhere in the request. Redirects are followed
         a few times after the same checks (a body or a write is never sent on to another host). The answer is cut at a size limit.
         body_file sends a file from the workspace as the body (secret files are refused)."""

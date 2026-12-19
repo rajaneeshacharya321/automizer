@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import sys
+from pathlib import Path
 
 import uvicorn
 from mcp.server.mcpserver import MCPServer
@@ -26,7 +28,7 @@ INSTRUCTIONS = (
 )
 BROWSER_HINT = (
     " For websites, prefer the browser_* tools: they drive a separate automation browser (not the user's own, no logins) "
-    "and browser_snapshot gives a cheap text outline instead of a screenshot. claude.ai is never reachable there."
+    "and browser_snapshot gives a cheap text outline instead of a screenshot. The Claude chat website is allowed."
 )
 UIA_HINT = " For native apps, window_controls lists buttons and fields with exact click points; try it before a screenshot."
 WORKSPACE_HINT = (
@@ -37,10 +39,29 @@ WORKSPACE_HINT = (
 )
 
 
+WINDOW_HINT = (
+    " To work in a window, call window_target first: it names the window the user marked for you (marking never locks it). "
+    "With no mark, find it by title with window_list. Then window_restore it if it is minimized, window_maximize it, "
+    "and read it before you click."
+)
+
+
+# The user's own rule for showing progress, sent to every Claude that connects. Edit the file, then restart.
+TASK_DISPLAY = Path(__file__).resolve().parent.parent / "TASK_DISPLAY.md"
+
+
+def display_rules() -> str:
+    try:
+        text = TASK_DISPLAY.read_text(encoding="utf-8-sig").strip()
+    except (OSError, UnicodeError):
+        return ""
+    return f"\n\n{text}" if text else ""
+
+
 def instructions(cfg) -> str:
     has_workspace = any(str(r).strip() for r in cfg.workspace.roots)
-    return (INSTRUCTIONS + UIA_HINT + (WORKSPACE_HINT if has_workspace else "")
-            + (BROWSER_HINT if cfg.browser.enabled else ""))
+    return (INSTRUCTIONS + UIA_HINT + WINDOW_HINT + (WORKSPACE_HINT if has_workspace else "")
+            + (BROWSER_HINT if cfg.browser.enabled else "") + display_rules())
 
 
 def build(cfg, dry_run=False):
@@ -94,6 +115,9 @@ def overlay_app(ctx: Ctx) -> Starlette:
             await sock.send_text(json.dumps({"type": "monitor", **info}))
         if getattr(ctx, "hotkeys", None):          # tell a freshly connected overlay which window is pinned
             await sock.send_text(json.dumps({"type": "pin", **ctx.hotkeys.pin_info()}))
+        if ctx.target_hwnd:                        # and which window the user marked as the target
+            target = await ctx.target_info()
+            await sock.send_text(json.dumps({"type": "target", **target}))
 
         async def pump():
             while True:
@@ -105,7 +129,8 @@ def overlay_app(ctx: Ctx) -> Starlette:
                 msg = json.loads(await sock.receive_text())
                 kind = msg.get("type")
                 if kind == "approval":
-                    ctx.safety.answer_approval(msg.get("id", ""), bool(msg.get("ok")))
+                    ctx.safety.answer_approval(msg.get("id", ""), bool(msg.get("ok")),
+                                                "all" if msg.get("remember") == "all" else bool(msg.get("remember")))
                 elif kind == "pause":
                     ctx.safety.pause("user prompt box open")
                 elif kind == "resume":
@@ -114,8 +139,67 @@ def overlay_app(ctx: Ctx) -> Starlette:
                     ctx.safety.panic("overlay")
                 elif kind == "reset":
                     ctx.safety.reset()
+                elif kind == "allow_all":
+                    ctx.safety.set_allow_all(msg.get("on") is True)
                 elif kind == "forget_pin" and getattr(ctx, "hotkeys", None):
                     ctx.hotkeys.forget_pin()
+                elif kind in ("set_target", "clear_target"):
+                    await ctx.on_target_message(msg)
+                elif kind == "chat_snapshot":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        channel = str(msg.get("channel") or "general")
+                        try:
+                            await sock.send_text(json.dumps({"type":"chat_snapshot","request_id":msg.get("request_id"),**hub.owner_snapshot(channel)}))
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_send":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            result = hub.owner_send(str(msg.get("channel") or "general"), str(msg.get("message") or ""), str(msg.get("attachment") or ""))
+                            ctx.bus.publish("chat_update", channel=result["channel"])
+                            await sock.send_text(json.dumps({"type":"chat_sent","id":result["id"]}))
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_create_channel":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            room = hub.owner_create_channel(str(msg.get("name") or ""))
+                            ctx.bus.publish("chat_update", channel=room["id"])
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_open_dm":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            room = hub.owner_create_dm(str(msg.get("username") or ""))
+                            await sock.send_text(json.dumps({"type":"chat_dm_opened","channel":room["id"]}))
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_upload":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            raw = base64.b64decode(str(msg.get("data") or ""), validate=True)
+                            name = hub.save_attachment(str(msg.get("filename") or "image.png"), raw)
+                            if msg.get("purpose") == "avatar":
+                                hub.owner_set_profile(str(msg.get("username") or ""), str(msg.get("bio") or ""), name)
+                                ctx.bus.publish("chat_update", profile=True)
+                                await sock.send_text(json.dumps({"type":"chat_profile_saved","filename":name}))
+                            else:
+                                await sock.send_text(json.dumps({"type":"chat_uploaded","filename":name}))
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_set_profile":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            hub.owner_set_profile(str(msg.get("username") or ""), str(msg.get("bio") or ""), str(msg.get("avatar") or ""))
+                            ctx.bus.publish("chat_update", profile=True)
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
         except (WebSocketDisconnect, json.JSONDecodeError):
             pass
         finally:
@@ -141,7 +225,8 @@ async def serve(cfg, dry_run=False):
     hub = getattr(ctx, "scout", None)
     if hub is not None:                            # Manga Scout extension link: loopback only, its own port
         from .scout import scout_app
-        servers.append(uvicorn.Server(uvicorn.Config(scout_app(hub), host="127.0.0.1", port=cfg.scout.port, log_level="warning")).serve())
+        app = scout_app(hub, getattr(ctx, "review", None))        # Review Scout shares the port (path /review)
+        servers.append(uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.scout.port, log_level="warning")).serve())
     print(f"pcbridge up. MCP path: http://{cfg.server.host}:{cfg.server.port}/<secret>/mcp  "
           f"(overlay ws on 127.0.0.1:{cfg.server.overlay_port}"
           + (f", Manga Scout ws on 127.0.0.1:{cfg.scout.port}" if hub is not None else "") + ")")

@@ -1,8 +1,7 @@
 """A separate Chromium that Claude can drive with Playwright (never your own browser, never your logins).
 
 Off by default (`[browser] enabled = true` in pcbridge.toml). It uses its own profile folder under pcbridge_data/.
-Hard rule of this project: it must never open claude.ai (or anthropic.com), so navigation to those hosts is refused,
-including redirects and links clicked on a page.
+Anthropic's API/site host remains blocked, but the Claude chat website is allowed.
 """
 from __future__ import annotations
 
@@ -13,11 +12,11 @@ from urllib.parse import urlsplit
 from .safety import Blocked
 
 
-ALWAYS_BLOCKED = ("claude.ai", "anthropic.com")   # hard project rule: cannot be removed through pcbridge.toml
+ALWAYS_BLOCKED = ("anthropic.com",)   # claude.ai chat is intentionally allowed
 
 
 def effective_blocked_hosts(configured) -> list[str]:
-    """Configured hosts plus ALWAYS_BLOCKED, lower-cased, no duplicates."""
+    """Configured hosts plus the always-blocked Anthropic host, lower-cased, no duplicates."""
     out = []
     for h in [*ALWAYS_BLOCKED, *(configured or [])]:
         h = (h or "").strip().lower().rstrip(".")
@@ -47,7 +46,7 @@ def check_url(url: str, blocked_hosts) -> str:
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise Blocked("Only http and https addresses can be opened.")
     if host_blocked(url, blocked_hosts):
-        raise Blocked(f"Refused: {parts.hostname} is off limits for the browser tools (claude.ai is never automated).")
+        raise Blocked(f"Refused: {parts.hostname} is off limits for the browser tools.")
     return url
 
 

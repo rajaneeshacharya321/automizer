@@ -22,9 +22,12 @@ class Safety:
         self._panic = threading.Event()
         self._paused = threading.Event()
         self._pause_reason = ""
+        self._allow_all = threading.Event()     # tray "Allow everything": never saved here, off at every server start
         self._stamps: list[float] = []
         self._pending: dict[str, asyncio.Future] = {}
         self._audit_path: Path = cfg.data_dir / "audit.jsonl"
+        self._always_path: Path = cfg.data_dir / "approved_scopes.json"   # {"scout_explore": ["example.com", ...]}; delete a line to revoke
+        self._always: dict[str, set[str]] = self._load_always()
 
     # ---- state toggled by hotkeys / overlay (thread-safe) -------------------
     @property
@@ -37,6 +40,7 @@ class Safety:
 
     def panic(self, source="hotkey"):
         self._panic.set()
+        self._allow_all.clear()                 # emergency stop also ends "Allow everything"
         self.bus.publish("panic", source=source)
         self.audit("panic", source=source)
 
@@ -54,6 +58,17 @@ class Safety:
     def resume(self):
         self._paused.clear()
         self.bus.publish("resumed")
+
+    @property
+    def allow_all(self) -> bool:
+        return self._allow_all.is_set()
+
+    def set_allow_all(self, on: bool):
+        on = bool(on) and not self.panicked
+        if on == self.allow_all:
+            return
+        self._allow_all.set() if on else self._allow_all.clear()
+        self.audit("allow_all", on=on)
 
     # ---- gate ---------------------------------------------------------------
     async def gate(self, name: str, foreground_title: str = "", is_input: bool = False):
@@ -86,30 +101,83 @@ class Safety:
     # Tools that always ask, even when a pcbridge.toml overrides safety.require_approval with a shorter list:
     # fs_add_root widens what Claude may touch, so a stale config must never switch its prompt off; the opt-in network
     # tools (git_push/pull/merge, http_request_remote) reach beyond this PC, so the connector URL alone is never enough.
-    ALWAYS_ASK = frozenset({"fs_add_root", "git_push", "git_pull", "git_merge", "http_request_remote", "scout_explore"})
+    ALWAYS_ASK = frozenset({"fs_add_root", "git_push", "git_pull", "git_merge", "http_request_remote", "scout_explore",
+                            "review_record", "review_walk"})
 
-    async def approve(self, tool: str, summary: str) -> None:
+    # Tools whose approval may be remembered per scope (a domain): the overlay then offers "Always approve <scope>" next to
+    # "Approve once" and "Deny". Only scout_explore: it browses a named site in background tabs, and the site is re-checked against
+    # the blocked hosts before every call, so a remembered domain never widens what the user excluded. fs_add_root and the
+    # git/http tools widen what Claude may touch or reach, so they ask every time.
+    REMEMBERABLE = frozenset({"scout_explore", "review_record", "review_walk"})
+
+    def _load_always(self) -> dict[str, set[str]]:
+        try:
+            raw = json.loads(self._always_path.read_text(encoding="utf-8"))
+            return {t: {str(s) for s in v} for t, v in raw.items()
+                    if t in self.REMEMBERABLE and isinstance(v, list)}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _save_always(self) -> None:
+        try:
+            tmp = self._always_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({t: sorted(v) for t, v in self._always.items()}, indent=2), encoding="utf-8")
+            tmp.replace(self._always_path)
+        except OSError:
+            pass
+
+    def always_approved(self, tool: str, scope: str | None) -> bool:
+        if tool not in self.REMEMBERABLE:
+            return False
+        have = self._always.get(tool, set())
+        return "*" in have or (bool(scope) and scope in have)
+
+    async def approve(self, tool: str, summary: str, scope: str | None = None) -> None:
         if tool not in self.cfg.safety.require_approval and tool not in self.ALWAYS_ASK:
+            return
+        can_remember = bool(scope) and tool in self.REMEMBERABLE
+        if can_remember and self.always_approved(tool, scope):
+            self.audit("approved_remembered", tool=tool, scope=scope)
             return
         if not self.bus.has_subscribers:
             raise Blocked(f"'{tool}' needs approval, but the overlay is not connected. Ask the user to start it.")
+        if self.allow_all:
+            self.audit("approved_allow_all", tool=tool, summary=summary[:300])
+            return
         rid = uuid.uuid4().hex[:8]
         fut = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
-        self.bus.publish("approval_request", id=rid, tool=tool, summary=summary)
+        self.bus.publish("approval_request", id=rid, tool=tool, summary=summary,
+                         scope=scope if can_remember else None, can_remember=can_remember)
         try:
-            ok = await asyncio.wait_for(fut, self.cfg.safety.approval_timeout_s)
+            choice = await asyncio.wait_for(fut, self.cfg.safety.approval_timeout_s)
         except asyncio.TimeoutError:
             raise Blocked("Approval timed out. The user did not respond.")
         finally:
             self._pending.pop(rid, None)
-        if not ok:
+        if choice == "deny":
             raise Blocked("The user denied this action.")
+        if choice == "always" and can_remember:
+            self._always.setdefault(tool, set()).add(scope)
+            self._save_always()
+            self.audit("approval_remembered", tool=tool, scope=scope)
+        elif choice == "always_all" and can_remember:
+            self._always.setdefault(tool, set()).add("*")      # every site; blocked hosts are refused before any prompt
+            self._save_always()
+            self.audit("approval_remembered", tool=tool, scope="*")
 
-    def answer_approval(self, rid: str, ok: bool):
+    def answer_approval(self, rid: str, ok: bool, remember=False):
+        """ok False = deny; ok True = approve once; ok True + remember = approve and remember this scope;
+        remember == "all" = approve and remember every scope (only honoured for REMEMBERABLE tools)."""
         fut = self._pending.get(rid)
         if fut and not fut.done():
-            fut.get_loop().call_soon_threadsafe(fut.set_result, bool(ok))
+            if not ok:
+                choice = "deny"
+            elif remember == "all":
+                choice = "always_all"
+            else:
+                choice = "always" if remember else "once"
+            fut.get_loop().call_soon_threadsafe(fut.set_result, choice)
 
     # ---- audit log ------------------------------------------------------------
     def audit(self, event: str, **data):

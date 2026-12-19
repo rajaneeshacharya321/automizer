@@ -59,6 +59,15 @@ class DryBackend(Backend):
                 w.minimized = False
         self._rec("restore", handle)
 
+    def maximize(self, handle):
+        left, top, width, height = self.monitor_rect()
+        for w in self.wins:
+            if w.handle == handle:
+                w.minimized = False
+                w.rect = (left, top, left + width, top + height)
+        self._rec("maximize", handle)
+        return True
+
     def clipboard_get(self): return self.clip
 
     def ui_controls(self, handle, max_items=120, max_depth=12):

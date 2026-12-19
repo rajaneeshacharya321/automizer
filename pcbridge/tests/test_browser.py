@@ -10,14 +10,14 @@ from pcbridge.browser import check_url, host_blocked
 from pcbridge.safety import Blocked
 from pcbridge.server import build
 
-BLOCKED = ["claude.ai", "anthropic.com"]
+BLOCKED = ["anthropic.com"]
 PAGE = b"""<html><head><title>Test page</title></head><body>
 <h1>Hello bridge</h1>
 <label>Name <input id="name" type="text"></label>
 <label>Secret <input id="pw" type="password"></label>
 <button onclick="document.getElementById('out').textContent='clicked ' + document.getElementById('name').value">Go</button>
 <p id="out">idle</p>
-<a href="http://claude.ai/chat">Open Claude</a>
+<a href="http://anthropic.com/">Open Anthropic</a>
 <a href="/two" target="_blank">New tab</a>
 <select id="size"><option value="s">Small</option><option value="l">Large</option></select>
 <nav><a href="/two">Only in nav</a></nav>
@@ -26,8 +26,8 @@ PAGE_TWO = b"<html><head><title>Second</title></head><body><h1>Second page</h1><
 
 
 def test_host_blocked_covers_subdomains_and_lookalikes():
-    assert host_blocked("https://claude.ai/new", BLOCKED)
-    assert host_blocked("https://www.CLAUDE.AI./x", BLOCKED)
+    assert not host_blocked("https://claude.ai/new", BLOCKED)
+    assert not host_blocked("https://www.CLAUDE.AI./x", BLOCKED)
     assert host_blocked("https://api.anthropic.com", BLOCKED)
     assert not host_blocked("https://notclaude.ai", BLOCKED)
     assert not host_blocked("https://claude.ai.evil.example", BLOCKED)
@@ -36,17 +36,18 @@ def test_host_blocked_covers_subdomains_and_lookalikes():
 
 def test_check_url_adds_scheme_and_refuses_bad_ones():
     assert check_url("example.com/a", BLOCKED) == "https://example.com/a"
-    for bad in ("file:///C:/secret.txt", "javascript:alert(1)", "https://claude.ai/chat", "claude.ai", "ftp://x.org"):
+    for bad in ("file:///C:/secret.txt", "javascript:alert(1)", "https://anthropic.com/chat", "ftp://x.org"):
         with pytest.raises(Blocked):
             check_url(bad, BLOCKED)
 
 
-def test_claude_stays_blocked_even_if_removed_from_config():
+def test_claude_chat_is_allowed_but_anthropic_stays_blocked():
     from pcbridge.browser import effective_blocked_hosts
     hosts = effective_blocked_hosts(["Example.ORG.", ""])
-    assert hosts == ["claude.ai", "anthropic.com", "example.org"]
+    assert hosts == ["anthropic.com", "example.org"]
+    assert check_url("https://claude.ai/new", effective_blocked_hosts([])) == "https://claude.ai/new"
     with pytest.raises(Blocked):
-        check_url("https://claude.ai", effective_blocked_hosts([]))
+        check_url("https://anthropic.com", effective_blocked_hosts([]))
 
 
 def test_doctor_browser_checks(tmp_path):
@@ -140,11 +141,10 @@ async def test_browser_flow_against_local_page(tmp_path, web):
         await call(server, "browser_open", url=web + "two")
         assert "Test page" in str(await call(server, "browser_back"))
         await call(server, "browser_open", url=web)
-        # a link to claude.ai must not load: the page is replaced by a stub, nothing is fetched from the real site
-        await call(server, "browser_click", target="text=Open Claude")
+        # Anthropic's API/site host remains blocked.
+        await call(server, "browser_click", target="text=Open Anthropic")
         assert "Blocked by pcbridge" in str(await call(server, "browser_snapshot"))
-        with pytest.raises(Exception, match="off limits"):
-            await call(server, "browser_open", url="https://claude.ai/new")
+        # The pure URL-guard test above verifies claude.ai is no longer blocked; avoid a live external navigation here.
         shot = await call(server, "browser_screenshot")
         assert shot
     finally:

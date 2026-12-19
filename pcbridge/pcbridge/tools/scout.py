@@ -2,8 +2,10 @@
 manga_dl plugin. Only registered when `[scout] enabled = true` (and a workspace folder exists). See pcbridge/scout.py for the link itself.
 
 scout_status       what the extension has recorded and what is already unpacked here (read only)
-scout_explore      ask the extension to explore a site in background tabs of the user's browser. Asks in the overlay EVERY time
-                   (it browses with the user's real sign-ins); claude.ai / anthropic.com / the tunnel host / [scout] blocked_hosts refused
+scout_explore      ask the extension to explore a site in background tabs of the user's browser. Asks in the overlay (it browses with the
+                   user's real sign-ins) with three answers: Approve once, Always approve <domain> (remembered in
+                   data_dir/approved_scopes.json, delete the line to revoke) or Deny. anthropic.com / the tunnel host /
+                   [scout] blocked_hosts are refused BEFORE any prompt, so "always" never reaches them
 scout_fetch        pull a site's recording (zip) from the extension and unpack it into [scout] recordings_dir
 scout_make_plugin  write manga_dl's plugins/<site>.py from an unpacked recording (never overwrites unless overwrite=true)
 """
@@ -53,6 +55,10 @@ def register(server, ctx):
                 lines.append(f"- {d.get('domain')}: {d.get('pages', 0)} pages, {d.get('reqs', 0)} calls, explore: {ex}")
             if not res.get("domains"):
                 lines.append("(nothing recorded yet)")
+            busy = any((d.get("explore") or {}).get("status") in ("queued", "running") for d in res.get("domains", []))
+            back = getattr(ctx, "return_to_origin", None)
+            if back and not busy and getattr(ctx, "origin_handle", None) is not None:
+                lines.append("Focus: " + await back())          # all exploring is finished: take the user back to where they started
         else:
             lines.append("Open Chrome with the Manga Scout extension, paste the token in its popup (python -m pcbridge scout-token).")
         mine = local_recordings()
@@ -62,8 +68,8 @@ def register(server, ctx):
     @server.tool()
     async def scout_explore(domain: str) -> str:
         """Ask the Manga Scout extension to explore a manga site (page 2, load-more, search, a few manga and chapters, genres) in
-        background tabs of the USER'S REAL Chrome. Needs the user's approval in the overlay every time and is refused when no overlay
-        answers. Takes about a minute: poll scout_status until 'explore: done', then call scout_fetch."""
+        background tabs of the USER'S REAL Chrome. Needs the user's approval in the overlay (approve once / always approve this
+        domain / deny; a domain approved with "always" runs without a prompt) and is refused when no overlay answers. Takes about a minute: poll scout_status until 'explore: done', then call scout_fetch."""
         info = {"domain": (domain or "")[:100]}
         try:
             d = check_domain(domain)
@@ -78,7 +84,10 @@ def register(server, ctx):
             raise Blocked(str(e))
         summary = (f"Site: https://{d}/\nThe Manga Scout extension opens about 20 pages of this site in background tabs of YOUR Chrome "
                    "(with your sign-ins) and records them. Nothing is sent anywhere else.")
-        async with ctx.action(EXPLORE_TOOL, detail=info, approval=summary):
+        remember = getattr(ctx, "remember_origin", None)
+        if remember:
+            await remember()                       # before the approval overlay and the extension take the screen
+        async with ctx.action(EXPLORE_TOOL, detail=info, approval=summary, approval_scope=d):
             await hub.call("explore", timeout=30, domain=d, homeUrl=f"https://{d}/")
         return f"Exploring {d} (about a minute). Poll scout_status until it says 'explore: done', then scout_fetch."
 

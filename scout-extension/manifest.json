@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Manga Scout",
-  "version": "1.2.1",
+  "version": "1.2.4",
   "description": "Linked to pcbridge (Automizer) on 127.0.0.1. Silently records manga sites, then explores them by itself (page 2, load-more, search, chapters, genres). Zips reach pcbridge over the link; saving a copy into Downloads is OFF while linked (popup button).",
   "permissions": ["webRequest", "tabs", "storage", "unlimitedStorage", "downloads", "offscreen", "alarms"],
   "host_permissions": ["<all_urls>"],

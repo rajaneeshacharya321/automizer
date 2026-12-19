@@ -116,5 +116,6 @@ class WindowsBackend(Backend):
     def focus(self, handle): winapi.focus(handle)
     def minimize(self, handle): winapi.minimize(handle)
     def restore(self, handle): winapi.restore(handle)
+    def maximize(self, handle): return winapi.maximize(handle)
     def clipboard_get(self): return pyperclip.paste()
     def clipboard_set(self, text): pyperclip.copy(text)

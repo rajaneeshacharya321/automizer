@@ -1,5 +1,5 @@
 import * as db from "./db.js";
-import { explore } from "./explorer.js";
+import { explore, sameSite } from "./explorer.js";
 
 const MAX_TYPE = { home: 3, listing: 4, manga: 5, chapter: 5, search: 8, other: 2 };
 const MAX_REQS = 250, MAX_HTML = 3000000;
@@ -210,18 +210,60 @@ function waitTabComplete(id, max) {
     chrome.tabs.get(id).then((x) => { if (x.status === "complete") fin(); }).catch(fin);
   });
 }
+const tabUrl = async (tabId) => { try { return (await chrome.tabs.get(tabId)).url || null; } catch (e) { return null; } };
+const CHECK_TITLE = /just a moment|attention required/i;
+const CHECK_WAIT_S = 180;                                 // how long a person gets to solve a check before the page is given up on
+async function setBadge(text) { try { await chrome.action.setBadgeText({ text }); if (text) await chrome.action.setBadgeBackgroundColor({ color: "#d93025" }); } catch (e) {} }
+// Where the person was before Scout started opening tabs: remembered once per job, put back when the job ends.
+async function captureOrigin() {
+  if (mem.origin) return false;
+  try {
+    const w = await chrome.windows.getLastFocused();
+    const [t] = await chrome.tabs.query({ active: true, windowId: w.id });
+    mem.origin = { windowId: w.id, tabId: t && t.id, focused: !!w.focused };
+  } catch (e) { mem.origin = { windowId: null, tabId: null, focused: false }; }
+  return true;
+}
+// Only restores when Chrome itself was the focused app: if the person was in another app (e.g. the Claude desktop app) Automizer puts that one back.
+async function restoreOrigin() {
+  const o = mem.origin; mem.origin = null;
+  if (!o || !o.focused || o.windowId == null) return;
+  try { if (o.tabId != null) await chrome.tabs.update(o.tabId, { active: true }); await chrome.windows.update(o.windowId, { focused: true }); } catch (e) {}
+}
+async function bringToFront(tab) {
+  try { await chrome.tabs.update(tab.id, { active: true }); await chrome.windows.update(tab.windowId, { focused: true, drawAttention: true }); } catch (e) {}
+}
 async function withTab(url, fn) {
-  const tab = await chrome.tabs.create({ url, active: false });
+  const ownsOrigin = await captureOrigin();
+  const tab = await chrome.tabs.create({ url, active: true });   // always in front: the person sees the page being worked on and can solve a check at once
+  await bringToFront(tab);
+  let badged = false;
   try {
     await waitTabComplete(tab.id, 25000);
     await sleep(2000);
-    for (let i = 0; i < 6; i++) {                         // wait out a Cloudflare "checking your browser" page
+    for (let i = 0; i < 6; i++) {                         // wait out a Cloudflare "checking your browser" page that clears by itself
       const t = await chrome.tabs.get(tab.id);
-      if (!/just a moment|attention required/i.test(t.title || "")) break;
+      if (!CHECK_TITLE.test(t.title || "")) break;
       await sleep(2500);
     }
+    let cur = await chrome.tabs.get(tab.id);
+    if (CHECK_TITLE.test(cur.title || "")) {              // it did not clear: a person has to solve it, so put the tab in front of them
+      try { await chrome.tabs.update(tab.id, { active: true }); await chrome.windows.update(cur.windowId, { focused: true, drawAttention: true }); } catch (e) {}
+      await setBadge("!"); badged = true;
+      let solved = false;
+      for (let i = 0; i < CHECK_WAIT_S && !solved; i++) {
+        await sleep(1000);
+        try { cur = await chrome.tabs.get(tab.id); } catch (e) { throw new Error("the tab was closed before the check was solved: " + url); }
+        solved = !CHECK_TITLE.test(cur.title || "");
+      }
+      if (!solved) throw new Error("the Cloudflare check was not solved in " + CHECK_WAIT_S + " s: " + url);
+      await sleep(2500);                                  // let the real page render after the check clears
+    }
+    const at = await tabUrl(tab.id);                      // a redirect inside the site is fine, one to ANOTHER domain is not followed
+    if (at && /^chrome-error:/i.test(at)) throw new Error("the page could not be loaded in a tab: " + url);
+    if (at && !sameSite(at, url)) throw new Error("the page redirected to another domain (" + hostOf(at) + "): not followed");
     return await fn(tab.id);
-  } finally { try { await chrome.tabs.remove(tab.id); } catch (e) {} }
+  } finally { if (badged) await setBadge(""); try { await chrome.tabs.remove(tab.id); } catch (e) {} if (ownsOrigin && !mem.exploring) await restoreOrigin(); }
 }
 async function parseHtml(html, base) {
   if (!html) return null;
@@ -244,14 +286,23 @@ async function recordFetched(domain, url, role, opts = {}) {
     if (!prev.role) await serial(async () => { const p = await db.get("pages", id); if (p && !p.role) { p.role = role; await db.put("pages", p); } });
     return { rec: prev, parsed: null, existed: true };
   }
-  let rendered = opts.rendered || null, viaTab = false;
+  let rendered = opts.rendered || null, viaTab = false, tabFinal = opts.finalUrl || null;
   const raw = await fetchRaw(url);
-  if (!rendered && blocked(raw)) { rendered = await withTab(url, (tabId) => getRendered(tabId)); viaTab = !!rendered; }
-  const rawOk = raw && raw.ok && raw.text && !blocked(raw);
+  if (!rendered && blocked(raw)) {
+    const t = await withTab(url, async (tabId) => ({ html: await getRendered(tabId), url: await tabUrl(tabId) }));
+    rendered = t.html; tabFinal = t.url || tabFinal; viaTab = !!rendered;
+  }
+  // Read every page against the address it was REALLY served from (after redirects): parsed against the requested URL, a www-redirect would make
+  // every absolute link look external. A page that ended up on ANOTHER domain is not this site: its address is noted, its content is neither kept nor parsed.
+  const rawFinal = (raw && raw.finalUrl) || url;
+  const rawForeign = !sameSite(rawFinal, url), tabForeign = !!tabFinal && !sameSite(tabFinal, url);
+  if (tabForeign) rendered = null;
+  const rawOk = raw && raw.ok && raw.text && !blocked(raw) && !rawForeign;
   const forParse = rendered || (rawOk ? raw.text : null);
-  const parsed = await parseHtml(forParse, url);
+  const base = (u) => (u && sameSite(u, url) ? u : url);
+  const parsed = await parseHtml(forParse, base(rendered ? tabFinal || rawFinal : rawFinal));
   const rec = {
-    id, domain, url, finalUrl: (raw && raw.finalUrl) || url, type: ROLE_TYPE[role] || "other", role, t: Date.now(), explored: true,
+    id, domain, url, finalUrl: (raw && raw.finalUrl) || tabFinal || url, offSite: rawForeign || tabForeign || undefined, type: ROLE_TYPE[role] || "other", role, t: Date.now(), explored: true,
     features: featuresFrom(parsed, url, (forParse || "").length), nav: null,
     http: raw ? { ok: raw.ok, status: raw.status, ct: raw.ct, server: raw.server, cfMitigated: raw.cfMitigated, redirected: raw.redirected, truncated: raw.truncated, error: raw.error } : {},
     html: rawOk ? raw.text : null, renderedHtml: rendered, viaTab, fp: fpRaw(forParse),
@@ -267,7 +318,7 @@ async function recordFetched(domain, url, role, opts = {}) {
 
 // ---- exploration queue -------------------------------------------------------------------
 const EXPLORER_DEPS = {
-  sleep, parse: parseHtml, recordFetched, withTab, send: sendTab, rendered: getRendered,
+  sleep, parse: parseHtml, recordFetched, withTab, send: sendTab, rendered: getRendered, tabUrl,
   reqCount: async (d) => ((await db.get("domains", d)) || {}).reqs || 0,
   getDomain: (d) => db.get("domains", d),
   persistLog: (d, log) => serial(async () => { const x = await db.get("domains", d); if (x) { x.explore = { ...x.explore, log: JSON.parse(JSON.stringify(log)) }; await db.put("domains", x); } }),
@@ -278,13 +329,14 @@ async function setExplore(domain, patch) {
 async function runExplore(domain) {
   if (mem.exploring) return;
   mem.exploring = domain;
+  await captureOrigin();
   const ka = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);   // keeps the worker alive while exploring
   try {
     await setExplore(domain, { status: "running", startedAt: Date.now() });
     const log = await explore(domain, EXPLORER_DEPS);
     await setExplore(domain, { status: "done", finishedAt: Date.now(), log });
   } catch (e) { await setExplore(domain, { status: "error", error: String(e && e.stack || e) }); }
-  finally { clearInterval(ka); mem.exploring = null; }
+  finally { clearInterval(ka); mem.exploring = null; await restoreOrigin(); }
 }
 async function exploreTick() {
   if (mem.exploring) return;
@@ -328,7 +380,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
 });
 
 // ---- pcbridge link (Automizer): this extension connects OUT to ws://127.0.0.1:<port>/scout; pcbridge sends status / explore / export ----
-const BRIDGE_VERSION = "1.2.1";
+const BRIDGE_VERSION = "1.2.4";
 const bridge = { ws: null, state: "off", error: "" };
 async function bridgeCfg() { return chrome.storage.local.get({ pcbridgeToken: "", pcbridgePort: 8767 }); }
 function bridgeSend(o) { try { bridge.ws && bridge.ws.readyState === 1 && bridge.ws.send(JSON.stringify(o)); } catch (e) {} }

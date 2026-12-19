@@ -1,10 +1,52 @@
 // Auto-explorer: once a manga-like site has been recorded, it visits the pages a scraper needs
 // (page 2, load-more, search + live search, several manga, first/middle/last chapters, genres,
 // archive/sort) on its own, in background tabs of YOUR browser (so Cloudflare etc. just work).
-// Same-origin only, polite delays, a fixed small budget per site.
+// Same site only (a redirect inside the site is followed, a redirect to ANOTHER domain stops the exploration), polite delays,
+// a fixed small budget per site.
+// The pure helpers below (sameSite, seriesOf, scopeChapters, archiveUrl) are exported so that scripts/scout_explorer_check.mjs can test them.
 const BAD = /(login|log-in|signin|sign-in|register|signup|account|profile|wp-admin|wp-login|logout|checkout|password)/i;
 const bad = (u) => { try { return BAD.test(new URL(u).pathname); } catch (e) { return true; } };
 const word = (t) => ((t || "").match(/[A-Za-z]{4,}/) || [""])[0].toLowerCase();
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./i, "").toLowerCase(); } catch (e) { return ""; } };
+
+// Same site = same host ignoring "www." (example.com, www.example.com) or a subdomain of it (m.example.com). Any other host is ANOTHER domain.
+export function sameSite(a, b) { const x = hostOf(a), y = hostOf(b); return !!x && !!y && (x === y || x.endsWith("." + y) || y.endsWith("." + x)); }
+
+// The series page of a URL that may be one of its chapters: /series/<slug>/chapter-5/ -> /series/<slug>/ (anything else is returned as it is).
+const CH_SEG = /^(?:chapter|chap|ch|episode|ep)[-_ ]?\d+(?:[._-]\d+)*$/i;
+export function seriesOf(url) {
+  try {
+    const u = new URL(url), segs = u.pathname.split("/").filter(Boolean);
+    if (segs.length > 1 && CH_SEG.test(segs[segs.length - 1])) { u.pathname = "/" + segs.slice(0, -1).join("/") + "/"; u.search = ""; u.hash = ""; return u.href; }
+  } catch (e) {}
+  return url;
+}
+
+// The chapter links that belong to THIS series. A series page also links other series' latest chapters (sidebars, "popular", "recommended"),
+// so first / middle / last chapters must not be picked from every chapter-looking link of the page. A chapter belongs to the series when its
+// path holds the series slug as a whole segment (/series/<slug>/chapter-5/) or its last segment is <slug>-chapter-5 (/<slug>-chapter-5/).
+// When nothing matches (an unusual URL scheme) all links are returned and scoped is false, so the log says that they are unfiltered.
+const CH_REST = /^(?:chapter|chap|ch|episode|ep)[-_]?\d/i;
+export function scopeChapters(seriesUrl, chapters) {
+  const all = chapters || [];
+  let slug = "";
+  try { slug = new URL(seriesOf(seriesUrl)).pathname.replace(/\/+$/, "").split("/").pop().toLowerCase(); } catch (e) {}
+  if (!slug) return { list: all, scoped: false };
+  const own = all.filter((c) => {
+    let segs; try { segs = new URL(c.href).pathname.toLowerCase().split("/").filter(Boolean); } catch (e) { return false; }
+    const last = segs[segs.length - 1] || "";
+    return segs.slice(0, -1).includes(slug) || (last.startsWith(slug + "-") && CH_REST.test(last.slice(slug.length + 1)));
+  });
+  return own.length ? { list: own, scoped: true } : { list: all, scoped: false };
+}
+
+// An archive link found on a page may already carry the sort ("/manga/?m_orderby=latest"): REPLACE it, never append a second "?m_orderby=".
+// order "" = the plain archive without any sort parameter.
+export function archiveUrl(base, order) {
+  const u = new URL(base); u.hash = ""; u.searchParams.delete("m_orderby");
+  if (order) u.searchParams.set("m_orderby", order);
+  return u.href;
+}
 
 export async function explore(domain, D) {
   const log = [];
@@ -14,15 +56,24 @@ export async function explore(domain, D) {
     await D.persistLog(domain, log);
     await D.sleep(700 + Math.random() * 900);
   };
+  const tabUrl = async (tabId) => (D.tabUrl ? D.tabUrl(tabId) : null);
   const dom0 = await D.getDomain(domain);
-  const homeUrl = (dom0.explore && dom0.explore.homeUrl) || "https://" + domain + "/";
-  const origin = new URL(homeUrl).origin;
-  const parsedOf = async (r, u) => r.parsed || (await D.parse(r.rec.html || r.rec.renderedHtml, u));
+  const homeUrl0 = (dom0.explore && dom0.explore.homeUrl) || "https://" + domain + "/";
 
-  const home = await D.recordFetched(domain, homeUrl, "home");
+  const home = await D.recordFetched(domain, homeUrl0, "home");
+  // A redirect inside the site (example.com -> www.example.com) is followed: every later URL is built from where the home page really is, and
+  // its links are read against that address. A redirect to ANOTHER domain stops here: a different site must not be recorded under this one.
+  const homeFinal = (home.rec && home.rec.finalUrl) || homeUrl0;
+  if (!sameSite(homeFinal, "https://" + domain + "/")) {
+    log.push({ step: "home", ok: false, detail: { error: "the home page redirects to another domain (" + hostOf(homeFinal) + "): not followed. Explore that domain instead.", url: homeUrl0, finalUrl: homeFinal } });
+    return log;
+  }
+  const homeUrl = homeFinal, origin = new URL(homeUrl).origin;
+  const parsedOf = async (r, u) => r.parsed || (await D.parse(r.rec.html || r.rec.renderedHtml, sameSite(r.rec.finalUrl, u) ? r.rec.finalUrl : u));
+
   const hp = await parsedOf(home, homeUrl);
   if (!hp) { log.push({ step: "home", ok: false, detail: "could not read the home page" }); return log; }
-  log.push({ step: "home", ok: true, detail: { url: homeUrl, cards: hp.cards.length, genres: hp.genres.length, searchForms: hp.forms.length, nextLink: hp.next, loadMoreButtonInStaticHtml: hp.loadMore } });
+  log.push({ step: "home", ok: true, detail: { url: homeUrl, redirectedFrom: homeUrl !== homeUrl0 ? homeUrl0 : undefined, cards: hp.cards.length, genres: hp.genres.length, searchForms: hp.forms.length, nextLink: hp.next, loadMoreButtonInStaticHtml: hp.loadMore } });
 
   // 1. pagination: does /page/2/ (or the site's own "next" link) really give a different list?
   await S("home-page-2", async () => {
@@ -53,7 +104,8 @@ export async function explore(domain, D) {
 
   // 3. search results page + page 2
   await S("search-results", async () => {
-    const f = hp.forms.find((x) => x.method === "get");
+    const own = hp.forms.filter((x) => x.method === "get" && sameSite(x.action, homeUrl));   // a search form that posts to another site (a Google box) is not this site's search
+    const f = own.find((x) => /wp-manga|manga|comic|series/i.test((x.hidden && x.hidden.post_type) || "")) || own.find((x) => x.hidden && x.hidden.post_type) || own[0];   // Madara has two: the blog search and the manga one (post_type=wp-manga), and only the second finds series
     let url;
     if (f) { const u = new URL(f.action); u.search = ""; for (const [k, v] of Object.entries(f.hidden)) u.searchParams.set(k, v); u.searchParams.set(f.qName, q); url = u.href; }
     else url = origin + "/?s=" + encodeURIComponent(q) + "&post_type=wp-manga";
@@ -67,23 +119,29 @@ export async function explore(domain, D) {
     return out;
   });
 
-  // 4. a few manga detail pages (real tab: chapter lists usually arrive by ajax)
+  // 4. a few manga detail pages (real tab: chapter lists usually arrive by ajax). The chapter links kept are the ones of THAT series only.
+  // A page that cannot be read (a redirect to another domain, a tab that fails to load) is skipped and the others are still visited.
   const infos = [];
   await S("manga-pages", async () => {
-    const picks = [0, 3, 7].map((i) => hp.cards[i]).filter(Boolean).filter((c, i, a) => a.findIndex((x) => x.href === c.href) === i && !bad(c.href));
+    const picks = [0, 3, 7].map((i) => hp.cards[i]).filter(Boolean).map((c) => ({ ...c, href: seriesOf(c.href) }))
+      .filter((c, i, a) => a.findIndex((x) => x.href === c.href) === i && !bad(c.href) && sameSite(c.href, homeUrl));
+    const skipped = [];
     for (const c of picks) {
-      const got = await D.withTab(c.href, async (tabId) => {
-        await D.sleep(2500);
-        let links = await D.send(tabId, { type: "exploreAction", action: "getLinks" });
-        if (!links || !links.chapters.length) { await D.sleep(3000); links = await D.send(tabId, { type: "exploreAction", action: "getLinks" }); }
-        return { links, rendered: await D.rendered(tabId) };
-      });
-      await D.recordFetched(domain, c.href, "manga-detail", { rendered: got.rendered });
-      const l = got.links || {};
-      infos.push({ url: c.href, chapters: l.chapters || [], genres: l.genres || [], archives: l.archives || [] });
+      try {
+        const got = await D.withTab(c.href, async (tabId) => {
+          await D.sleep(2500);
+          let links = await D.send(tabId, { type: "exploreAction", action: "getLinks" });
+          if (!links || !links.chapters.length) { await D.sleep(3000); links = await D.send(tabId, { type: "exploreAction", action: "getLinks" }); }
+          return { links, rendered: await D.rendered(tabId), url: await tabUrl(tabId) };
+        });
+        await D.recordFetched(domain, c.href, "manga-detail", { rendered: got.rendered, finalUrl: got.url });
+        const l = got.links || {}, mine = scopeChapters(got.url || c.href, l.chapters || []);
+        infos.push({ url: c.href, chapters: mine.list, ofSeries: mine.scoped, genres: l.genres || [], archives: l.archives || [] });
+      } catch (e) { skipped.push({ url: c.href, skipped: String((e && e.message) || e) }); }
       await D.sleep(800);
     }
-    return infos.map((m) => ({ url: m.url, chapters: m.chapters.length }));
+    if (!infos.length && skipped.length) throw new Error(skipped[0].skipped + " (" + skipped[0].url + ")");
+    return [...infos.map((m) => ({ url: m.url, chapters: m.chapters.length, ofThisSeriesOnly: m.ofSeries })), ...skipped];
   });
 
   // 5. chapters: first (real tab, scrolled), middle, last, and one of another manga
@@ -93,12 +151,12 @@ export async function explore(domain, D) {
     const num = best.chapters.filter((c) => c.num != null).sort((a, b) => a.num - b.num);
     const list = num.length ? num : best.chapters;
     const first = list[0], last = list[list.length - 1], mid = list[Math.floor(list.length / 2)];
-    const out = { manga: best.url, chapterCount: best.chapters.length, first: first.href };
-    const rendered = await D.withTab(first.href, async (tabId) => {
+    const out = { manga: best.url, chapterCount: best.chapters.length, ofThisSeriesOnly: best.ofSeries, first: first.href };
+    const got = await D.withTab(first.href, async (tabId) => {
       await D.send(tabId, { type: "exploreAction", action: "scrollBottom" });
-      await D.sleep(1500); return D.rendered(tabId);
+      await D.sleep(1500); return { rendered: await D.rendered(tabId), url: await tabUrl(tabId) };
     });
-    await D.recordFetched(domain, first.href, "chapter-first", { rendered });
+    await D.recordFetched(domain, first.href, "chapter-first", { rendered: got.rendered, finalUrl: got.url });
     for (const [role, c] of [["chapter-mid", mid], ["chapter-last", last]]) {
       if (c && c.href !== first.href && c.href !== out["chapter-mid"]) { await D.recordFetched(domain, c.href, role); out[role] = c.href; await D.sleep(700); }
     }
@@ -123,14 +181,14 @@ export async function explore(domain, D) {
     return out;
   });
 
-  // 7. archive / sort variants
+  // 7. archive / sort variants (the sort parameter is set on a clean copy of the archive link, see archiveUrl)
   await S("archive", async () => {
     let base = [...hp.archives, ...infos.flatMap((m) => m.archives)][0]?.href;
     if (!base && infos[0]) { const seg = new URL(infos[0].url).pathname.split("/").filter(Boolean)[0]; if (seg) base = origin + "/" + seg + "/"; }
     if (!base) throw new Error("no archive/listing page found");
     const out = [];
-    for (const [role, suffix] of [["archive", ""], ["archive-latest", "?m_orderby=latest"], ["archive-views", "?m_orderby=views"]]) {
-      const u = base + suffix; const r = await D.recordFetched(domain, u, role); const p = await parsedOf(r, u);
+    for (const [role, order] of [["archive", ""], ["archive-latest", "latest"], ["archive-views", "views"]]) {
+      const u = archiveUrl(base, order); const r = await D.recordFetched(domain, u, role); const p = await parsedOf(r, u);
       out.push({ url: u, status: r.rec.http && r.rec.http.status, items: p ? p.cards.length : 0 }); await D.sleep(700);
     }
     return out;
