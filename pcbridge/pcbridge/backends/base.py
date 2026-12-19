@@ -31,6 +31,16 @@ def visible_in(rect, bounds) -> bool:
     return bounds[0] <= cx < bounds[2] and bounds[1] <= cy < bounds[3]
 
 
+def walk_bounds(uia_rect, window_rect):
+    """Rectangle that decides which controls count as inside a window: the union of UI Automation's root rect and the
+    window's own rect from Windows. Qt windows report a root rect for the client area only, which used to drop the
+    title-bar buttons (minimize, maximize, close). Either rect may be missing or empty; None when neither is usable."""
+    usable = [tuple(r) for r in (uia_rect, window_rect) if r and r[2] > r[0] and r[3] > r[1]]
+    if not usable:
+        return None
+    return (min(r[0] for r in usable), min(r[1] for r in usable), max(r[2] for r in usable), max(r[3] for r in usable))
+
+
 class Backend:
     monitor_index = 1   # 1-based, like mss: 1 = primary
     # screen

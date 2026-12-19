@@ -6,7 +6,7 @@ import pyperclip
 from PIL import Image
 
 from . import winapi
-from .base import Backend, ControlList, Win, clean_control_name, visible_in
+from .base import Backend, ControlList, Win, clean_control_name, visible_in, walk_bounds
 
 pyautogui.PAUSE = 0
 pyautogui.FAILSAFE = True   # slam the mouse into a screen corner to abort pyautogui actions
@@ -90,7 +90,12 @@ class WindowsBackend(Backend):
             if not root:
                 return out
             rb = root.BoundingRectangle
-            bounds = (rb.left, rb.top, rb.right, rb.bottom) if rb.width() > 0 and rb.height() > 0 else None
+            uia_rect = (rb.left, rb.top, rb.right, rb.bottom) if rb.width() > 0 and rb.height() > 0 else None
+            try:
+                win_rect = winapi.window_info(handle)[4]
+            except Exception:
+                win_rect = None
+            bounds = walk_bounds(uia_rect, win_rect)   # includes the title bar even when UIA's root rect is client-only
             stack = [(root, 0)]
             while stack and len(out) < max_items:
                 ctl, depth = stack.pop()
