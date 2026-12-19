@@ -52,8 +52,9 @@ def register(server, ctx):
         except AgentError as e:
             return str(e)
         profiles = chrome_profiles.load_chrome_profiles()
+        names = [p["name"].casefold() for p in profiles]
+        lines = ["Chrome profiles:"] + [f"- {p['dir']}: name '{p['name']}'{' (SAME NAME AS ANOTHER PROFILE: windows cannot be told apart, rename it in Chrome)' if names.count(p['name'].casefold()) > 1 else ''}, account {p['email'] or 'not signed in'}" for p in profiles]
         wins = await ctx.sync(ctx.backend.list_windows)
-        lines = ["Chrome profiles:"] + [f"- {p['dir']}: name '{p['name']}', account {p['email'] or 'not signed in'}" for p in profiles]
         if not profiles:
             lines.append("- none found (Chrome's Local State file could not be read)")
         lines.append("Open Chrome windows:")
@@ -105,10 +106,15 @@ def register(server, ctx):
         wins = [(w.handle, await ctx.sync(ctx.backend.window_accessible_name, w.handle))
                 for w in await ctx.sync(ctx.backend.list_windows) if w.cls == "Chrome_WidgetWin_1"]
         handles = chrome_profiles.windows_in_profile(wins, mine)
+        if sum(1 for p in profiles if p["name"].casefold() == (mine.get("name") or "").casefold()) > 1:
+            handles = []
+            window_note = " Several profiles share the name '" + (mine.get("name") or "") + "', so its windows cannot be told apart; rename the profiles in Chrome."
+        else:
+            window_note = ""
         others = [a["username"] for a in hub.agents_in_profile(folder) if a["username"] != who["username"]]
         free = chrome_profiles.free_profiles(profiles, roster)
         lines = [f"{who['username']} ({who['status']}) was in Chrome profile {folder} ({mine.get('name') or 'no name'}, {mine.get('email') or 'no account'}).",
-                 f"Open windows of that profile: {', '.join(map(str, handles)) or 'none found'}."]
+                 f"Open windows of that profile: {', '.join(map(str, handles)) or 'none found'}.{window_note}"]
         if others:
             lines.append(f"Also bound to this profile: {', '.join(others)}. Check they are done before closing its windows.")
         if free:
