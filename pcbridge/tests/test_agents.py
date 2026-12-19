@@ -196,3 +196,27 @@ def test_claim_with_empty_queue_says_what_to_do_next(tmp_path):
     hub, alpha, _ = _two(tmp_path)
     with pytest.raises(AgentError, match="No open tasks"):
         hub.claim_task(alpha)
+
+
+from conftest import call  # noqa: E402
+from test_workspace import text, ws_env  # noqa: E402,F401  (fixture reused)
+
+
+@pytest.mark.asyncio
+async def test_task_queue_tools_work_end_to_end_through_mcp(ws_env):
+    _, _, server, ctx = ws_env
+    ctx.cfg.safety.max_actions_per_sec = 1000
+    names = {t.name for t in await server.list_tools()}
+    assert {"agent_task_add", "agent_tasks", "agent_task_claim", "agent_task_update"} <= names
+    await call(server, "agent_register", username="ToolAgent", password="a-strong-password-123")
+    token = text(await call(server, "agent_login", username="ToolAgent", password="a-strong-password-123")).rsplit(": ", 1)[1].strip()
+    assert "No open tasks" in text(await call(server, "agent_task_claim", token=token))
+    added = text(await call(server, "agent_task_add", token=token, title="Verify tunnel reconnect", details="after restart", priority="high"))
+    assert "t1" in added and "high" in added
+    claimed = text(await call(server, "agent_task_claim", token=token))
+    assert "in_progress" in claimed and "ToolAgent" in claimed
+    done = text(await call(server, "agent_task_update", token=token, task_id="t1", status="done", note="verified"))
+    assert "'status': 'done'" in done
+    assert "Verify tunnel reconnect" not in text(await call(server, "agent_tasks", token=token))   # done tasks leave the default view
+    assert "Verify tunnel reconnect" in text(await call(server, "agent_tasks", token=token, status="done"))
+    assert "stalled" in text(await call(server, "agent_roster", token=token))
