@@ -194,6 +194,12 @@ The owner's rule: once an agent starts working in this workflow it never stops u
 - Tests: `tests/test_agents.py` now 13 tests; full suite 266 passed. The 3 tests that failed once earlier in the session (process-spawn tests) passed on rerun, so treat them as flaky under load rather than a regression.
 - Restart: `scripts/pcbridge-control.ps1 -Action restart` launches a detached helper through WMI (survives the server stopping) and logs to `restart_helper.log`.
 
+### Chrome profile binding + open-a-window-on-limit (2026-12-19, later)
+- Accounts are bound to a Chrome profile (`chrome_profiles.py`, tools `agent_chrome_profiles/agent_bind_browser/agent_unbind_browser/agent_profile_switch_plan`, "Set Chrome profile for selected..." picker, roster line "Chrome: ..."). Claude agent accounts are named after an anime character + `-claude` (user rule, e.g. `Senku-claude`).
+- OWNER DECISIONS: when an AI reports a limit, Automizer OPENS a new Chrome window (`limit_switch.py`, `LimitSwitch`, `handle_limit`, called from `agent_set_status` and the owner's "Mark selected limited..."). It NEVER closes windows automatically (the user may have other work or own tabs there). It picks the first signed-in profile no AI is bound to and starts it on a DIFFERENT provider than the limited AI (`handoff_page`), which keeps to the "provider hand-off, no account rotation to evade limits" direction above; it does not sign in, type or send anything. Cooldown 30 min per agent; checkbox "Open a new Chrome window when an AI hits its limit" in the chat window (on by default, saved in `pcbridge_data/agents/limit_switch.json`); tray message + audit line `limit_window`.
+- Window-to-profile matching (which open window belongs to which profile) is NOT reliable yet: it worked once, then every window reported no profile name (user: "will happen eventually", each AI agent will be asked to do it). Not needed for opening a window.
+- Tests: `tests/test_limit_switch.py` (9 tests), whole suite passes. NOT tested live: the real launch of chrome.exe, the checkbox and the tray message (restart the overlay AND server first). User has more unbound accounts to bind later.
+
 ## Next steps (agreed direction; user asked for 2-4 to be done in order)
 1. DONE: one-click launcher.
 2. DONE: tunnel + auth hardening, real ngrok run on pcbridge's own domain passed doctor (pcbridge has its OWN ngrok account/domain, LocalBridge keeps the user's other one; both run at once).

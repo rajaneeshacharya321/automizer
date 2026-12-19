@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import base64
 
-from .. import chrome_profiles
+from .. import chrome_profiles, limit_switch
 from ..agents import AgentError, AgentHub
 
 
 def register(server, ctx):
     hub = ctx.agents = AgentHub(ctx.cfg.data_dir, ctx.safety.audit)
+    ctx.limit_switch = limit_switch.LimitSwitch(ctx.cfg.data_dir)
 
     @server.tool()
     async def agent_register(username: str, password: str, provider: str = "unknown", model: str = "", plan: str = "unknown") -> str:
@@ -89,7 +90,7 @@ def register(server, ctx):
 
     @server.tool()
     async def agent_profile_switch_plan(token: str, username: str) -> str:
-        """Read-only plan for when an AI hit its limit: which Chrome profile it was in, which open Chrome windows belong to that profile, which profiles no agent uses yet, and the command that would open a window in one of them. It changes nothing and closes nothing: the owner decides, and closing a window needs the owner's OK. Other AIs in the same profile are listed so nobody closes a window that is still in use."""
+        """Read-only plan for when an AI hit its limit: which Chrome profile it was in, which open Chrome windows belong to that profile, which profiles no agent uses yet, and the command that opens a window in one of them. This tool changes nothing. Automizer itself opens a fresh window in an unused profile when an AI is set to limited (the owner can switch that off), and it never closes any window: the owner may have other work or tabs there."""
         try:
             hub.profile(token)
         except AgentError as e:
@@ -118,9 +119,10 @@ def register(server, ctx):
         if others:
             lines.append(f"Also bound to this profile: {', '.join(others)}. Check they are done before closing its windows.")
         if free:
-            first = free[0]
+            first = limit_switch.pick_profile(profiles, roster, folder) or free[0]
             lines.append("Profiles no agent uses yet: " + "; ".join(f"{p['dir']} ({p['name']}, {p['email'] or 'not signed in'})" for p in free) + ".")
-            lines.append("Command to open one: " + chrome_profiles.open_command(first["dir"]) + "  (not run; the owner decides)")
+            auto = "on: Automizer opens one itself when an AI is set to limited" if ctx.limit_switch.enabled else "off: the owner switched it off"
+            lines.append("Command to open one: " + chrome_profiles.open_command(first["dir"]) + f"  (not run by this tool; automatic opening is {auto}; windows are never closed automatically)")
         else:
             lines.append("Every known profile already has an agent bound; the owner needs to add or free one.")
         return "\n".join(lines)
@@ -145,7 +147,10 @@ def register(server, ctx):
     async def agent_set_status(token: str, status: str, activity: str = "", reset_at: str = "", reset_note: str = "") -> str:
         """Publish your visible status: available, busy, limited, offline, or unknown. New logins start as unknown and are NOT handoff-eligible until you explicitly confirm you have quota and set available. Set activity to the specific task (e.g. 'writing README' or 'reviewing backend'). If a provider limit is reached, set limited right away (before you stop) and give reset_at as an ISO 8601 time such as 2026-12-19T19:15 or 2026-12-19T19:15+05:45 when the provider shows one, because only that format lets Automizer tell the owner when you may be back; otherwise leave reset_at blank and explain uncertainty in reset_note. Setting limited or offline puts any tasks you hold back in the shared queue for other agents. Update status when work changes and periodically while active."""
         try:
-            return str(hub.set_status(token, status, activity, reset_at, reset_note))
+            row = hub.set_status(token, status, activity, reset_at, reset_note)
+            if status == "limited":
+                limit_switch.handle_limit(ctx, row)
+            return str(row)
         except AgentError as e:
             return str(e)
 

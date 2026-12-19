@@ -150,7 +150,9 @@ def overlay_app(ctx: Ctx) -> Starlette:
                     if hub is not None:
                         channel = str(msg.get("channel") or "general")
                         try:
-                            await sock.send_text(json.dumps({"type":"chat_snapshot","request_id":msg.get("request_id"),**hub.owner_snapshot(channel)}))
+                            switch = getattr(ctx, "limit_switch", None)
+                            await sock.send_text(json.dumps({"type":"chat_snapshot","request_id":msg.get("request_id"),
+                                                             "auto_open": switch.enabled if switch else True,**hub.owner_snapshot(channel)}))
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
                 elif kind == "chat_send":
@@ -192,8 +194,19 @@ def overlay_app(ctx: Ctx) -> Starlette:
                     hub = getattr(ctx, "agents", None)
                     if hub is not None:
                         try:
-                            hub.owner_set_status(str(msg.get("username") or ""), str(msg.get("status") or ""),
-                                                 str(msg.get("reset_at") or ""), str(msg.get("reset_note") or ""))
+                            row = hub.owner_set_status(str(msg.get("username") or ""), str(msg.get("status") or ""),
+                                                       str(msg.get("reset_at") or ""), str(msg.get("reset_note") or ""))
+                            ctx.bus.publish("chat_update", profile=True)
+                            if str(msg.get("status") or "") == "limited":
+                                from . import limit_switch
+                                limit_switch.handle_limit(ctx, row)
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_set_auto_open":
+                    switch = getattr(ctx, "limit_switch", None)
+                    if switch is not None:
+                        try:
+                            switch.set_enabled(msg.get("on") is True)
                             ctx.bus.publish("chat_update", profile=True)
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))

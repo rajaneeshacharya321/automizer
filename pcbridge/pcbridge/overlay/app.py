@@ -25,7 +25,7 @@ import websockets
 from PySide6.QtCore import QDir, QLockFile, QObject, QPointF, QRectF, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                 QPushButton, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -402,6 +402,10 @@ class AgentChatWindow(QDialog):
         self.chrome_btn = QPushButton("Set Chrome profile for selected…")
         self.chrome_btn.clicked.connect(self.pick_chrome_profile)
         self._chrome_for = ""
+        self.auto_open = QCheckBox("Open a new Chrome window when an AI hits its limit")
+        self.auto_open.setToolTip("Opens a fresh window in a signed-in Chrome profile that no AI uses yet.\nAutomizer never closes any window: your other work and tabs stay as they are.")
+        self.auto_open.setChecked(True)
+        self.auto_open.toggled.connect(lambda on: self.app.client.send({"type": "chat_set_auto_open", "on": bool(on)}))
         self.limit_btn = QPushButton("Mark selected limited…")
         self.limit_btn.clicked.connect(self.mark_limited)
         self.unlimit_btn = QPushButton("Clear limit (agent confirms)")
@@ -429,6 +433,7 @@ class AgentChatWindow(QDialog):
         left_lay.addWidget(self.profile_btn)
         left_lay.addWidget(self.register_btn)
         left_lay.addWidget(self.chrome_btn)
+        left_lay.addWidget(self.auto_open)
         left_lay.addWidget(self.limit_btn); left_lay.addWidget(self.unlimit_btn)
         left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
@@ -465,7 +470,7 @@ class AgentChatWindow(QDialog):
     def on_event(self, ev):
         kind = ev.get("type")
         if kind == "chat_snapshot": self.render(ev)
-        elif kind == "chat_update": self.refresh()
+        elif kind in ("chat_update", "limit_switch"): self.refresh()
         elif kind == "chat_dm_opened":
             self.channel = ev.get("channel", "general")
             i = self.channels.findData(self.channel)
@@ -502,6 +507,10 @@ class AgentChatWindow(QDialog):
         self.channels.setCurrentIndex(max(0, idx)); self.channels.blockSignals(old)
         self.roster.clear()
         agents = data.get("agents", [])
+        if "auto_open" in data:
+            was = self.auto_open.blockSignals(True)   # showing the saved choice must not send it back
+            self.auto_open.setChecked(bool(data["auto_open"]))
+            self.auto_open.blockSignals(was)
         by_id = {a.get("id"): a for a in agents}
         self.agent_by_username = {a.get("username"): a for a in agents}
         for agent in agents:
@@ -955,6 +964,9 @@ class App(QObject):
             c.clear_hole()
         elif t == "approval_request":
             QTimer.singleShot(0, lambda: self.ask(ev))
+        elif t == "limit_switch":
+            try: self.tray.showMessage("Automizer agents", str(ev.get("message", "")), QSystemTrayIcon.Information if ev.get("opened") else QSystemTrayIcon.Warning, 9000)
+            except Exception: pass
         elif t == "pin":
             self.on_pin(ev)
         elif t == "target":
