@@ -776,6 +776,7 @@ class AgentChatWindow(QDialog):
             return a
         _act("Edit selected profile…", self.edit_profile)
         _act("Register a new AI…", self.register_agent)
+        _act("Wake all agents…", self.wake_all_agents)
         manage_menu.addSeparator()
         _act("Set Chrome profile for selected…", self.pick_chrome_profile)
         _act("Never open windows in these profiles…", self.pick_never_open)
@@ -795,6 +796,12 @@ class AgentChatWindow(QDialog):
         manage_menu.aboutToShow.connect(_sync_auto_open_action)
         self.manage_toggle.setMenu(manage_menu)
         left_lay.addWidget(self.manage_toggle)
+        self.wake_btn = QPushButton("Wake all agents…")
+        self.wake_btn.setToolTip("Copy a prompt, click this: a new Chrome window opens in each registered agent's profile, the prompt is pasted and sent.")
+        self.wake_btn.clicked.connect(self.wake_all_agents)
+        self.wake_btn.setMinimumHeight(32)
+        self._wake_running = False
+        left_lay.addWidget(self.wake_btn)
         left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
         # Lists keep a usable height and the whole left column scrolls when the window is short.
@@ -1055,6 +1062,90 @@ class AgentChatWindow(QDialog):
         plan, ok = QInputDialog.getItem(self, "Register AI", "Plan:", ["Free", "Plus", "Pro", "Business", "unknown"], 0, True)
         if not ok: return
         self.app.client.send({"type": "chat_register_agent", "username": username.strip(), "provider": provider, "model": model.strip(), "plan": plan})
+
+    def wake_all_agents(self):
+        """Owner clicks "Wake all agents": confirm the list and the prompt, then open each agent's Chrome profile and paste it."""
+        from .. import wake_all
+        if self._wake_running:
+            QMessageBox.information(self, "Wake all agents", "A wake-up run is already in progress. Use its Stop button first."); return
+        agents = (self._last or {}).get("agents", [])
+        if not agents:
+            QMessageBox.information(self, "Wake all agents", "No registered agents yet."); return
+        targets, skipped = wake_all.plan_wake(agents, excluded=self._never_profiles)
+        if not targets:
+            QMessageBox.information(self, "Wake all agents", "No agent can be woken: set a Chrome profile for them first (Manage agents, Set Chrome profile)."); return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Wake all agents")
+        dlg.setStyleSheet(CHAT_QSS)
+        dlg.resize(560, 620)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("Prompt to send (use {agent} for each agent's own name). It starts from your clipboard:"))
+        prompt_box = QPlainTextEdit()
+        prompt_box.setPlainText(QGuiApplication.clipboard().text())
+        lay.addWidget(prompt_box, 1)
+        lay.addWidget(QLabel("Agents to wake (a new Chrome window opens in each one's profile; nothing is closed):"))
+        lst = QListWidget()
+        for t in targets:
+            label = f"{t['username']}  ·  {t['provider']}  ·  {t['profile_name']}" + (f"   ({t['note']})" if t["note"] else "")
+            row = QListWidgetItem(label)
+            row.setData(Qt.UserRole, t["username"])
+            row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
+            row.setCheckState(Qt.Checked if t["checked"] else Qt.Unchecked)
+            lst.addItem(row)
+        lay.addWidget(lst, 1)
+        if skipped:
+            lay.addWidget(QLabel("Cannot be woken: " + "; ".join(f"{n} ({why})" for n, why in skipped)))
+        eta = QLabel(); lay.addWidget(eta)
+
+        def _update():
+            n = sum(1 for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked)
+            eta.setText(f"{n} selected, about {wake_all.estimate_seconds(n)} seconds. Don't use the keyboard or mouse while it runs.")
+        lst.itemChanged.connect(lambda _i: _update()); _update()
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Wake selected")
+        buttons.accepted.connect(dlg.accept); buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        prompt = prompt_box.toPlainText().strip()
+        names = {lst.item(i).data(Qt.UserRole) for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked}
+        chosen = [t for t in targets if t["username"] in names]
+        if not prompt or not chosen:
+            QMessageBox.information(self, "Wake all agents", "Nothing to do: the prompt is empty or no agent is ticked."); return
+        self._run_wake(wake_all, chosen, prompt)
+
+    def _run_wake(self, wake_all, chosen, prompt):
+        clipboard = QGuiApplication.clipboard()
+        ops = wake_all.WindowsOps(lambda text: clipboard.setText(text))
+        results, state = [], {"stop": False}
+        gen = wake_all.wake_steps(chosen, prompt, ops, results, should_stop=lambda: state["stop"])
+        self._wake_running = True
+        status = QDialog(self)
+        status.setWindowTitle("Waking agents")
+        status.setStyleSheet(CHAT_QSS)
+        status.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        slay = QVBoxLayout(status)
+        label = QLabel(f"Waking {len(chosen)} agent(s)… keep hands off the keyboard and mouse."); slay.addWidget(label)
+        stop_btn = QPushButton("Stop"); slay.addWidget(stop_btn)
+        stop_btn.clicked.connect(lambda: (state.__setitem__("stop", True), stop_btn.setEnabled(False)))
+        status.show()
+
+        def finish():
+            self._wake_running = False
+            clipboard.setText(prompt)                  # leave the clipboard as the owner had it (the prompt)
+            status.close()
+            QMessageBox.information(self, "Wake all agents", wake_all.summary(results))
+            self.refresh()
+
+        def step():
+            try:
+                delay = next(gen)
+            except StopIteration:
+                finish(); return
+            except Exception as exc:
+                results.append(("(run)", f"stopped by an error: {exc}")); finish(); return
+            QTimer.singleShot(int(max(0.0, delay) * 1000), step)
+        QTimer.singleShot(200, step)
 
     def pick_never_open(self):
         self._never_pending = True

@@ -1,0 +1,172 @@
+"""Wake every registered AI at once.
+
+The owner copies a prompt, clicks "Wake all agents" in the chat window, and for each chosen agent Automizer opens a NEW Chrome
+window in that agent's bound profile on its provider's start page, pastes the prompt and presses Enter.
+
+Safety rules (all enforced here and covered by tests/test_wake_all.py):
+  * It only OPENS windows. It never closes, moves or types into a window it did not just open.
+  * Nothing is pasted unless the window it just opened was found AND is the foreground window right before Ctrl+V.
+    A missed window or lost focus means that agent is skipped and reported, never pasted blindly into something else.
+  * The owner confirms the list of agents (and sees the prompt) before anything starts, and can stop a run at any time.
+  * The prompt goes through the clipboard and the clipboard is put back to the prompt afterwards.
+
+`plan_wake` and `wake_steps` are pure (no Qt, no Windows calls): `wake_steps` is a generator that does one action per step and
+yields how many seconds to wait before the next one, so the overlay can drive it with a timer and tests can drive it instantly.
+"""
+from __future__ import annotations
+
+from . import limit_switch
+
+LOAD_WAIT = 7.0           # seconds the new window gets to load the chat page before pasting
+APPEAR_POLLS = 12         # x 0.5 s to wait for the new Chrome window to show up
+SECONDS_PER_AGENT = 12    # rough, for the "this will take about" line
+
+
+def plan_wake(agents, excluded=()):
+    """(targets, skipped) for a list of agent rows from the roster.
+
+    targets: [{username, provider, profile_dir, profile_name, email, url, checked, note}] in name order. `checked` is the default
+    state of the tick box: limited agents and profiles on the never-open list start unticked (the owner can tick them).
+    skipped: [(username, reason)] for agents that cannot be woken at all (no Chrome profile bound, unknown provider)."""
+    skip_dirs = {str(d).casefold() for d in excluded or ()}
+    targets, skipped = [], []
+    for a in sorted(agents, key=lambda x: str(x.get("username", "")).casefold()):
+        name = str(a.get("username") or "")
+        pdir = str(a.get("chrome_profile_dir") or "")
+        url = limit_switch.start_page(a.get("provider") or "")
+        if not name:
+            continue
+        if not pdir:
+            skipped.append((name, "no Chrome profile set"))
+            continue
+        if not url:
+            skipped.append((name, "unknown provider, no chat page to open"))
+            continue
+        note = ""
+        checked = True
+        if a.get("limited"):
+            checked, note = False, "reported a usage limit"
+        elif pdir.casefold() in skip_dirs:
+            checked, note = False, "profile is on your never-open list"
+        targets.append({"username": name, "provider": str(a.get("provider") or ""), "profile_dir": pdir,
+                        "profile_name": str(a.get("chrome_profile_name") or pdir), "email": str(a.get("chrome_email") or ""),
+                        "url": url, "checked": checked, "note": note})
+    return targets, skipped
+
+
+def prompt_for(prompt: str, username: str) -> str:
+    """The prompt for one agent: `{agent}` in the text becomes that agent's username."""
+    return prompt.replace("{agent}", username)
+
+
+def estimate_seconds(count: int) -> int:
+    return int(count) * SECONDS_PER_AGENT
+
+
+def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=lambda: False):
+    """Generator that wakes `targets` one after another. Appends (username, outcome) to `results`.
+
+    `ops` provides: chrome_windows() -> set of hwnds, launch(profile_dir, url), pick_new(new_hwnds) -> hwnd,
+    foreground(hwnd) -> bool, foreground_window() -> hwnd, set_clipboard(text), paste(), enter()."""
+    queue = list(targets)
+    for index, t in enumerate(queue):
+        name = t["username"]
+        if should_stop():
+            results.extend((x["username"], "not started (stopped)") for x in queue[index:])
+            return
+        before = ops.chrome_windows()
+        try:
+            ops.launch(t["profile_dir"], t["url"])
+        except Exception as exc:
+            results.append((name, f"could not open Chrome: {exc}"))
+            continue
+        hwnd = None
+        for _ in range(APPEAR_POLLS):
+            yield 0.5
+            new = ops.chrome_windows() - before
+            if new:
+                hwnd = ops.pick_new(new)
+                break
+        if not hwnd:
+            results.append((name, "its Chrome window did not appear; nothing was pasted"))
+            continue
+        yield load_wait
+        if should_stop():
+            results.extend((x["username"], "not started (stopped)") for x in queue[index:])
+            return
+        if not ops.foreground(hwnd):
+            results.append((name, "could not bring its window to the front; nothing was pasted"))
+            continue
+        ops.set_clipboard(prompt_for(prompt, name))
+        yield 0.3
+        if ops.foreground_window() != hwnd:
+            results.append((name, "focus moved to another window; nothing was pasted"))
+            continue
+        ops.paste()
+        yield 1.0
+        if ops.foreground_window() != hwnd:
+            results.append((name, "pasted, but focus moved before Enter; press Enter in its window yourself"))
+            continue
+        ops.enter()
+        results.append((name, "started"))
+        yield 2.0
+
+
+def summary(results) -> str:
+    """Plain-text report of a run for the owner."""
+    if not results:
+        return "Nothing was started."
+    started = [n for n, r in results if r == "started"]
+    lines = [f"Started {len(started)} of {len(results)} agent(s)." if started else "No agent was started."]
+    lines += [f"  {n}: {r}" for n, r in results if r != "started"]
+    return "\n".join(lines)
+
+
+class WindowsOps:
+    """The real thing: Chrome launch plus window focus and keys through user32 (Windows only)."""
+
+    def __init__(self, set_clipboard):
+        from .backends import winapi
+        self._w = winapi
+        self._set_clipboard = set_clipboard           # Qt clipboard setter, called from the main thread
+
+    def chrome_windows(self):
+        return {info[0] for info in self._w.enum_windows() if info[2] == "Chrome_WidgetWin_1"}
+
+    def launch(self, profile_dir, url):
+        exe = limit_switch.find_chrome()
+        if not exe:
+            raise RuntimeError("Chrome was not found")
+        limit_switch.launch_window(exe, profile_dir, url)
+
+    def pick_new(self, new):
+        fg = self._w.foreground_handle()
+        return fg if fg in new else sorted(new)[-1]
+
+    def foreground(self, hwnd):
+        for _ in range(3):
+            try:
+                self._w.focus(hwnd)
+            except Exception:
+                return False
+            if self._w.foreground_handle() == hwnd:
+                return True
+        return False
+
+    def foreground_window(self):
+        return self._w.foreground_handle()
+
+    def set_clipboard(self, text):
+        self._set_clipboard(text)
+
+    def _combo(self, *vks):
+        w = self._w
+        down = [w._key(vk=v) for v in vks]
+        up = [w._key(vk=v, flags=w.KEYEVENTF_KEYUP) for v in reversed(vks)]
+        w._send(down + up)
+
+    def paste(self):
+        self._combo(0x11, 0x56)       # Ctrl+V
+
+    def enter(self):
+        self._combo(0x0D)
