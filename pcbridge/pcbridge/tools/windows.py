@@ -94,15 +94,19 @@ def register(server, ctx):
             off = "" if it["enabled"] else " (disabled)"
             lines.append(f'{"  " * (it["depth"] - 1)}{it["type"]} "{it["name"]}"{tag} [{cx},{cy}] {r - l}x{b - t}{off}')
         errors = getattr(items, "errors", 0)
+        elevated = await ctx.sync(ctx.backend.elevation_blocks, handle)
         if len(lines) == 1:
-            if await ctx.sync(ctx.backend.elevation_blocks, handle):
+            if elevated:
                 lines.append(ELEVATED)
             elif errors:
                 lines.append("No controls could be read. Use a screenshot.")
             else:
                 lines.append("No named controls found. This app may not expose them; use a screenshot.")
-        elif len(items) >= max_items:
-            lines.append(f"(stopped at {max_items} controls; raise max_items for more)")
+        else:
+            if len(items) >= max_items:
+                lines.append(f"(stopped at {max_items} controls; raise max_items for more)")
+            if elevated:   # a partial list (usually just the title bar) is still partial: say why
+                lines.append(ELEVATED)
         if errors:
             lines.append(f"({errors} UI Automation error(s) while reading: the list may be incomplete)")
         return "\n".join(lines)

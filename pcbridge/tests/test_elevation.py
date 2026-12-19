@@ -54,6 +54,17 @@ async def test_window_controls_not_elevated_keeps_the_old_message(env):
 
 
 @pytest.mark.asyncio
+async def test_window_controls_partial_list_of_an_elevated_window_still_gets_the_note(env, monkeypatch):
+    _, server, _, ctx = env
+    monkeypatch.setattr(ctx.backend, "ui_controls", lambda handle, max_items=120, max_depth=12: _controls([_item("Close")], 0))
+    monkeypatch.setattr(ctx.backend, "elevation_blocks", lambda handle: True)
+    out = str(await call(server, "window_controls", handle=100))
+    assert 'Button "Close"' in out and "runs as administrator" in out          # the title bar came back, the rest did not
+    monkeypatch.setattr(ctx.backend, "elevation_blocks", lambda handle: False)
+    assert "administrator" not in str(await call(server, "window_controls", handle=100))
+
+
+@pytest.mark.asyncio
 async def test_window_controls_reports_ui_automation_errors(env, monkeypatch):
     _, server, _, ctx = env
     monkeypatch.setattr(ctx.backend, "ui_controls", lambda handle, max_items=120, max_depth=12: _controls([], 3))
