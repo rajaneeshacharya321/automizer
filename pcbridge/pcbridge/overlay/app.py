@@ -27,7 +27,7 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServic
                            QPainter, QPainterPath, QPen, QPixmap)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
-                                QPushButton, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
+                                QFrame, QPushButton, QScrollArea, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import admin, config
 from ..hotkey_spec import resolve
@@ -116,6 +116,8 @@ QCheckBox { color: #aab1c5; spacing: 8px; }
 QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #3a4057; background: #1b1e27; }
 QCheckBox::indicator:checked { background: #5b61e6; border-color: #5b61e6; }
 QSplitter::handle { background: #14161c; width: 6px; }
+QScrollArea { background: #14161c; border: none; }
+QWidget#leftpane { background: #14161c; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: #333a52; border-radius: 4px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
@@ -747,7 +749,7 @@ class AgentChatWindow(QDialog):
         self.dm_btn.clicked.connect(self.open_dm)
         self.profile_btn = QPushButton("Edit selected profile")
         self.profile_btn.clicked.connect(self.edit_profile)
-        left = QWidget(); left_lay = QVBoxLayout(left)
+        left = QWidget(); left.setObjectName("leftpane"); left_lay = QVBoxLayout(left)
         self.header = QLabel("AGENTS"); self.header.setStyleSheet("font-size:14px;color:#e6e8ee;font-weight:700;letter-spacing:0;")
         left_lay.addWidget(self.header)
         self.channel_filter = QLineEdit(); self.channel_filter.setPlaceholderText("Filter channels…"); self.channel_filter.setClearButtonEnabled(True)
@@ -766,6 +768,14 @@ class AgentChatWindow(QDialog):
         left_lay.addWidget(self.manage_toggle); left_lay.addWidget(manage)
         left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
+        # Lists keep a usable height and the whole left column scrolls when the window is short, so an expanded
+        # "Manage agents" group never squeezes its buttons into thin lines.
+        self.roster.setMinimumHeight(130); self.roster_off.setMinimumHeight(90); self.tasks.setMinimumHeight(110)
+        for w in (self.profile_btn, self.register_btn, self.chrome_btn, self.never_btn, self.limit_btn, self.unlimit_btn, self.delete_btn, self.task_btn):
+            w.setMinimumHeight(32)
+        self.auto_open.setMinimumHeight(26)
+        left_scroll = QScrollArea(); left_scroll.setWidgetResizable(True); left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); left_scroll.setWidget(left)
         right = QWidget(); right_lay = QVBoxLayout(right)
         self.search = QLineEdit(); self.search.setPlaceholderText("🔎 Search this channel…"); self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._last and self.render(self._last))
@@ -774,7 +784,7 @@ class AgentChatWindow(QDialog):
         right_lay.addWidget(self.messages, 1)
         compose_row = QHBoxLayout(); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.send_btn)
         right_lay.addLayout(compose_row)
-        split = QSplitter(); split.addWidget(left); split.addWidget(right); split.setSizes([270, 850])
+        split = QSplitter(); split.addWidget(left_scroll); split.addWidget(right); split.setSizes([300, 820])
         layout = QVBoxLayout(self); layout.addWidget(split)
         self.timer = QTimer(self); self.timer.setInterval(3500); self.timer.timeout.connect(self.refresh)
         self.app.client.event.connect(self.on_event)
