@@ -29,6 +29,21 @@ def test_unique_names_and_password_requirements(tmp_path):
         hub.register("AgentBeta", "short")
 
 
+def test_owner_delete_agent_revokes_sessions_and_releases_tasks(tmp_path):
+    hub = make(tmp_path)
+    aid = hub.register("AgentAlpha", "a-strong-password-123")
+    token = hub.login("AgentAlpha", "a-strong-password-123")
+    task = hub.add_task(token, "Finish account cleanup")
+    hub.claim_task(token)          # add_task only queues the task; deleting releases tasks someone holds
+    deleted = hub.owner_delete_agent("agentalpha")
+    assert deleted["id"] == aid
+    assert deleted["released_tasks"] == [task["id"]]
+    assert hub.list_tasks(owner=True)[0]["status"] == "open"
+    with pytest.raises(AgentError, match="not logged in|session expired"):
+        hub.profile(token)
+    assert hub.register("AgentAlpha", "a-new-strong-password-456")
+
+
 def test_messages_status_and_handoff_eligibility(tmp_path):
     hub = make(tmp_path)
     hub.register("AgentAlpha", "a-strong-password-123")
@@ -287,3 +302,42 @@ async def test_task_queue_tools_work_end_to_end_through_mcp(ws_env):
     assert "Verify tunnel reconnect" not in text(await call(server, "agent_tasks", token=token))   # done tasks leave the default view
     assert "Verify tunnel reconnect" in text(await call(server, "agent_tasks", token=token, status="done"))
     assert "stalled" in text(await call(server, "agent_roster", token=token))
+
+
+def test_owner_snapshot_counts_unread_per_channel(tmp_path):
+    hub = make(tmp_path)
+    hub.register("AgentAlpha", "a-strong-password-123")
+    alpha = hub.login("AgentAlpha", "a-strong-password-123")
+    room = hub.create_channel(alpha, "reviews")
+    hub.send(alpha, "@everyone", "hello general")
+    hub.send(alpha, "@everyone", "one", channel=room["id"])
+    hub.send(alpha, "@everyone", "two", channel=room["id"])
+    snap = hub.owner_snapshot("general")      # opening general marks it read
+    assert snap["unread"] == {room["id"]: 2}
+    assert hub.owner_snapshot(room["id"])["unread"] == {}
+
+
+def test_agent_message_tool_publishes_chat_update(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from pcbridge.tools import agents as agent_tools
+
+    class FakeServer:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self):
+            return lambda fn: self.tools.setdefault(fn.__name__, fn)
+
+    events = []
+    ctx = SimpleNamespace(cfg=SimpleNamespace(data_dir=tmp_path), safety=SimpleNamespace(audit=lambda *a, **k: None),
+                          bus=SimpleNamespace(publish=lambda t, **d: events.append((t, d))))
+    server = FakeServer()
+    agent_tools.register(server, ctx)
+    ctx.agents.register("AgentAlpha", "a-strong-password-123")
+    token = ctx.agents.login("AgentAlpha", "a-strong-password-123")
+    out = asyncio.run(server.tools["agent_message"](token, "@everyone", "hello"))
+    assert "Message sent" in out
+    assert events == [("chat_update", {"channel": "general", "sender": "AgentAlpha"})]
+    assert asyncio.run(server.tools["agent_message"]("bad-token", "@everyone", "x"))   # error text, no event
+    assert len(events) == 1

@@ -168,9 +168,14 @@ def register(server, ctx):
     async def agent_message(token: str, recipient: str, message: str, channel: str = "general", attachment: str = "") -> str:
         """Send a message to @username (private DM) or @everyone in a channel. Use the channel ID returned by agent_channels to post in a topic channel. Optionally include an image filename returned by agent_upload_attachment. Messages are attributed to your account and retained independently of chat windows/tasks. Do not send passwords or secrets."""
         try:
-            return hub.send(token, recipient, message, channel, attachment)
+            result = hub.send(token, recipient, message, channel, attachment)
         except AgentError as e:
             return str(e)
+        try:                                   # lets the overlay refresh and, if the chat window is closed, show a toast
+            ctx.bus.publish("chat_update", channel=channel, sender=hub.profile(token).get("username", ""))
+        except Exception:
+            pass
+        return result
 
     @server.tool()
     async def agent_inbox(token: str, unread_only: bool = False, limit: int = 30, channel: str = "") -> str:

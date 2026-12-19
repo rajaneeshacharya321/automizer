@@ -22,10 +22,10 @@ from ctypes import wintypes
 from pathlib import Path
 
 import websockets
-from PySide6.QtCore import QDir, QLockFile, QObject, QPointF, QRectF, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
+from PySide6.QtCore import QDir, QLockFile, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                 QPushButton, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -59,22 +59,87 @@ DEFAULTS = {"enabled": True, "glow": True, "ring": True, "dim": True, "toast": T
             "browser": False}     # pass --browser to the server it launches (automation browser tools)
 MENU_ITEMS = [("enabled", "Overlay on"), ("glow", "Edge glow"), ("ring", "Target ring"),
               ("dim", "Dim while I type a prompt"), ("toast", "Action label")]
+# Multi-choice options: key -> (menu title, [(value, label), ...]); first value is the default.
+CHOICES = {
+    "glow_color": ("Glow colour", [("white", "White"), ("blue", "Ocean blue"), ("purple", "Violet"), ("green", "Mint"),
+                                   ("amber", "Amber"), ("pink", "Sakura pink"), ("cyan", "Neon cyan"), ("magenta", "Magenta"),
+                                   ("gold", "Gold"), ("lime", "Lime"), ("indigo", "Midnight indigo")]),
+    "glow_size": ("Glow size", [("normal", "Normal"), ("thin", "Thin"), ("wide", "Wide"), ("huge", "Huge")]),
+    "glow_style": ("Glow animation", [("breathing", "Breathing"), ("steady", "Steady"), ("pulse", "Fast pulse")]),
+    "dim_level": ("Dim strength", [("normal", "Normal"), ("light", "Light"), ("dark", "Dark")]),
+    "toast_pos": ("Label position", [("bottom", "Bottom"), ("top", "Top"), ("center", "Centre")]),
+    "toast_size": ("Label size", [("normal", "Normal"), ("small", "Small"), ("large", "Large")]),
+    "toast_style": ("Label style", [("dark", "Dark glass"), ("light", "Light"), ("accent", "Glow colour")]),
+    "ring_style": ("Ring style", [("classic", "Classic"), ("pulse", "Pulse (double ring)"), ("dot", "Dot"), ("cross", "Crosshair")]),
+    "ring_size": ("Ring size", [("normal", "Normal"), ("small", "Small"), ("large", "Large")]),
+}
+GLOW_COLORS = {"white": (255, 255, 255), "blue": (80, 160, 255), "purple": (170, 110, 255),
+               "green": (90, 230, 170), "amber": (255, 190, 70), "pink": (255, 130, 190),
+               "cyan": (0, 235, 255), "magenta": (255, 60, 200), "gold": (255, 215, 90),
+               "lime": (150, 255, 60), "indigo": (110, 120, 255)}   # red stays reserved for the emergency stop
+GLOW_SIZES = {"thin": 28, "normal": GLOW_THICKNESS, "wide": 80, "huge": 120}
+DIM_ALPHA = {"light": 90, "normal": 150, "dark": 210}
+RING_SCALE = {"small": 0.7, "normal": 1.0, "large": 1.4}
+TOAST_FONT = {"small": 9, "normal": 11, "large": 14}
+# One-click looks: each sets several CHOICES at once (values must exist in CHOICES).
+PRESETS = {
+    "Classic":    dict(glow_color="white", glow_size="normal", glow_style="breathing", toast_style="dark", ring_style="classic"),
+    "Sakura":     dict(glow_color="pink", glow_size="wide", glow_style="breathing", toast_style="accent", ring_style="pulse"),
+    "Neon Tokyo": dict(glow_color="cyan", glow_size="wide", glow_style="pulse", toast_style="dark", ring_style="cross"),
+    "Aurora":     dict(glow_color="green", glow_size="huge", glow_style="breathing", toast_style="dark", ring_style="pulse"),
+    "Ember":      dict(glow_color="amber", glow_size="normal", glow_style="breathing", toast_style="accent", ring_style="classic"),
+    "Matrix":     dict(glow_color="lime", glow_size="thin", glow_style="steady", toast_style="dark", ring_style="cross"),
+    "Midnight":   dict(glow_color="indigo", glow_size="wide", glow_style="steady", toast_style="dark", ring_style="dot"),
+    "Royal Gold": dict(glow_color="gold", glow_size="normal", glow_style="steady", toast_style="accent", ring_style="pulse"),
+    "Calm":       dict(glow_color="blue", glow_size="thin", dim_level="light", ring_style="classic"),
+    "Focus":      dict(glow_color="amber", glow_size="wide", dim_level="dark", toast_pos="center", ring_style="classic"),
+    "Stealth":    dict(glow_color="white", glow_size="thin", glow_style="steady", dim_level="light", toast_style="dark", toast_size="small", ring_style="dot", ring_size="small"),
+}
 
+CHAT_QSS = """
+QDialog { background: #14161c; color: #e6e8ee; font-family: "Segoe UI", sans-serif; font-size: 13px; }
+QLabel { color: #8b93a7; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding-top: 6px; }
+QListWidget, QTextBrowser, QComboBox { background: #1b1e27; border: 1px solid #2a2f3d; border-radius: 10px; padding: 6px; color: #e6e8ee; }
+QListWidget::item { padding: 8px; border-radius: 8px; margin: 2px 0; }
+QListWidget::item:hover { background: #242938; }
+QListWidget::item:selected { background: #3a3f8f; color: #ffffff; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox QAbstractItemView { background: #1b1e27; selection-background-color: #3a3f8f; border: 1px solid #2a2f3d; }
+QLineEdit { background: #1b1e27; border: 1px solid #2a2f3d; border-radius: 16px; padding: 9px 14px; color: #e6e8ee; selection-background-color: #5b61e6; }
+QLineEdit:focus { border: 1px solid #6c72ff; }
+QPushButton { background: #232838; border: 1px solid #2f3547; border-radius: 9px; padding: 7px 12px; color: #dfe3f0; }
+QPushButton:hover { background: #2d3350; border-color: #4a52a8; }
+QPushButton:pressed { background: #3a3f8f; }
+QPushButton#send { background: #5b61e6; border: none; color: white; font-weight: 600; padding: 8px 18px; border-radius: 16px; }
+QPushButton#send:hover { background: #747aff; }
+QCheckBox { color: #aab1c5; spacing: 8px; }
+QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #3a4057; background: #1b1e27; }
+QCheckBox::indicator:checked { background: #5b61e6; border-color: #5b61e6; }
+QSplitter::handle { background: #14161c; width: 6px; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: #333a52; border-radius: 4px; min-height: 30px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+"""
 
 class Settings:
     def __init__(self, path):
         self.path = path
         self.values = dict(DEFAULTS)
+        self.values.update({k: opts[0][0] for k, (_t, opts) in CHOICES.items()})
         try:
-            self.values.update({k: bool(v) for k, v in json.loads(path.read_text("utf-8")).items() if k in DEFAULTS})
-        except (OSError, ValueError):
+            saved = json.loads(path.read_text("utf-8"))
+            self.values.update({k: bool(v) for k, v in saved.items() if k in DEFAULTS})
+            for k, (_t, opts) in CHOICES.items():
+                if saved.get(k) in [o[0] for o in opts]:
+                    self.values[k] = saved[k]
+        except (OSError, ValueError, AttributeError):
             pass
 
     def __getitem__(self, k):
         return self.values[k]
 
     def set(self, k, v):
-        self.values[k] = bool(v)
+        self.values[k] = v if k in CHOICES else bool(v)
         try:
             self.path.write_text(json.dumps(self.values, indent=2), "utf-8")
         except OSError:
@@ -275,14 +340,16 @@ class Canvas(QWidget):
             path = QPainterPath()
             path.addRect(QRectF(0, 0, w, h))
             path.addRect(self.hole)
-            p.fillPath(path, QColor(0, 0, 0, 150))          # odd-even fill leaves the hole clear
+            p.fillPath(path, QColor(0, 0, 0, DIM_ALPHA.get(self.s["dim_level"], 150)))   # odd-even fill leaves the hole clear
 
         if self._glow_on(now):
             fade_in = min(1.0, (now - self.glow_t0) / 0.3)
             fade_out = 1.0 if self.mode == "panic" else min(1.0, (self.glow_until - now) / 0.6)
-            alpha = int(210 * fade_in * fade_out * (0.82 + 0.18 * math.sin(now * 3.0)))
-            col = QColor(255, 70, 70) if self.mode == "panic" else QColor(255, 255, 255)
-            t = GLOW_THICKNESS
+            style = self.s["glow_style"]
+            wave = 1.0 if style == "steady" else (0.7 + 0.3 * math.sin(now * 9.0)) if style == "pulse" else (0.82 + 0.18 * math.sin(now * 3.0))
+            alpha = int(210 * fade_in * fade_out * wave)
+            col = QColor(255, 70, 70) if self.mode == "panic" else QColor(*GLOW_COLORS.get(self.s["glow_color"], (255, 255, 255)))
+            t = GLOW_SIZES.get(self.s["glow_size"], GLOW_THICKNESS)
 
             def band(rect, a, b):
                 g = QLinearGradient(a, b)
@@ -302,25 +369,59 @@ class Canvas(QWidget):
             for x, y, t0 in self.rings:
                 age = now - t0
                 k = min(1.0, age / 0.25)
-                r = 46 - 30 * (1 - (1 - k) ** 2)               # ring contracts onto the target
+                sc = RING_SCALE.get(self.s["ring_size"], 1.0)
+                r = (46 - 30 * (1 - (1 - k) ** 2)) * sc        # ring contracts onto the target
                 a = 255 if age < 0.35 else int(255 * max(0.0, 1 - (age - 0.35) / (RING_LIFE - 0.35)))
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(QColor(120, 170, 255, int(a * 0.6)), 6))
+                style = self.s["ring_style"]
+                gc = QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
+                if style == "dot":
+                    p.setPen(Qt.NoPen)
+                    gc.setAlpha(a)
+                    p.setBrush(gc)
+                    d = (9 + 5 * (1 - k)) * sc
+                    p.drawEllipse(QPointF(x, y), d, d)
+                    continue
+                p.setPen(QPen(QColor(120, 170, 255, int(a * 0.6)) if style == "classic" else QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.6)), 6))
                 p.drawEllipse(QPointF(x, y), r + 4, r + 4)
+                if style == "cross":
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.9)), 2))
+                    arm = r + 16 * sc
+                    p.drawLine(QPointF(x - arm, y), QPointF(x - r * 0.35, y))
+                    p.drawLine(QPointF(x + r * 0.35, y), QPointF(x + arm, y))
+                    p.drawLine(QPointF(x, y - arm), QPointF(x, y - r * 0.35))
+                    p.drawLine(QPointF(x, y + r * 0.35), QPointF(x, y + arm))
+                if style == "pulse":
+                    p.setPen(QPen(QColor(gc.red(), gc.green(), gc.blue(), int(a * 0.35)), 2))
+                    pr = (r + 14 + 22 * min(1.0, age / RING_LIFE)) * 1.0
+                    p.drawEllipse(QPointF(x, y), pr, pr)
                 p.setPen(QPen(QColor(255, 255, 255, a), 3))
                 p.setBrush(QColor(255, 255, 255, int(a * 0.15)))
                 p.drawEllipse(QPointF(x, y), r, r)
 
         text, until = self.toast
         if self.s["toast"] and text and now < until:
-            p.setFont(QFont("Segoe UI", 11))
+            p.setFont(QFont("Segoe UI", TOAST_FONT.get(self.s["toast_size"], 11)))
             fm = p.fontMetrics()
             tw, th = fm.horizontalAdvance(text) + 40, fm.height() + 18
-            rect = QRectF((w - tw) / 2, h - th - 70, tw, th)
+            pos = self.s["toast_pos"]
+            ty = 60 if pos == "top" else (h - th) / 2 if pos == "center" else h - th - 70
+            rect = QRectF((w - tw) / 2, ty, tw, th)
+            tstyle = self.s["toast_style"]
+            if self.mode == "panic":
+                bg, fg = QColor(150, 20, 20, 235), QColor(255, 255, 255, 250)
+            elif tstyle == "light":
+                bg, fg = QColor(245, 246, 250, 235), QColor(20, 22, 30, 245)
+            elif tstyle == "accent":
+                ac = QColor(*GLOW_COLORS.get(self.s["glow_color"], (120, 170, 255)))
+                bg = QColor(ac.red(), ac.green(), ac.blue(), 225)
+                fg = QColor(15, 15, 20, 245) if (ac.red() * 299 + ac.green() * 587 + ac.blue() * 114) / 1000 > 140 else QColor(255, 255, 255, 245)
+            else:
+                bg, fg = QColor(20, 20, 24, 215), QColor(255, 255, 255, 240)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(20, 20, 24, 215))
+            p.setBrush(bg)
             p.drawRoundedRect(rect, th / 2, th / 2)
-            p.setPen(QColor(255, 255, 255, 240))
+            p.setPen(fg)
             p.drawText(rect, Qt.AlignCenter, text)
         p.end()
 
@@ -352,6 +453,127 @@ def make_icon():
     return QIcon(pm)
 
 
+def profile_label(p: dict) -> str:
+    """One line for a Chrome profile in pickers: folder · name · email."""
+    return f"{p.get('dir')} · {p.get('name')}" + (f" · {p.get('email')}" if p.get("email") else "")
+
+
+def never_open_message(checked_dirs) -> dict:
+    """The websocket message that saves the 'never open a window in these profiles' list (no duplicates, order kept)."""
+    seen = []
+    for d in checked_dirs:
+        if d and d not in seen:
+            seen.append(d)
+    return {"type": "chat_set_never_open", "profiles": seen}
+
+
+def agent_icon(name: str, status_rgb, avatar: QPixmap | None = None, size: int = 40) -> QIcon:
+    """Round avatar (picture or coloured initial) with a status dot in the corner."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    r = size - 8
+    clip = QPainterPath()
+    clip.addEllipse(QRectF(0, 0, r, r))
+    p.setClipPath(clip)
+    if avatar is not None and not avatar.isNull():
+        p.drawPixmap(0, 0, avatar.scaled(r, r, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+    else:
+        hue = sum(ord(c) for c in str(name)) * 47 % 360
+        p.fillRect(QRectF(0, 0, r, r), QColor.fromHsl(hue, 150, 90))
+        p.setClipping(False)
+        p.setPen(QColor(255, 255, 255))
+        f = QFont("Segoe UI", int(r * 0.4))
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(QRectF(0, 0, r, r), Qt.AlignCenter, (str(name)[:1] or "?").upper())
+    p.setClipping(False)
+    p.setPen(QPen(QColor(20, 22, 28), 3))
+    p.setBrush(QColor(*status_rgb))
+    p.drawEllipse(QRectF(size - 15, size - 15, 12, 12))
+    p.end()
+    return QIcon(pm)
+
+
+def current_mention(text, cursor=None):
+    """(start, prefix) of the @word being typed at the end of `text` (or at `cursor`), else None. Pure, no Qt."""
+    cursor = len(text) if cursor is None else cursor
+    i = text.rfind("@", 0, cursor)
+    if i < 0 or (i > 0 and not text[i - 1].isspace()):
+        return None
+    word = text[i + 1:cursor]
+    if any(ch.isspace() for ch in word):
+        return None
+    return i, word
+
+
+def complete_mention(text, name, cursor=None):
+    """`text` with the @word being typed replaced by '@name ' (unchanged when no @word is being typed)."""
+    cursor = len(text) if cursor is None else cursor
+    m = current_mention(text, cursor)
+    if not m:
+        return text
+    return text[:m[0]] + "@" + name + " " + text[cursor:]
+
+
+def agent_flag(a):
+    """'limited', 'stalled' or 'offline' when the owner should be warned about this agent, else None. Pure, no Qt."""
+    if a.get("limited"):
+        return "limited"
+    if a.get("stalled"):
+        return "stalled"
+    if a.get("effective_status") == "offline" and a.get("status") != "offline":
+        return "offline"          # said available/unknown, then went silent (the agent that says 'offline' itself needs no warning)
+    return None
+
+
+def is_inactive(a):
+    """True for an account that is not online right now: limited, stalled, said or went offline, or silent for a long time. Pure, no Qt."""
+    return bool(a.get("limited") or a.get("stalled") or a.get("status") == "offline"
+                or a.get("effective_status") == "offline" or a.get("presence") == "stale")
+
+
+def split_roster(agents):
+    """(online, inactive) for the chat window. Online: busy first, then available, then the rest, by name. Inactive: by name.
+    Display only: the agent_roster tool and every other agent-facing call still return every account."""
+    rank = {"busy": 0, "available": 1}
+    online = sorted((a for a in agents if not is_inactive(a)),
+                    key=lambda a: (rank.get(str(a.get("status", "")).lower(), 2), str(a.get("username", "")).casefold()))
+    inactive = sorted((a for a in agents if is_inactive(a)), key=lambda a: str(a.get("username", "")).casefold())
+    return online, inactive
+
+
+def flag_message(name, why):
+    if why == "limited":
+        return f"{name} reported a usage limit; its tasks went back to the queue."
+    if why == "offline":
+        return f"{name} went offline (no activity for 15+ min). It may have hit its usage limit or closed its chat."
+    return f"{name} stopped working while marked busy (it may have hit its limit)."
+
+
+def chat_toast_text(ev, chat_visible):
+    """Toast text for an agent's new chat message, or None (open chat window, or no sender). No message text, only who."""
+    sender = str(ev.get("sender") or "").strip()[:40]
+    if ev.get("type") != "chat_update" or not sender or chat_visible:
+        return None
+    return f"{sender} sent a message"
+
+
+from PySide6.QtWidgets import QCompleter  # noqa: E402
+
+
+class MentionCompleter(QCompleter):
+    """Completes only the @word at the end of a QLineEdit and leaves the rest of the message alone."""
+
+    def splitPath(self, path):
+        m = current_mention(path)
+        return [m[1]] if m else ["\x00"]          # "\x00" matches nothing, so no popup outside an @word
+
+    def pathFromIndex(self, index):
+        return complete_mention(self.widget().text(), str(index.data()))
+
+
 def label_for(ev):
     tool = ev.get("tool", "")
     return LABELS.get(tool, tool.replace("_", " ").capitalize())
@@ -381,6 +603,68 @@ class LogViewer(QDialog):
         self.view.verticalScrollBar().setValue(self.view.verticalScrollBar().maximum())
 
 
+class OverlaySettingsDialog(QDialog):
+    """All overlay options in one window; every change applies and previews immediately."""
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+        self.setWindowTitle("Automizer — Overlay settings")
+        self.setStyleSheet(CHAT_QSS)
+        self.resize(420, 560)
+        form = QFormLayout()
+        self.preset = QComboBox()
+        self.preset.addItem("Custom")
+        self.preset.addItems(list(PRESETS))
+        self.preset.activated.connect(lambda i: i > 0 and self.apply(self.preset.itemText(i)))
+        form.addRow("Theme preset", self.preset)
+        self.combos = {}
+        for key, (title, opts) in CHOICES.items():
+            box = QComboBox()
+            for value, label in opts:
+                box.addItem(label, value)
+            box.activated.connect(lambda _i, k=key, b=box: self.change(k, b.currentData()))
+            self.combos[key] = box
+            form.addRow(title, box)
+        self.checks = {}
+        for key, text in MENU_ITEMS:
+            cb = QCheckBox(text)
+            cb.toggled.connect(lambda on, k=key: self.toggled(k, on))
+            self.checks[key] = cb
+            form.addRow("", cb)
+        test = QPushButton("Test effects")
+        test.clicked.connect(self.app.test_effects)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(test)
+        self.sync()
+
+    def sync(self):
+        s = self.app.settings
+        for key, box in self.combos.items():
+            box.blockSignals(True)
+            box.setCurrentIndex(max(0, box.findData(s[key])))
+            box.blockSignals(False)
+        for key, cb in self.checks.items():
+            cb.blockSignals(True)
+            cb.setChecked(bool(s[key]))
+            cb.blockSignals(False)
+        match = next((n for n in PRESETS if all(s[k] == v for k, v in self.app.resolve_preset(n).items())), "Custom")
+        self.preset.setCurrentIndex(max(0, self.preset.findText(match)))
+
+    def change(self, key, value):
+        self.app.set_choice(key, value)
+        self.sync()
+
+    def apply(self, name):
+        self.app.apply_preset(name)
+        self.sync()
+
+    def toggled(self, key, on):
+        act = self.app.checks.get(key)
+        if act is not None:
+            act.setChecked(on)          # runs the same handler as the tray menu
+
+
 class AgentChatWindow(QDialog):
     """Owner-visible local chat, roster, topic channels, DMs and delivery/read receipts."""
     def __init__(self, app):
@@ -389,11 +673,33 @@ class AgentChatWindow(QDialog):
         self.pending_upload = ""
         self.agent_by_username = {}
         self.setWindowTitle("Automizer — Agent Chat")
+        self.setStyleSheet(CHAT_QSS)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMinMaxButtonsHint | Qt.WindowSystemMenuHint)
+        self.setSizeGripEnabled(True)
+        self.setMinimumSize(760, 480)
         self.resize(1120, 720)
         self.channels = QComboBox()
         self.channels.currentIndexChanged.connect(self.change_channel)
         self.roster = QListWidget()
+        self.roster.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.roster.setTextElideMode(Qt.ElideRight)
+        self.roster.setWordWrap(False)
+        self.roster.setIconSize(QSize(40, 40))
         self.roster.itemDoubleClicked.connect(self.open_dm)
+        # Inactive accounts (limited, stalled, offline, silent): own list under a toggle. Display only; AIs still see them through agent_roster.
+        self.roster_off = QListWidget()
+        self.roster_off.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.roster_off.setTextElideMode(Qt.ElideRight)
+        self.roster_off.setWordWrap(False)
+        self.roster_off.setIconSize(QSize(40, 40))
+        self.roster_off.itemDoubleClicked.connect(self.open_dm)
+        self.roster.itemSelectionChanged.connect(lambda: self.roster.selectedItems() and self.roster_off.clearSelection())
+        self.roster_off.itemSelectionChanged.connect(lambda: self.roster_off.selectedItems() and self.roster.clearSelection())
+        self.off_toggle = QPushButton("Inactive accounts (0) ▸")
+        self.off_toggle.setCheckable(True)
+        self.off_toggle.setToolTip("Accounts that hit a limit, went offline or stopped working. Hidden from the main list; AIs can still see and message them.")
+        self.off_toggle.toggled.connect(lambda on: (self.roster_off.setVisible(on), self._set_off_toggle_text()))
+        self.roster_off.setVisible(False)
         self.tasks = QListWidget()
         self.task_btn = QPushButton("+ Task")
         self.task_btn.clicked.connect(self.add_task)
@@ -406,17 +712,32 @@ class AgentChatWindow(QDialog):
         self.auto_open.setToolTip("Opens a fresh window in a signed-in Chrome profile that no AI uses yet.\nAutomizer never closes any window: your other work and tabs stay as they are.")
         self.auto_open.setChecked(True)
         self.auto_open.toggled.connect(lambda on: self.app.client.send({"type": "chat_set_auto_open", "on": bool(on)}))
+        self._never_profiles = []       # profile folders the owner excluded (from the snapshot key never_open_profiles)
+        self._never_pending = False     # True while the profile list requested for the exclusion picker is on its way
+        self.never_btn = QPushButton("Never open windows in these profiles…")
+        self.never_btn.setToolTip("Pick Chrome profiles (for example your own or your college account) where Automizer must never open a window on its own.")
+        self.never_btn.clicked.connect(self.pick_never_open)
         self.limit_btn = QPushButton("Mark selected limited…")
         self.limit_btn.clicked.connect(self.mark_limited)
         self.unlimit_btn = QPushButton("Clear limit (agent confirms)")
         self.unlimit_btn.clicked.connect(self.clear_limit)
+        self.delete_btn = QPushButton("Delete selected account…")
+        self.delete_btn.setToolTip("Permanently deletes the account, revokes its sessions, and releases its unfinished tasks.")
+        self.delete_btn.clicked.connect(self.delete_agent)
         self._flagged = None  # agents already announced as limited/stalled; None until the first snapshot
         self.messages = QTextBrowser()
         self.messages.setOpenExternalLinks(True)
         self.compose = QLineEdit()
         self.compose.setPlaceholderText("Message this channel…  (agents can use @username in their tools)")
         self.compose.returnPressed.connect(self.send_message)
+        from PySide6.QtCore import QStringListModel
+        self.mention_model = QStringListModel(["everyone"], self)
+        self.mention_completer = MentionCompleter(self.mention_model, self)
+        self.mention_completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self.mention_completer.setCompletionMode(QCompleter.PopupCompletion)
+        self.compose.setCompleter(self.mention_completer)
         self.send_btn = QPushButton("Send")
+        self.send_btn.setObjectName("send")
         self.send_btn.clicked.connect(self.send_message)
         self.attach_btn = QPushButton("Attach image")
         self.attach_btn.clicked.connect(self.attach_image)
@@ -427,17 +748,29 @@ class AgentChatWindow(QDialog):
         self.profile_btn = QPushButton("Edit selected profile")
         self.profile_btn.clicked.connect(self.edit_profile)
         left = QWidget(); left_lay = QVBoxLayout(left)
-        left_lay.addWidget(QLabel("CHANNELS / DIRECT MESSAGES")); left_lay.addWidget(self.channels)
-        left_lay.addWidget(self.channel_btn); left_lay.addWidget(self.dm_btn)
+        self.header = QLabel("AGENTS"); self.header.setStyleSheet("font-size:14px;color:#e6e8ee;font-weight:700;letter-spacing:0;")
+        left_lay.addWidget(self.header)
+        self.channel_filter = QLineEdit(); self.channel_filter.setPlaceholderText("Filter channels…"); self.channel_filter.setClearButtonEnabled(True)
+        self.channel_filter.textChanged.connect(lambda _t: self._last and self.render(self._last))
+        left_lay.addWidget(QLabel("CHANNELS / DIRECT MESSAGES")); left_lay.addWidget(self.channel_filter); left_lay.addWidget(self.channels)
+        pair = QHBoxLayout(); pair.setSpacing(6); pair.addWidget(self.channel_btn); pair.addWidget(self.dm_btn); left_lay.addLayout(pair)
         left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 2)
-        left_lay.addWidget(self.profile_btn)
-        left_lay.addWidget(self.register_btn)
-        left_lay.addWidget(self.chrome_btn)
-        left_lay.addWidget(self.auto_open)
-        left_lay.addWidget(self.limit_btn); left_lay.addWidget(self.unlimit_btn)
+        left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
+        self.manage_toggle = QPushButton("Manage agents ▸")
+        self.manage_toggle.setCheckable(True)
+        manage = QWidget(); manage_lay = QVBoxLayout(manage); manage_lay.setContentsMargins(0, 0, 0, 0)
+        for w in (self.profile_btn, self.register_btn, self.chrome_btn, self.auto_open, self.never_btn, self.limit_btn, self.unlimit_btn, self.delete_btn):
+            manage_lay.addWidget(w)
+        manage.setVisible(False)
+        self.manage_toggle.toggled.connect(lambda on: (manage.setVisible(on), self.manage_toggle.setText("Manage agents ▾" if on else "Manage agents ▸")))
+        left_lay.addWidget(self.manage_toggle); left_lay.addWidget(manage)
         left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
         right = QWidget(); right_lay = QVBoxLayout(right)
+        self.search = QLineEdit(); self.search.setPlaceholderText("🔎 Search this channel…"); self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(lambda _t: self._last and self.render(self._last))
+        self._last = None
+        right_lay.addWidget(self.search)
         right_lay.addWidget(self.messages, 1)
         compose_row = QHBoxLayout(); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.send_btn)
         right_lay.addLayout(compose_row)
@@ -486,8 +819,15 @@ class AgentChatWindow(QDialog):
                 "This password is shown once and is not stored anywhere readable. Give it to that AI now "
                 "(it logs in with agent_login). If it is lost, register the AI again under a new name.")
             self.refresh()
+        elif kind == "chat_agent_deleted":
+            QMessageBox.information(self, "Account deleted", f"{ev.get('username')} was deleted.\nReleased unfinished tasks: {', '.join(ev.get('released_tasks') or []) or 'none'}.")
+            self.refresh()
         elif kind == "chat_chrome_profiles":
-            self.show_chrome_choices(ev.get("profiles", []))
+            if self._never_pending:
+                self._never_pending = False
+                self.show_never_choices(ev.get("profiles", []))
+            else:
+                self.show_chrome_choices(ev.get("profiles", []))
         elif kind == "chat_error":
             QMessageBox.warning(self, "Agent Chat", str(ev.get("message", "Chat request failed")))
 
@@ -501,47 +841,93 @@ class AgentChatWindow(QDialog):
             if room.get("kind") == "dm" and "owner" not in room.get("members", []) and not room.get("owner_dm"):
                 # Still visible to the owner for transparency, even when agents created the DM.
                 pass
+            flt = self.channel_filter.text().strip().casefold()
+            if flt and flt not in str(room.get("name", "")).casefold() and room.get("id") != current:
+                continue                                   # filtered out (the open channel always stays listed)
             label = ("# " if room.get("kind") == "channel" else "✉ ") + room.get("name", "chat")
+            n_unread = int((data.get("unread") or {}).get(room.get("id"), 0) or 0)
+            if n_unread and room.get("id") != current:
+                label += f"  ({n_unread if n_unread < 100 else '99+'})"
             self.channels.addItem(label, room.get("id"))
         idx = self.channels.findData(current)
         self.channels.setCurrentIndex(max(0, idx)); self.channels.blockSignals(old)
-        self.roster.clear()
+        # Preserve the selected username across the 3.5-second snapshot refresh. Clearing
+        # either list otherwise drops selection and makes owner actions appear unreliable.
+        selected = self._selected_agent_item()
+        selected_username = selected.data(Qt.UserRole) if selected else None
+        roster_signals = self.roster.blockSignals(True)
+        inactive_signals = self.roster_off.blockSignals(True)
+        self.roster.clear(); self.roster_off.clear()
         agents = data.get("agents", [])
+        self._last = data
+        online, inactive = split_roster(agents)
+        self.header.setText(f"AGENTS  ·  {len(online)} online of {len(agents)}")
         if "auto_open" in data:
             was = self.auto_open.blockSignals(True)   # showing the saved choice must not send it back
             self.auto_open.setChecked(bool(data["auto_open"]))
             self.auto_open.blockSignals(was)
+        if "never_open_profiles" in data:
+            self._never_profiles = [str(x) for x in data.get("never_open_profiles") or []]
         by_id = {a.get("id"): a for a in agents}
         self.agent_by_username = {a.get("username"): a for a in agents}
-        for agent in agents:
+        self.mention_model.setStringList(["everyone"] + sorted((n for n in self.agent_by_username if n), key=str.casefold))
+        for agent in online + inactive:
             status = agent.get("status", "unknown").upper()
+            hint = ""
             if agent.get("limited"):
-                until = f" until {agent.get('reset_at')}" if agent.get("reset_at") else " (reset time unknown)"
-                presence = "LIMITED" + until + (" · reset passed, ask it to check in" if agent.get("limit_reset_passed") else "")
+                badge = "LIMITED until " + str(agent.get("reset_at")) if agent.get("reset_at") else "LIMITED (reset unknown)"
+                if agent.get("limit_reset_passed"):
+                    badge, hint = "LIMITED · reset passed", "Its limit reset time has passed; ask it to check in.\n"
+                presence = badge
+            elif agent.get("effective_status") == "offline" and agent.get("status") != "offline":
+                presence = "OFFLINE · no activity %d min" % (int(agent.get("idle_seconds", 0)) // 60)
+                hint = (agent.get("effective_note") or "Stopped working.") + "\n"
+                if agent.get("stalled"):
+                    hint += "It was marked busy, so it may have hit its usage limit; its tasks can be taken over.\n"
             elif agent.get("stalled"):
-                presence = "STALLED · stopped working, may have hit its limit"
+                presence, hint = "STALLED", "Stopped working while marked busy; it may have hit its limit.\n"
             else:
-                presence = "STALE" if agent.get("presence") == "stale" else "online"
+                presence = status + (" · stale" if agent.get("presence") == "stale" else "")
             model = " · ".join(x for x in (agent.get("provider", ""), agent.get("model", ""), agent.get("plan", "")) if x)
-            if agent.get("chrome_profile_dir"):
-                who = agent.get("chrome_email") or agent.get("chrome_profile_name") or ""
-                model += f"\nChrome: {agent['chrome_profile_dir']}" + (f" · {who}" if who else "")
+            # Show the profile's display name (what the owner sees in Chrome, e.g. "Rajaneesh 13"), not the folder ("Profile 12").
+            pdir = agent.get("chrome_profile_dir") or ""
+            pname = agent.get("chrome_profile_name") or pdir
+            model += "  |  " + (pname if pdir else "no Chrome profile")
+            who = agent.get("chrome_email") or ""
+            hint += (f"Chrome profile: {pname}" + (f" ({pdir})" if pdir and pdir != pname else "") + (f" · {who}" if who else "") + "\n" if pdir else "Chrome profile not set.\n")
+            if agent.get("limited"):
+                dot_rgb = (240, 80, 80)
+            elif agent.get("stalled"):
+                dot_rgb = (245, 160, 50)
+            elif agent.get("presence") != "stale" and status in ("AVAILABLE", "BUSY"):
+                dot_rgb = (70, 210, 120)
             else:
-                model += "\nChrome profile: not set"
-            item = QListWidgetItem(f"{agent.get('username')}  ·  {status} · {presence}\n{agent.get('activity','')}\n{model}")
+                dot_rgb = (130, 136, 150)
+            item = QListWidgetItem(f"{agent.get('username')}  ·  {presence}\n{agent.get('activity') or '(no task set)'}\n{model}")
             item.setData(Qt.UserRole, agent.get("username"))
-            item.setToolTip((agent.get("bio") or "No bio") + "\n" + str(agent.get("default_limit_policy", "")))
+            item.setToolTip(hint + (agent.get("bio") or "No bio") + "\n" + str(agent.get("default_limit_policy", "")))
+            pm = None
             avatar = agent.get("avatar")
             if avatar:
-                path = self.app.cfg.data_dir / "agents" / "attachments" / avatar
-                pm = QPixmap(str(path))
-                if not pm.isNull(): item.setIcon(QIcon(pm.scaled(36,36,Qt.KeepAspectRatio,Qt.SmoothTransformation)))
-            self.roster.addItem(item)
-        flagged = {a.get("username"): ("limited" if a.get("limited") else "stalled") for a in agents if a.get("limited") or a.get("stalled")}
+                pm = QPixmap(str(self.app.cfg.data_dir / "agents" / "attachments" / avatar))
+            item.setIcon(agent_icon(agent.get("username", "?"), dot_rgb, pm))
+            (self.roster_off if is_inactive(agent) else self.roster).addItem(item)
+        if selected_username:
+            for widget in (self.roster, self.roster_off):
+                for i in range(widget.count()):
+                    row = widget.item(i)
+                    if row.data(Qt.UserRole) == selected_username:
+                        row.setSelected(True)
+                        widget.setCurrentItem(row)
+                        break
+        self.roster.blockSignals(roster_signals)
+        self.roster_off.blockSignals(inactive_signals)
+        self._set_off_toggle_text(len(inactive))
+        flagged = {a.get("username"): agent_flag(a) for a in agents if agent_flag(a)}
         if self._flagged is not None:
             for name, why in flagged.items():
                 if self._flagged.get(name) != why:
-                    text = f"{name} reported a usage limit; its tasks went back to the queue." if why == "limited" else f"{name} stopped working while marked busy (it may have hit its limit)."
+                    text = flag_message(name, why)
                     try: self.app.tray.showMessage("Automizer agents", text, QSystemTrayIcon.Warning, 8000)
                     except Exception: pass
         self._flagged = flagged
@@ -550,20 +936,50 @@ class AgentChatWindow(QDialog):
             who = t.get("assignee") or "unclaimed"
             row = QListWidgetItem(f"[{str(t.get('priority', 'normal')).upper()}] {t.get('title', '')}\n{t.get('id', '')} · {t.get('status', 'open')} · {who}")
             row.setToolTip((t.get("details") or "No details") + "".join("\n- " + str(n.get("note", "")) for n in t.get("notes", [])[-3:]))
+            row.setForeground(QColor({'high': '#ff9a8a', 'low': '#8b93a7'}.get(str(t.get('priority', 'normal')).lower(), '#e6e8ee')))
+            if str(t.get('status', '')) == 'blocked': row.setForeground(QColor('#f5b040'))
             self.tasks.addItem(row)
         lines = []
+        last_day = ""
+        term = self.search.text().strip().lower()
         for m in data.get("messages", []):
+            if term and term not in (str(m.get("from", "")) + " " + str(m.get("body", ""))).lower():
+                continue
             sender = html.escape(str(m.get("from", "Agent")))
             body = html.escape(str(m.get("body", ""))).replace("\n", "<br>")
-            stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(m.get("timestamp", 0))))
-            if m.get("from_id") == "owner":
-                delivered = len(m.get("delivered_to", [])); seen = len(m.get("read_by", []))
-                targets = max(1, len(m.get("to_ids", [])))
-                receipt = f" · Sent · Delivered {delivered}/{targets} · Seen {seen}/{targets}"
-            else:
-                delivered = len(m.get("delivered_to", [])); seen = len(m.get("read_by", [])); targets = max(1, len(m.get("to_ids", [])))
-                receipt = f" · Sent · Delivered {delivered}/{targets} · Seen {seen}/{targets}"
-            lines.append(f"<p><b>{sender}</b> <small>{stamp}{html.escape(receipt)}</small><br>{body}</p>")
+            ts = time.localtime(float(m.get("timestamp", 0)))
+            day = time.strftime("%A, %d %B %Y", ts)
+            if day != last_day:
+                last_day = day
+                lines.append(f'<p align="center" style="color:#6a7188;font-size:11px;margin:10px 0;">— {day} —</p>')
+            stamp = time.strftime("%H:%M", ts)
+            owner = m.get("from_id") == "owner"
+            targets = max(1, len(m.get("to_ids", [])))
+            delivered, seen = len(m.get("delivered_to", [])), len(m.get("read_by", []))
+            receipt = ""
+            if owner:
+                tick = "✓✓" if seen >= targets else "✓"
+                receipt = f'<br><span style="color:#6a7188;font-size:10px;">{tick} Delivered {delivered}/{targets} · Seen {seen}/{targets}</span>'
+            hue = sum(ord(c) for c in str(m.get("from", ""))) * 47 % 360
+            name_col = "#9aa2ff" if owner else QColor.fromHsl(hue, 190, 170).name()
+            chip_bg = "#5b61e6" if owner else QColor.fromHsl(hue, 150, 90).name()
+            initial = html.escape(str(m.get("from", "?"))[:1].upper() or "?")
+            bg = "#2b3170" if owner else "#1f2330"
+            align = "right" if owner else "left"
+            chip = f'<td valign="top" bgcolor="{chip_bg}" width="26" align="center" style="color:#ffffff;font-weight:700;">{initial}</td>'
+            lines.append(
+                f'<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+                f'{"<td width=15%></td>" if owner else ""}'
+                f'<td align="{align}"><table cellspacing="0" cellpadding="0"><tr>'
+                f'{chip if not owner else ""}'
+                f'<td><table cellspacing="0" cellpadding="9" style="background:{bg};"><tr><td>'
+                f'<span style="color:{name_col};font-weight:600;">{sender}</span> '
+                f'<span style="color:#7b8299;font-size:11px;">{stamp}</span><br>'
+                f'<span style="color:#e6e8ee;">{body}</span>{receipt}'
+                f'</td></tr></table></td>'
+                f'{chip if owner else ""}'
+                f'</tr></table></td>'
+                f'{"" if owner else "<td width=15%></td>"}</tr></table><br>')
             attachment = m.get("attachment")
             if attachment:
                 path = self.app.cfg.data_dir / "agents" / "attachments" / attachment
@@ -602,8 +1018,49 @@ class AgentChatWindow(QDialog):
         if not ok: return
         self.app.client.send({"type": "chat_register_agent", "username": username.strip(), "provider": provider, "model": model.strip(), "plan": plan})
 
+    def pick_never_open(self):
+        self._never_pending = True
+        self.app.client.send({"type": "chat_chrome_profiles"})
+
+    def show_never_choices(self, profiles):
+        if not profiles:
+            QMessageBox.information(self, "Chrome profiles", "No Chrome profiles were found (Chrome's Local State file could not be read)."); return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Never open windows in these profiles")
+        dlg.setStyleSheet(CHAT_QSS)
+        dlg.resize(460, 460)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("When an AI hits its limit, Automizer opens a fresh window in an unused profile.\nTick the profiles it must never use. It never closes any window."))
+        lst = QListWidget()
+        for p in profiles:
+            row = QListWidgetItem(profile_label(p))
+            row.setData(Qt.UserRole, p.get("dir"))
+            row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
+            row.setCheckState(Qt.Checked if p.get("dir") in self._never_profiles else Qt.Unchecked)
+            lst.addItem(row)
+        lay.addWidget(lst, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dlg.accept)
+        buttons.rejected.connect(dlg.reject)
+        lay.addWidget(buttons)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        checked = [lst.item(i).data(Qt.UserRole) for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked]
+        self._never_profiles = checked
+        self.app.client.send(never_open_message(checked))
+
+    def _selected_agent_item(self):
+        """The selected account, from the online list or the inactive one (only one of them holds a selection)."""
+        return self.roster.currentItem() if self.roster.selectedItems() else (self.roster_off.currentItem() if self.roster_off.selectedItems() else None)
+
+    def _set_off_toggle_text(self, count=None):
+        if count is not None:
+            self._off_count = count
+        n = getattr(self, "_off_count", 0)
+        self.off_toggle.setText(f"Inactive accounts ({n}) " + ("▾" if self.off_toggle.isChecked() else "▸"))
+
     def pick_chrome_profile(self):
-        item = self.roster.currentItem()
+        item = self._selected_agent_item()
         if not item:
             QMessageBox.information(self, "Chrome profile", "Select an agent in the list first."); return
         self._chrome_for = item.data(Qt.UserRole)
@@ -613,7 +1070,7 @@ class AgentChatWindow(QDialog):
         username, self._chrome_for = self._chrome_for, ""
         if not username: return
         clear = "(none: clear the binding)"
-        labels = [f"{p.get('dir')} · {p.get('name')}" + (f" · {p.get('email')}" if p.get("email") else "") for p in profiles]
+        labels = [f"{p.get('name')}" + (f" · {p.get('email')}" if p.get("email") else "") + f" · {p.get('dir')}" for p in profiles]
         if not labels:
             QMessageBox.information(self, "Chrome profile", "No Chrome profiles were found (Chrome's Local State file could not be read)."); return
         choice, ok = QInputDialog.getItem(self, "Chrome profile", f"Which Chrome profile does {username} run in?", labels + [clear], 0, False)
@@ -624,7 +1081,7 @@ class AgentChatWindow(QDialog):
             self.app.client.send({"type": "chat_bind_chrome", "username": username, "profile_dir": profiles[labels.index(choice)]["dir"]})
 
     def mark_limited(self):
-        item = self.roster.currentItem()
+        item = self._selected_agent_item()
         if not item:
             QMessageBox.information(self, "Mark limited", "Select an agent in the list first."); return
         username = item.data(Qt.UserRole)
@@ -634,9 +1091,23 @@ class AgentChatWindow(QDialog):
                               "reset_note": "Marked by the owner from the provider's limit screen."})
 
     def clear_limit(self):
-        item = self.roster.currentItem()
+        item = self._selected_agent_item()
         if not item: return
         self.app.client.send({"type": "chat_set_agent_status", "username": item.data(Qt.UserRole), "status": "unknown"})
+
+    def delete_agent(self):
+        item = self._selected_agent_item()
+        if not item:
+            QMessageBox.information(self, "Delete account", "Select an agent in the list first."); return
+        username = item.data(Qt.UserRole)
+        answer = QMessageBox.warning(
+            self, "Permanently delete account?",
+            f"Delete {username}? This permanently removes the account and revokes its sessions. "
+            "Any unfinished tasks assigned to it will be returned to the shared queue. "
+            "Existing chat history is retained for context. This cannot be undone.",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if answer == QMessageBox.Yes:
+            self.app.client.send({"type": "chat_delete_agent", "username": username})
 
     def add_task(self):
         title, ok = QInputDialog.getText(self, "New task", "Task for the agents' shared queue:")
@@ -644,12 +1115,12 @@ class AgentChatWindow(QDialog):
             self.app.client.send({"type": "chat_add_task", "title": title.strip(), "priority": "normal"})
 
     def open_dm(self, *_):
-        item = self.roster.currentItem()
+        item = self._selected_agent_item()
         if not item: return
         self.app.client.send({"type":"chat_open_dm","username":item.data(Qt.UserRole)})
 
     def edit_profile(self):
-        item = self.roster.currentItem()
+        item = self._selected_agent_item()
         if not item: return
         username = item.data(Qt.UserRole)
         agent = self.agent_by_username.get(username, {})
@@ -734,6 +1205,23 @@ class App(QObject):
             act.setChecked(self.settings[key])
             act.toggled.connect(lambda on, k=key: self.toggle(k, on))
             self.checks[key] = act
+        menu.addAction("Overlay settings...").triggered.connect(self.show_overlay_settings)
+        preset_menu = menu.addMenu("Theme presets")
+        for name in PRESETS:
+            preset_menu.addAction(name).triggered.connect(lambda _=False, n=name: self.apply_preset(n))
+        style_menu = menu.addMenu("Overlay style")
+        self.choice_groups = {}
+        for key, (title, opts) in CHOICES.items():
+            sub = style_menu.addMenu(title)
+            group = QActionGroup(sub)
+            group.setExclusive(True)
+            for value, label in opts:
+                a = sub.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(self.settings[key] == value)
+                group.addAction(a)
+                a.triggered.connect(lambda _=False, k=key, v=value: self.set_choice(k, v))
+            self.choice_groups[key] = group
         menu.addSeparator()
         menu.addAction("Test effects").triggered.connect(self.test_effects)
         menu.addAction("Quit (stops the server)").triggered.connect(QApplication.quit)
@@ -876,6 +1364,45 @@ class App(QObject):
             if not on:
                 self.canvas.clear_all()
 
+    def resolve_preset(self, name):
+        look = {k: opts[0][0] for k, (_t, opts) in CHOICES.items()}      # unspecified options go back to their defaults
+        look.update({k: v for k, v in PRESETS.get(name, {}).items() if k in CHOICES and v in [o[0] for o in CHOICES[k][1]]})
+        return look
+
+    def apply_preset(self, name):
+        for key, value in self.resolve_preset(name).items():
+            self.settings.set(key, value)
+        for key, group in self.choice_groups.items():          # keep the radio marks in the menu in sync
+            for a, (value, _label) in zip(group.actions(), CHOICES[key][1]):
+                a.setChecked(self.settings[key] == value)
+        self.canvas.show_toast(f"Theme: {name}", 1.8)
+        self.canvas.touch_glow(1.8)
+        self.canvas.add_ring(self.canvas.width() * self.canvas.dpr / 2, self.canvas.height() * self.canvas.dpr / 2)
+        self._sync_dialog()
+
+    def _sync_dialog(self):
+        dlg = getattr(self, "overlay_dialog", None)
+        if dlg is not None:
+            dlg.sync()
+
+    def show_overlay_settings(self):
+        if getattr(self, "overlay_dialog", None) is None:
+            self.overlay_dialog = OverlaySettingsDialog(self)
+        self.overlay_dialog.sync()
+        self.overlay_dialog.show()
+        self.overlay_dialog.raise_()
+        self.overlay_dialog.activateWindow()
+
+    def set_choice(self, key, value):
+        self.settings.set(key, value)
+        group = self.choice_groups.get(key)
+        if group is not None:                                   # the tray radio marks follow changes made in the settings window
+            for a, (v, _label) in zip(group.actions(), CHOICES[key][1]):
+                a.setChecked(v == value)
+        self.canvas.show_toast("Preview: " + dict(CHOICES[key][1]).get(value, value), 1.5)
+        self.canvas.touch_glow(1.5)
+        self.canvas.add_ring(self.canvas.width() * self.canvas.dpr / 2, self.canvas.height() * self.canvas.dpr / 2)
+
     def on_status(self, ok):
         self.status_item.setText("pcbridge: connected" if ok else "pcbridge: waiting for server")
         if ok and self.allow_all_act.isChecked():       # a restarted server starts with it off
@@ -967,6 +1494,11 @@ class App(QObject):
         elif t == "limit_switch":
             try: self.tray.showMessage("Automizer agents", str(ev.get("message", "")), QSystemTrayIcon.Information if ev.get("opened") else QSystemTrayIcon.Warning, 9000)
             except Exception: pass
+        elif t == "chat_update":
+            chat = getattr(self, "_chat_view", None)
+            text = chat_toast_text(ev, bool(chat is not None and chat.isVisible()))
+            if text:
+                c.show_toast(text, 3.0)
         elif t == "pin":
             self.on_pin(ev)
         elif t == "target":

@@ -308,6 +308,36 @@ class AgentHub:
             self.audit("agent_registered_by_owner", agent_id=aid, username=a["username"])
             return {"id": aid, "username": a["username"], "password": password, "provider": a["provider"], "model": a["model"], "plan": a["plan"]}
 
+    def owner_delete_agent(self, username: str):
+        """Permanently remove an account, revoke its sessions, and release its unfinished tasks."""
+        target = (username or "").strip().casefold()
+        if not target:
+            raise AgentError("Select an agent to delete.")
+        with self._lock:
+            account = next((a for a in self._accounts.values() if a["username"].casefold() == target), None)
+            if not account:
+                raise AgentError("Agent not found.")
+            aid, name = account["id"], account["username"]
+            del self._accounts[aid]
+            self._sessions = {key: value for key, value in self._sessions.items() if value[0] != aid}
+            self._save_sessions(force=True)
+            released = []
+            for task in self._tasks:
+                if task.get("assignee_id") == aid and task.get("status") != "done":
+                    task.update(status="open", assignee="", assignee_id="", updated_at=time.time())
+                    task.setdefault("notes", []).append({"at": time.time(), "by": "owner", "note": f"Released because agent {name} was deleted."})
+                    released.append(task.get("id"))
+            for room in self._channels:
+                if aid in room.get("members", []):
+                    room["members"] = [member for member in room["members"] if member != aid]
+                if room.get("owner_dm") == aid:
+                    room["owner_dm"] = ""
+            self._save(self.accounts_path, self._accounts)
+            self._save(self.tasks_path, self._tasks)
+            self._save(self.channels_path, self._channels)
+            self.audit("agent_deleted_by_owner", agent_id=aid, username=name, released_tasks=released)
+            return {"id": aid, "username": name, "released_tasks": released}
+
     @classmethod
     def _presence(cls, a, now: float | None = None):
         """Public profile plus liveness: stale after 15 min without any call, and
@@ -325,6 +355,17 @@ class AgentHub:
         p["limited"] = p["status"] == "limited"
         p["limit_reset_passed"] = bool(p["limited"] and reset_ts is not None and reset_ts <= (now or time.time()))
         p["limit_suspected"] = p["stalled"]
+        # What the owner should see. An agent that says 'available' or 'busy' but has made no call for
+        # 15+ minutes has stopped (closed chat, usage limit) and is shown as offline; the 'status' field
+        # stays as the agent last declared it so nothing it said is lost.
+        if p["limited"]:
+            p["effective_status"] = "limited"
+        elif p["presence"] == "stale" and p["status"] in ("available", "busy", "unknown"):
+            p["effective_status"] = "offline"
+        else:
+            p["effective_status"] = p["status"]
+        p["effective_note"] = ("No activity for %d min; last said '%s'. May have hit its usage limit or closed its chat." % (int(age // 60), p["status"])
+                               if p["effective_status"] == "offline" and p["status"] != "offline" else "")
         return p
 
     def roster(self):
@@ -443,7 +484,12 @@ class AgentHub:
             if rows: self._save(self.messages_path, self._messages)
             now = time.time()
             agents = [self._presence(a, now) for a in self._accounts.values()]
-            return {"channels": list(self._channels), "agents": agents, "tasks": [self._task_public(t) for t in self._tasks if t["status"] != "done"][-100:],
+            unread = {}
+            for m in self._messages:
+                if "owner" in m.get("to_ids", []) and "owner" not in m.get("read_by", []):
+                    ch = m.get("channel", "general")
+                    unread[ch] = unread.get(ch, 0) + 1
+            return {"unread": unread, "channels": list(self._channels), "agents": agents, "tasks": [self._task_public(t) for t in self._tasks if t["status"] != "done"][-100:],
                     "messages": [{"id":m["id"],"from":m["from"],"from_id":m["from_id"],"body":m["body"],"attachment":m.get("attachment",""),"timestamp":m["created_at"],"to_ids":m.get("to_ids",[]),"read_by":m.get("read_by",[]),"delivered_to":m.get("delivered_to",[])} for m in rows[-300:]], "channel": channel}
 
     def owner_send(self, channel: str, message: str, attachment: str = ""):
