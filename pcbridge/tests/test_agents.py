@@ -151,6 +151,58 @@ def test_busy_agent_that_goes_quiet_is_flagged_stalled(tmp_path):
     assert hub.owner_snapshot()["agents"][0]["presence"] == "stale"
 
 
+def test_limited_agent_releases_its_tasks_and_reset_time_is_tracked(tmp_path):
+    import time
+    from datetime import datetime, timedelta
+    hub, alpha, beta = _two(tmp_path)
+    hub.owner_add_task("Write the README section", "", "high")
+    hub.claim_task(alpha)
+    past = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="minutes")
+    hub.set_status(alpha, "limited", "usage limit reached", reset_at=past, reset_note="provider notice")
+    task = hub.list_tasks(beta)[0]
+    assert task["status"] == "open" and task["assignee"] == ""            # went back to the queue at once
+    assert "Released back to the queue" in task["notes"][-1]["note"]
+    row = next(r for r in hub.roster() if r["username"] == "AgentAlpha")
+    assert row["limited"] is True and row["limit_reset_passed"] is True and row["eligible_for_handoff"] is False
+    future = (datetime.now() + timedelta(hours=3)).isoformat(timespec="minutes")
+    hub.set_status(alpha, "limited", "usage limit reached", reset_at=future)
+    assert next(r for r in hub.roster() if r["username"] == "AgentAlpha")["limit_reset_passed"] is False
+    hub.set_status(alpha, "limited", "usage limit reached", reset_at="in about four hours")   # free text is not trusted
+    assert next(r for r in hub.roster() if r["username"] == "AgentAlpha")["limit_reset_passed"] is False
+    assert hub.claim_task(beta)["assignee"] == "AgentBeta"
+
+
+def test_owner_can_mark_limited_without_waking_the_agent(tmp_path):
+    import time
+    hub, alpha, beta = _two(tmp_path)
+    hub.owner_add_task("Review backend", "", "normal")
+    hub.claim_task(alpha)
+    alpha_acc = next(a for a in hub._accounts.values() if a["username"] == "AgentAlpha")
+    alpha_acc["updated_at"] = time.time() - 600
+    before = alpha_acc["updated_at"]
+    row = hub.owner_set_status("agentalpha", "limited", "2026-12-19T19:15", "saw the provider screen")
+    assert row["limited"] is True and row["reset_at"] == "2026-12-19T19:15"
+    assert hub.list_tasks(beta)[0]["status"] == "open"
+    assert alpha_acc["updated_at"] == before          # the owner touching a profile is not the agent being alive
+    with pytest.raises(AgentError, match="Agent not found"):
+        hub.owner_set_status("nobody", "limited")
+    with pytest.raises(AgentError, match="Status must be"):
+        hub.owner_set_status("AgentAlpha", "sleeping")
+
+
+def test_owner_registers_an_ai_profile_with_a_one_time_password(tmp_path):
+    hub = make(tmp_path)
+    made = hub.owner_register_agent("GptHelper", "ChatGPT", "GPT-6", "Plus")
+    assert made["username"] == "GptHelper" and len(made["password"]) >= 12
+    token = hub.login("GptHelper", made["password"])                 # the handed-over password works
+    assert hub.profile(token)["provider"] == "ChatGPT" and hub.profile(token)["plan"] == "Plus"
+    assert made["password"] not in (hub.accounts_path.read_text(encoding="utf-8"))   # only the salted hash is stored
+    with pytest.raises(AgentError, match="already taken"):
+        hub.owner_register_agent("gpthelper")
+    with pytest.raises(AgentError, match="Username must be"):
+        hub.owner_register_agent("x")
+
+
 def test_owner_snapshot_shows_stalled_flag_and_owner_added_tasks(tmp_path):
     import time
     hub, alpha, _ = _two(tmp_path)

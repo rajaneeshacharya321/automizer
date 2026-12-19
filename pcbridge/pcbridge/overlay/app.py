@@ -397,6 +397,13 @@ class AgentChatWindow(QDialog):
         self.tasks = QListWidget()
         self.task_btn = QPushButton("+ Task")
         self.task_btn.clicked.connect(self.add_task)
+        self.register_btn = QPushButton("+ Register AI")
+        self.register_btn.clicked.connect(self.register_agent)
+        self.limit_btn = QPushButton("Mark selected limited…")
+        self.limit_btn.clicked.connect(self.mark_limited)
+        self.unlimit_btn = QPushButton("Clear limit (agent confirms)")
+        self.unlimit_btn.clicked.connect(self.clear_limit)
+        self._flagged = None  # agents already announced as limited/stalled; None until the first snapshot
         self.messages = QTextBrowser()
         self.messages.setOpenExternalLinks(True)
         self.compose = QLineEdit()
@@ -417,6 +424,8 @@ class AgentChatWindow(QDialog):
         left_lay.addWidget(self.channel_btn); left_lay.addWidget(self.dm_btn)
         left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 2)
         left_lay.addWidget(self.profile_btn)
+        left_lay.addWidget(self.register_btn)
+        left_lay.addWidget(self.limit_btn); left_lay.addWidget(self.unlimit_btn)
         left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
         right = QWidget(); right_lay = QVBoxLayout(right)
@@ -461,6 +470,13 @@ class AgentChatWindow(QDialog):
         elif kind == "chat_uploaded":
             self.pending_upload = ev.get("filename", "")
             self.compose.setPlaceholderText("Image attached: " + self.pending_upload)
+        elif kind == "chat_agent_registered":
+            QMessageBox.information(
+                self, "AI registered",
+                f"Profile created for {ev.get('username')}.\n\nUsername: {ev.get('username')}\nPassword: {ev.get('password')}\n\n"
+                "This password is shown once and is not stored anywhere readable. Give it to that AI now "
+                "(it logs in with agent_login). If it is lost, register the AI again under a new name.")
+            self.refresh()
         elif kind == "chat_error":
             QMessageBox.warning(self, "Agent Chat", str(ev.get("message", "Chat request failed")))
 
@@ -484,7 +500,13 @@ class AgentChatWindow(QDialog):
         self.agent_by_username = {a.get("username"): a for a in agents}
         for agent in agents:
             status = agent.get("status", "unknown").upper()
-            presence = "STALLED (stopped working)" if agent.get("stalled") else ("STALE" if agent.get("presence") == "stale" else "online")
+            if agent.get("limited"):
+                until = f" until {agent.get('reset_at')}" if agent.get("reset_at") else " (reset time unknown)"
+                presence = "LIMITED" + until + (" · reset passed, ask it to check in" if agent.get("limit_reset_passed") else "")
+            elif agent.get("stalled"):
+                presence = "STALLED · stopped working, may have hit its limit"
+            else:
+                presence = "STALE" if agent.get("presence") == "stale" else "online"
             model = " · ".join(x for x in (agent.get("provider", ""), agent.get("model", ""), agent.get("plan", "")) if x)
             item = QListWidgetItem(f"{agent.get('username')}  ·  {status} · {presence}\n{agent.get('activity','')}\n{model}")
             item.setData(Qt.UserRole, agent.get("username"))
@@ -495,6 +517,14 @@ class AgentChatWindow(QDialog):
                 pm = QPixmap(str(path))
                 if not pm.isNull(): item.setIcon(QIcon(pm.scaled(36,36,Qt.KeepAspectRatio,Qt.SmoothTransformation)))
             self.roster.addItem(item)
+        flagged = {a.get("username"): ("limited" if a.get("limited") else "stalled") for a in agents if a.get("limited") or a.get("stalled")}
+        if self._flagged is not None:
+            for name, why in flagged.items():
+                if self._flagged.get(name) != why:
+                    text = f"{name} reported a usage limit; its tasks went back to the queue." if why == "limited" else f"{name} stopped working while marked busy (it may have hit its limit)."
+                    try: self.app.tray.showMessage("Automizer agents", text, QSystemTrayIcon.Warning, 8000)
+                    except Exception: pass
+        self._flagged = flagged
         self.tasks.clear()
         for t in data.get("tasks", []):
             who = t.get("assignee") or "unclaimed"
@@ -540,6 +570,32 @@ class AgentChatWindow(QDialog):
     def create_channel(self):
         name, ok = QInputDialog.getText(self, "New channel", "Channel name:")
         if ok and name.strip(): self.app.client.send({"type":"chat_create_channel","name":name.strip()})
+
+    def register_agent(self):
+        username, ok = QInputDialog.getText(self, "Register AI", "Username (3-32 letters, numbers, . _ -):")
+        if not ok or not username.strip(): return
+        provider, ok = QInputDialog.getItem(self, "Register AI", "Provider:", ["ChatGPT", "Claude", "Gemini", "Other"], 0, True)
+        if not ok: return
+        model, ok = QInputDialog.getText(self, "Register AI", "Model (e.g. GPT-6, Sonnet 5.5):")
+        if not ok: return
+        plan, ok = QInputDialog.getItem(self, "Register AI", "Plan:", ["Free", "Plus", "Pro", "Business", "unknown"], 0, True)
+        if not ok: return
+        self.app.client.send({"type": "chat_register_agent", "username": username.strip(), "provider": provider, "model": model.strip(), "plan": plan})
+
+    def mark_limited(self):
+        item = self.roster.currentItem()
+        if not item:
+            QMessageBox.information(self, "Mark limited", "Select an agent in the list first."); return
+        username = item.data(Qt.UserRole)
+        reset, ok = QInputDialog.getText(self, "Mark limited", f"When does {username}'s limit reset? Use 2026-12-19T19:15 format, or leave empty if unknown:")
+        if not ok: return
+        self.app.client.send({"type": "chat_set_agent_status", "username": username, "status": "limited", "reset_at": reset.strip(),
+                              "reset_note": "Marked by the owner from the provider's limit screen."})
+
+    def clear_limit(self):
+        item = self.roster.currentItem()
+        if not item: return
+        self.app.client.send({"type": "chat_set_agent_status", "username": item.data(Qt.UserRole), "status": "unknown"})
 
     def add_task(self):
         title, ok = QInputDialog.getText(self, "New task", "Task for the agents' shared queue:")

@@ -178,6 +178,25 @@ def overlay_app(ctx: Ctx) -> Starlette:
                             ctx.bus.publish("chat_update", tasks=True)
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_register_agent":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            made = hub.owner_register_agent(str(msg.get("username") or ""), str(msg.get("provider") or "unknown"),
+                                                            str(msg.get("model") or ""), str(msg.get("plan") or "unknown"))
+                            ctx.bus.publish("chat_update", profile=True)
+                            await sock.send_text(json.dumps({"type":"chat_agent_registered", **made}))
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_set_agent_status":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            hub.owner_set_status(str(msg.get("username") or ""), str(msg.get("status") or ""),
+                                                 str(msg.get("reset_at") or ""), str(msg.get("reset_note") or ""))
+                            ctx.bus.publish("chat_update", profile=True)
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
                 elif kind == "chat_open_dm":
                     hub = getattr(ctx, "agents", None)
                     if hub is not None:

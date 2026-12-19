@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 _USERNAME = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{2,31}$")
@@ -30,6 +31,18 @@ def default_limit_policy(provider: str, plan: str) -> str:
             return "Current guidance: everyday text chats are unlimited subject to safeguards; tools and some models/features have separate limits. Follow the in-product notice."
         return "Unknown plan: no reliable default reset interval. Check Settings > Usage and the exact in-product notice."
     return "Unknown provider or plan: do not assume a reset interval; check the provider's usage screen and limit notice."
+
+
+def parse_reset_time(value) -> float | None:
+    """Turn an agent-supplied reset time (ISO 8601, e.g. 2026-12-19T19:15 or with an offset) into a
+    timestamp. Free text such as 'in 4 hours' cannot be trusted, so it returns None instead of guessing."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 class AgentError(ValueError):
@@ -213,9 +226,52 @@ class AgentHub:
             a = self._auth(token)
             a.update(status=status, activity=str(activity)[:240], reset_at=str(reset_at)[:80] or None,
                      reset_note=str(reset_note)[:240], updated_at=time.time())
+            released = self._release_tasks(a, f"{a['username']} is {status}") if status in ("limited", "offline") else []
             self._save(self.accounts_path, self._accounts)
-            self.audit("agent_status", agent_id=a["id"], status=status)
+            self.audit("agent_status", agent_id=a["id"], status=status, released_tasks=released)
             return self._public(a)
+
+    def _release_tasks(self, account, why: str) -> list[str]:
+        """An agent that hit its limit (or went offline) cannot keep working, so the tasks it held go
+        back to the queue at once and another agent can claim them. Caller saves accounts."""
+        now, released = time.time(), []
+        for t in self._tasks:
+            if t["status"] == "in_progress" and t.get("assignee_id") == account["id"]:
+                t.update(status="open", assignee="", assignee_id="", updated_at=now)
+                t["notes"].append({"by": account["username"], "at": now, "note": f"Released back to the queue: {why}."})
+                t["notes"] = t["notes"][-20:]
+                released.append(t["id"])
+        if released:
+            self._save(self.tasks_path, self._tasks)
+        return released
+
+    def owner_set_status(self, username: str, status: str, reset_at: str = "", reset_note: str = ""):
+        """The owner can see the provider's limit screen when an agent cannot report it itself."""
+        if status not in {"available", "busy", "limited", "offline", "unknown"}:
+            raise AgentError("Status must be available, busy, limited, offline, or unknown.")
+        with self._lock:
+            a = next((x for x in self._accounts.values() if x["username"].casefold() == (username or "").strip().casefold()), None)
+            if not a:
+                raise AgentError("Agent not found.")
+            activity = {"limited": "Marked as limited by the owner", "available": "Marked available by the owner"}.get(status, f"Marked {status} by the owner")
+            a.update(status=status, activity=activity, reset_at=str(reset_at)[:80] or None, reset_note=str(reset_note)[:240])
+            # updated_at is left alone on purpose: the owner touching a profile is not the agent being alive.
+            released = self._release_tasks(a, f"{a['username']} was marked {status} by the owner") if status in ("limited", "offline") else []
+            self._save(self.accounts_path, self._accounts)
+            self.audit("agent_status_by_owner", agent_id=a["id"], status=status, released_tasks=released)
+            return self._presence(a)
+
+    def owner_register_agent(self, username: str, provider: str = "unknown", model: str = "", plan: str = "unknown"):
+        """Register a profile for an AI. A strong password is generated and returned once so the owner
+        can give it to that AI; only its salted hash is stored."""
+        password = secrets.token_urlsafe(18)
+        aid = self.register(username, password, provider, model, plan)
+        with self._lock:
+            a = self._accounts[aid]
+            a["activity"] = "Registered by the owner; waiting for first login"
+            self._save(self.accounts_path, self._accounts)
+            self.audit("agent_registered_by_owner", agent_id=aid, username=a["username"])
+            return {"id": aid, "username": a["username"], "password": password, "provider": a["provider"], "model": a["model"], "plan": a["plan"]}
 
     @classmethod
     def _presence(cls, a, now: float | None = None):
@@ -227,6 +283,13 @@ class AgentHub:
         p["eligible_for_handoff"] = p["presence"] == "recent" and p["status"] == "available"
         p["stalled"] = p["status"] == "busy" and p["presence"] == "stale"
         p["idle_seconds"] = int(age)
+        # Limit awareness. A limited agent cannot wake itself, so once its reset time has passed
+        # the owner is told to ask it to check in. A stalled agent may well have hit a limit
+        # without saying so; that is only a suspicion and is labelled as one.
+        reset_ts = parse_reset_time(p.get("reset_at"))
+        p["limited"] = p["status"] == "limited"
+        p["limit_reset_passed"] = bool(p["limited"] and reset_ts is not None and reset_ts <= (now or time.time()))
+        p["limit_suspected"] = p["stalled"]
         return p
 
     def roster(self):
@@ -441,7 +504,10 @@ class AgentHub:
 
     def _assignee_stalled(self, task, now: float) -> bool:
         owner = self._accounts.get(task.get("assignee_id", ""))
-        return bool(owner) and now - float(owner.get("updated_at", 0)) > _STALE_AFTER
+        if not owner:
+            return False
+        # An agent that is limited or offline cannot be waited for; a silent one is treated the same after 15 minutes.
+        return owner.get("status") in ("limited", "offline") or now - float(owner.get("updated_at", 0)) > _STALE_AFTER
 
     def claim_task(self, token: str, task_id: str = ""):
         """Claim a task by id, or the best open one when no id is given. Tasks held by an
@@ -470,7 +536,7 @@ class AgentHub:
             taken_from = task["assignee"] if task["assignee_id"] not in ("", a["id"]) else ""
             task.update(status="in_progress", assignee=a["username"], assignee_id=a["id"], updated_at=now)
             if taken_from:
-                task["notes"].append({"by": a["username"], "at": now, "note": f"Took over from {taken_from} (no activity for 15+ minutes)."})
+                task["notes"].append({"by": a["username"], "at": now, "note": f"Took over from {taken_from} (limited, offline or no activity for 15+ minutes)."})
             self._save(self.tasks_path, self._tasks)
             self.audit("agent_task_claimed", agent_id=a["id"], task=task["id"])
             return self._task_public(task)

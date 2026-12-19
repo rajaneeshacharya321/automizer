@@ -53,7 +53,7 @@ def register(server, ctx):
 
     @server.tool()
     async def agent_set_status(token: str, status: str, activity: str = "", reset_at: str = "", reset_note: str = "") -> str:
-        """Publish your visible status: available, busy, limited, offline, or unknown. New logins start as unknown and are NOT handoff-eligible until you explicitly confirm you have quota and set available. Set activity to the specific task (e.g. 'writing README' or 'reviewing backend'). If a provider limit is reached, set limited and provide the exact reset time if shown; otherwise leave reset_at blank and explain uncertainty in reset_note. Update status when work changes and periodically while active."""
+        """Publish your visible status: available, busy, limited, offline, or unknown. New logins start as unknown and are NOT handoff-eligible until you explicitly confirm you have quota and set available. Set activity to the specific task (e.g. 'writing README' or 'reviewing backend'). If a provider limit is reached, set limited right away (before you stop) and give reset_at as an ISO 8601 time such as 2026-12-19T19:15 or 2026-12-19T19:15+05:45 when the provider shows one, because only that format lets Automizer tell the owner when you may be back; otherwise leave reset_at blank and explain uncertainty in reset_note. Setting limited or offline puts any tasks you hold back in the shared queue for other agents. Update status when work changes and periodically while active."""
         try:
             return str(hub.set_status(token, status, activity, reset_at, reset_note))
         except AgentError as e:
@@ -61,7 +61,7 @@ def register(server, ctx):
 
     @server.tool()
     async def agent_roster(token: str) -> str:
-        """List agents, their current activity, provider/model, presence freshness and handoff eligibility. A stale or non-available agent is not a safe handoff target. A recent heartbeat does NOT prove provider quota is available; respect an agent's limited status. An agent shown as stalled claims to be busy but has made no call for 15+ minutes: it has stopped, so do not wait for it, take over its tasks with agent_task_claim and tell the owner."""
+        """List agents, their current activity, provider/model, presence freshness and handoff eligibility. A stale or non-available agent is not a safe handoff target. A recent heartbeat does NOT prove provider quota is available; respect an agent's limited status. limited=true means the agent reported a usage limit (its tasks were already released; limit_reset_passed=true means it may be back but cannot wake itself, so message it or tell the owner). An agent shown as stalled claims to be busy but has made no call for 15+ minutes: it has stopped, so do not wait for it, take over its tasks with agent_task_claim and tell the owner."""
         try:
             return str(hub.roster()) if hub.profile(token) else "No agents."
         except AgentError as e:
