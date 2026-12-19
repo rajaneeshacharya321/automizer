@@ -30,7 +30,7 @@ w.render({"channels": [{"id": "general", "kind": "channel", "name": "general"}],
 html = w.messages.toPlainText()
 assert "Lelouch" in html and "hello" in html, html
 assert "Seen 1/1" in html, html
-w.manage_toggle.setChecked(True)
+assert w.manage_toggle.menu() is not None and len(w.manage_toggle.menu().actions()) >= 7   # Manage agents is one dropdown menu
 for key in ("glow_style", "toast_size", "toast_style", "ring_size"):
     assert key in ov.CHOICES
 for name, preset in ov.PRESETS.items():

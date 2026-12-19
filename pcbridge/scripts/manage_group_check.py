@@ -33,11 +33,12 @@ w.render({"channels": [{"id": "general", "kind": "channel", "name": "general"}],
           "messages": [{"from": "Agent0", "from_id": "a", "body": "hello", "timestamp": time.time()}]})
 w.resize(1120, 720)
 w.show()
-w.manage_toggle.setChecked(True)
 qa.processEvents()
-heights = {b.text(): b.height() for b in (w.profile_btn, w.register_btn, w.chrome_btn, w.never_btn, w.limit_btn, w.unlimit_btn, w.delete_btn)}
-ok = all(h >= 28 for h in heights.values())
-print("MANAGE OK" if ok else f"MANAGE FAIL {heights}")
+menu = w.manage_toggle.menu()
+labels = [a.text() for a in menu.actions() if not a.isSeparator()]
+visible_buttons = [b for b in w.findChildren(ov.QPushButton) if b.isVisibleTo(w) and b.parent() is not None]
+ok = menu is not None and len(labels) >= 8 and len(visible_buttons) <= 8
+print("MANAGE OK" if ok else f"MANAGE FAIL menu={labels} buttons={[b.text() for b in visible_buttons]}")
 if len(sys.argv) > 1:
     w.grab().save(sys.argv[1])
 sys.exit(0 if ok else 1)

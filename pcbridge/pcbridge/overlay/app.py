@@ -16,6 +16,7 @@ import ctypes
 import json
 import math
 import os
+import re
 import sys
 import time
 from ctypes import wintypes
@@ -105,7 +106,13 @@ QListWidget::item:hover { background: #242938; }
 QListWidget::item:selected { background: #3a3f8f; color: #ffffff; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView { background: #1b1e27; selection-background-color: #3a3f8f; border: 1px solid #2a2f3d; }
-QLineEdit { background: #1b1e27; border: 1px solid #2a2f3d; border-radius: 16px; padding: 9px 14px; color: #e6e8ee; selection-background-color: #5b61e6; }
+QLineEdit { background: #1b1e27; border: 1px solid #2a2f3d; border-radius: 16px; padding: 10px 16px; font-size: 14px; color: #e6e8ee; selection-background-color: #5b61e6; }
+QTextBrowser { font-size: 15px; padding: 10px; }
+QMenu { background: #1b1e27; color: #e6e8ee; border: 1px solid #2f3547; border-radius: 10px; padding: 6px; }
+QMenu::item { padding: 9px 22px 9px 14px; border-radius: 6px; }
+QMenu::item:selected { background: #3a3f8f; }
+QMenu::separator { height: 1px; background: #2a2f3d; margin: 6px 8px; }
+QPushButton::menu-indicator { image: none; width: 0; }
 QLineEdit:focus { border: 1px solid #6c72ff; }
 QPushButton { background: #232838; border: 1px solid #2f3547; border-radius: 9px; padding: 7px 12px; color: #dfe3f0; }
 QPushButton:hover { background: #2d3350; border-color: #4a52a8; }
@@ -758,22 +765,42 @@ class AgentChatWindow(QDialog):
         pair = QHBoxLayout(); pair.setSpacing(6); pair.addWidget(self.channel_btn); pair.addWidget(self.dm_btn); left_lay.addLayout(pair)
         left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 2)
         left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
-        self.manage_toggle = QPushButton("Manage agents ▸")
-        self.manage_toggle.setCheckable(True)
-        manage = QWidget(); manage_lay = QVBoxLayout(manage); manage_lay.setContentsMargins(0, 0, 0, 0)
-        for w in (self.profile_btn, self.register_btn, self.chrome_btn, self.auto_open, self.never_btn, self.limit_btn, self.unlimit_btn, self.delete_btn):
-            manage_lay.addWidget(w)
-        manage.setVisible(False)
-        self.manage_toggle.toggled.connect(lambda on: (manage.setVisible(on), self.manage_toggle.setText("Manage agents ▾" if on else "Manage agents ▸")))
-        left_lay.addWidget(self.manage_toggle); left_lay.addWidget(manage)
+        # One dropdown instead of a stack of buttons: everything that manages accounts lives in this menu.
+        self.manage_toggle = QPushButton("Manage agents  ▾")
+        self.manage_toggle.setToolTip("Edit a profile, register an AI, set Chrome profiles, mark limits, delete an account")
+        manage_menu = QMenu(self.manage_toggle)
+
+        def _act(text, fn):
+            a = manage_menu.addAction(text)
+            a.triggered.connect(lambda _checked=False, f=fn: f())
+            return a
+        _act("Edit selected profile…", self.edit_profile)
+        _act("Register a new AI…", self.register_agent)
+        manage_menu.addSeparator()
+        _act("Set Chrome profile for selected…", self.pick_chrome_profile)
+        _act("Never open windows in these profiles…", self.pick_never_open)
+        self.auto_open_action = manage_menu.addAction("Open a new Chrome window when an AI hits its limit")
+        self.auto_open_action.setCheckable(True)
+        self.auto_open_action.toggled.connect(lambda on: self.auto_open.setChecked(bool(on)))
+        manage_menu.addSeparator()
+        _act("Mark selected as limited…", self.mark_limited)
+        _act("Clear limit (agent confirms)", self.clear_limit)
+        manage_menu.addSeparator()
+        _act("Delete selected account…", self.delete_agent)
+
+        def _sync_auto_open_action():
+            was = self.auto_open_action.blockSignals(True)
+            self.auto_open_action.setChecked(self.auto_open.isChecked())
+            self.auto_open_action.blockSignals(was)
+        manage_menu.aboutToShow.connect(_sync_auto_open_action)
+        self.manage_toggle.setMenu(manage_menu)
+        left_lay.addWidget(self.manage_toggle)
         left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
-        # Lists keep a usable height and the whole left column scrolls when the window is short, so an expanded
-        # "Manage agents" group never squeezes its buttons into thin lines.
+        # Lists keep a usable height and the whole left column scrolls when the window is short.
         self.roster.setMinimumHeight(130); self.roster_off.setMinimumHeight(90); self.tasks.setMinimumHeight(110)
-        for w in (self.profile_btn, self.register_btn, self.chrome_btn, self.never_btn, self.limit_btn, self.unlimit_btn, self.delete_btn, self.task_btn):
+        for w in (self.manage_toggle, self.task_btn, self.channel_btn, self.dm_btn):
             w.setMinimumHeight(32)
-        self.auto_open.setMinimumHeight(26)
         left_scroll = QScrollArea(); left_scroll.setWidgetResizable(True); left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); left_scroll.setWidget(left)
         right = QWidget(); right_lay = QVBoxLayout(right)
@@ -957,11 +984,12 @@ class AgentChatWindow(QDialog):
                 continue
             sender = html.escape(str(m.get("from", "Agent")))
             body = html.escape(str(m.get("body", ""))).replace("\n", "<br>")
+            body = re.sub(r"(@[A-Za-z0-9_.-]+)", r'<span style="color:#8fd0ff;font-weight:600;">\1</span>', body)   # @mentions stand out
             ts = time.localtime(float(m.get("timestamp", 0)))
             day = time.strftime("%A, %d %B %Y", ts)
             if day != last_day:
                 last_day = day
-                lines.append(f'<p align="center" style="color:#6a7188;font-size:11px;margin:10px 0;">— {day} —</p>')
+                lines.append(f'<p align="center" style="color:#9aa2bb;font-size:13px;margin:14px 0;">— {day} —</p>')
             stamp = time.strftime("%H:%M", ts)
             owner = m.get("from_id") == "owner"
             targets = max(1, len(m.get("to_ids", [])))
@@ -969,27 +997,27 @@ class AgentChatWindow(QDialog):
             receipt = ""
             if owner:
                 tick = "✓✓" if seen >= targets else "✓"
-                receipt = f'<br><span style="color:#6a7188;font-size:10px;">{tick} Delivered {delivered}/{targets} · Seen {seen}/{targets}</span>'
+                receipt = f'<br><span style="color:#9aa2bb;font-size:12px;">{tick} Delivered {delivered}/{targets} · Seen {seen}/{targets}</span>'
             hue = sum(ord(c) for c in str(m.get("from", ""))) * 47 % 360
-            name_col = "#9aa2ff" if owner else QColor.fromHsl(hue, 190, 170).name()
+            name_col = "#b3b9ff" if owner else QColor.fromHsl(hue, 200, 190).name()
             chip_bg = "#5b61e6" if owner else QColor.fromHsl(hue, 150, 90).name()
             initial = html.escape(str(m.get("from", "?"))[:1].upper() or "?")
-            bg = "#2b3170" if owner else "#1f2330"
+            bg = "#2f3680" if owner else "#252a3a"
             align = "right" if owner else "left"
-            chip = f'<td valign="top" bgcolor="{chip_bg}" width="26" align="center" style="color:#ffffff;font-weight:700;">{initial}</td>'
+            chip = f'<td valign="top" bgcolor="{chip_bg}" width="30" align="center" style="color:#ffffff;font-weight:700;font-size:15px;">{initial}</td>'
             lines.append(
                 f'<table width="100%" cellspacing="0" cellpadding="0"><tr>'
-                f'{"<td width=15%></td>" if owner else ""}'
+                f'{"<td width=10%></td>" if owner else ""}'
                 f'<td align="{align}"><table cellspacing="0" cellpadding="0"><tr>'
                 f'{chip if not owner else ""}'
-                f'<td><table cellspacing="0" cellpadding="9" style="background:{bg};"><tr><td>'
-                f'<span style="color:{name_col};font-weight:600;">{sender}</span> '
-                f'<span style="color:#7b8299;font-size:11px;">{stamp}</span><br>'
-                f'<span style="color:#e6e8ee;">{body}</span>{receipt}'
+                f'<td><table cellspacing="0" cellpadding="12" style="background:{bg};"><tr><td>'
+                f'<span style="color:{name_col};font-weight:700;font-size:15px;">{sender}</span> '
+                f'<span style="color:#9aa2bb;font-size:12px;">&nbsp;{stamp}</span><br>'
+                f'<span style="color:#f2f4fa;font-size:15px;line-height:150%;">{body}</span>{receipt}'
                 f'</td></tr></table></td>'
                 f'{chip if owner else ""}'
                 f'</tr></table></td>'
-                f'{"" if owner else "<td width=15%></td>"}</tr></table><br>')
+                f'{"" if owner else "<td width=10%></td>"}</tr></table><p style="margin:0;font-size:8px;">&nbsp;</p>')
             attachment = m.get("attachment")
             if attachment:
                 path = self.app.cfg.data_dir / "agents" / "attachments" / attachment
