@@ -119,8 +119,10 @@ def register(server, ctx):
         if others:
             lines.append(f"Also bound to this profile: {', '.join(others)}. Check they are done before closing its windows.")
         if free:
-            first = limit_switch.pick_profile(profiles, roster, folder) or free[0]
+            first = limit_switch.pick_profile(profiles, roster, folder, ctx.limit_switch.excluded) or free[0]
             lines.append("Profiles no agent uses yet: " + "; ".join(f"{p['dir']} ({p['name']}, {p['email'] or 'not signed in'})" for p in free) + ".")
+            if ctx.limit_switch.excluded:
+                lines.append("Never opened automatically (owner's list): " + ", ".join(ctx.limit_switch.excluded) + ".")
             auto = "on: Automizer opens one itself when an AI is set to limited" if ctx.limit_switch.enabled else "off: the owner switched it off"
             lines.append("Command to open one: " + chrome_profiles.open_command(first["dir"]) + f"  (not run by this tool; automatic opening is {auto}; windows are never closed automatically)")
         else:

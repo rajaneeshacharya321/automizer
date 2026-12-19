@@ -152,7 +152,8 @@ def overlay_app(ctx: Ctx) -> Starlette:
                         try:
                             switch = getattr(ctx, "limit_switch", None)
                             await sock.send_text(json.dumps({"type":"chat_snapshot","request_id":msg.get("request_id"),
-                                                             "auto_open": switch.enabled if switch else True,**hub.owner_snapshot(channel)}))
+                                                             "auto_open": switch.enabled if switch else True,
+                                                             "never_open_profiles": switch.excluded if switch else [],**hub.owner_snapshot(channel)}))
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
                 elif kind == "chat_send":
@@ -207,6 +208,15 @@ def overlay_app(ctx: Ctx) -> Starlette:
                     if switch is not None:
                         try:
                             switch.set_enabled(msg.get("on") is True)
+                            ctx.bus.publish("chat_update", profile=True)
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_set_never_open":
+                    switch = getattr(ctx, "limit_switch", None)
+                    if switch is not None:
+                        try:
+                            dirs = msg.get("profiles")
+                            switch.set_excluded(dirs if isinstance(dirs, list) else [])
                             ctx.bus.publish("chat_update", profile=True)
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))

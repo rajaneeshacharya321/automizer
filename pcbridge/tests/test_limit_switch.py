@@ -70,8 +70,25 @@ def test_reports_instead_of_opening_when_chrome_or_a_free_profile_is_missing(tmp
     launched = []
     assert "Chrome was not found" in make(tmp_path, launched, chrome=None).on_limited(LIMITED, ROSTER)["message"]
     full = ROSTER + [{"username": "C", "chrome_profile_dir": "Profile 3"}]
-    assert "already has an AI bound" in make(tmp_path, launched).on_limited(LIMITED, full)["message"]
+    assert "never-open list" in make(tmp_path, launched).on_limited(LIMITED, full)["message"]
     assert launched == []
+
+
+def test_never_open_list_is_skipped_saved_and_keeps_the_on_off_choice(tmp_path):
+    assert ls.pick_profile(PROFILES, [], "", ["Default", "profile 1"])["dir"] == "Profile 3"   # case-insensitive folder match
+    launched = []
+    switch = make(tmp_path, launched)
+    assert switch.excluded == []
+    switch.set_excluded(["Profile 3", " profile 3 ", "", "Default"])
+    switch.set_enabled(False)
+    again = make(tmp_path, launched)
+    assert again.excluded == ["Profile 3", "Default"] and again.enabled is False   # saving one setting keeps the other
+    again.set_enabled(True)
+    assert again.on_limited(LIMITED, ROSTER)["opened"] is False                      # Profile 3 was the only free one and is excluded
+    assert "never-open list" in again.on_limited({**LIMITED, "id": "x2"}, ROSTER)["message"]
+    again.set_excluded([])
+    assert again.on_limited({**LIMITED, "id": "x3"}, ROSTER)["profile"] == "Profile 3"
+    assert len(launched) == 1
 
 
 def test_a_failed_launch_does_not_raise(tmp_path):

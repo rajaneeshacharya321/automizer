@@ -62,11 +62,13 @@ def handoff_page(limited_provider: str, roster: list[dict]) -> str:
     return next((url for key, url in START_PAGES.items() if key != limited), "")
 
 
-def pick_profile(profiles: list[dict], agents: list[dict], limited_dir: str = "") -> dict | None:
-    """First signed-in profile that no AI is bound to (and that is not the limited AI's own profile)."""
+def pick_profile(profiles: list[dict], agents: list[dict], limited_dir: str = "", excluded=()) -> dict | None:
+    """First signed-in profile that no AI is bound to, is not the limited AI's own profile and is not on the
+    owner's "never open a window here" list (matched by folder name, e.g. "Default")."""
     own = (limited_dir or "").casefold()
+    skip = {str(d).casefold() for d in excluded or ()}
     for p in chrome_profiles.free_profiles(profiles, agents):
-        if p.get("email") and p["dir"].casefold() != own:
+        if p.get("email") and p["dir"].casefold() != own and p["dir"].casefold() not in skip:
             return p
     return None
 
@@ -87,16 +89,40 @@ class LimitSwitch:
         self._launch, self._chrome, self._load, self._clock = launch, chrome, load_profiles, clock
         self._last: dict[str, float] = {}
 
+    def _settings(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, **changes) -> None:
+        data = self._settings()
+        data.update(changes)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(data), encoding="utf-8")
+
     @property
     def enabled(self) -> bool:
-        try:
-            return bool(json.loads(self.path.read_text(encoding="utf-8")).get("auto_open", True))
-        except (OSError, ValueError, AttributeError):
-            return True   # on by default
+        return bool(self._settings().get("auto_open", True))   # on by default
 
     def set_enabled(self, on: bool) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps({"auto_open": bool(on)}), encoding="utf-8")
+        self._save(auto_open=bool(on))
+
+    @property
+    def excluded(self) -> list[str]:
+        """Chrome profile folders (e.g. "Default") where Automizer must never open a window by itself."""
+        raw = self._settings().get("excluded_profiles", [])
+        return [str(d) for d in raw if str(d).strip()] if isinstance(raw, list) else []
+
+    def set_excluded(self, dirs) -> None:
+        seen, clean = set(), []
+        for d in dirs or ():
+            d = str(d).strip()
+            if d and d.casefold() not in seen:
+                seen.add(d.casefold())
+                clean.append(d)
+        self._save(excluded_profiles=clean)
 
     def on_limited(self, agent: dict, roster: list[dict]) -> dict:
         """Open one window for an agent that just hit its limit. Returns {opened, message, profile}."""
@@ -110,10 +136,10 @@ class LimitSwitch:
         exe = self._chrome()
         if not exe:
             return {"opened": False, "profile": "", "message": f"{name} hit its limit, but Chrome was not found, so no window was opened."}
-        profile = pick_profile(self._load(), roster, agent.get("chrome_profile_dir") or "")
+        profile = pick_profile(self._load(), roster, agent.get("chrome_profile_dir") or "", self.excluded)
         if profile is None:
             return {"opened": False, "profile": "",
-                    "message": f"{name} hit its limit, but every signed-in Chrome profile already has an AI bound. Bind or add a profile to get a fresh window."}
+                    "message": f"{name} hit its limit, but every signed-in Chrome profile either has an AI bound or is on your never-open list. Bind or add a profile to get a fresh window."}
         try:
             self._launch(exe, profile["dir"], handoff_page(agent.get("provider") or "", roster))
         except Exception as exc:   # a launch problem must never break the status call
