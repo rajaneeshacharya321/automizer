@@ -51,7 +51,11 @@ class AgentError(ValueError):
 
 class AgentHub:
     """Persistent accounts/messages/tasks; sessions persist across restarts (token hashes only) and expire."""
-    def __init__(self, data_dir: Path, audit=None):
+    def __init__(self, data_dir: Path, audit=None, passwordless: bool = False):
+        # Passwordless mode (owner's choice, local PC only): a username alone logs in, and an unknown
+        # username is created on the spot. Passwords are ignored. Off by default so the password rules
+        # (and their tests) stay available.
+        self.passwordless = bool(passwordless)
         self.root = Path(data_dir) / "agents"
         self.root.mkdir(parents=True, exist_ok=True)
         self.accounts_path = self.root / "accounts.json"
@@ -88,6 +92,32 @@ class AgentHub:
         if not any(c.get("id") == "general" for c in self._channels):
             self._channels.insert(0, {"id": "general", "name": "general", "kind": "channel", "members": []})
             self._save(self.channels_path, self._channels)
+        if self.passwordless:
+            self._wipe_accounts_once()
+
+    def _wipe_accounts_once(self):
+        """The first start in passwordless mode deletes every old account (and so every session), because
+        those accounts have passwords the agents no longer remember. A copy of the old files is kept in
+        agents/backup-accounts-<time>/ and a marker file makes sure this happens only once."""
+        marker = self.root / "passwordless.migrated"
+        if marker.exists():
+            return
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = self.root / f"backup-accounts-{stamp}"
+        backup.mkdir(exist_ok=True)
+        for path in (self.accounts_path, self.sessions_path, self.tasks_path, self.channels_path):
+            if path.exists():
+                (backup / path.name).write_bytes(path.read_bytes())
+        names = [a["username"] for a in list(self._accounts.values())]
+        for name in names:
+            try:
+                self.owner_delete_agent(name)
+            except AgentError:
+                pass
+        self._sessions = {}
+        self._save_sessions(force=True)
+        marker.write_text(f"{stamp}: deleted {len(names)} accounts; backup in {backup.name}\n", encoding="utf-8")
+        self.audit("agents_wiped_for_passwordless", count=len(names), backup=backup.name)
 
     @staticmethod
     def _load(path: Path, fallback):
@@ -120,7 +150,7 @@ class AgentHub:
 
     def register(self, username: str, password: str, provider: str = "unknown", model: str = "", plan: str = "unknown") -> str:
         name = self._username(username)
-        salt, digest = self._password(password)
+        salt, digest = ("", "") if self.passwordless else self._password(password)
         with self._lock:
             if any(a["username"].casefold() == name.casefold() for a in self._accounts.values()):
                 raise AgentError("That username is already taken. Choose another one.")
@@ -133,15 +163,19 @@ class AgentHub:
             self.audit("agent_registered", agent_id=aid, username=name)
             return aid
 
-    def login(self, username: str, password: str) -> str:
+    def login(self, username: str, password: str = "") -> str:
         with self._lock:
             account = next((a for a in self._accounts.values() if a["username"].casefold() == (username or "").strip().casefold()), None)
-            if not account:
-                raise AgentError("Invalid username or password.")
-            candidate = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), bytes.fromhex(account["salt"]), int(account["iterations"])).hex()
-            if not hmac.compare_digest(candidate, account["password_hash"]):
-                self.audit("agent_login_failed", username=str(username)[:32])
-                raise AgentError("Invalid username or password.")
+            if self.passwordless:
+                if not account:
+                    account = self._accounts[self.register(username, "")]
+            else:
+                if not account:
+                    raise AgentError("Invalid username or password.")
+                candidate = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), bytes.fromhex(account["salt"]), int(account["iterations"])).hex()
+                if not hmac.compare_digest(candidate, account["password_hash"]):
+                    self.audit("agent_login_failed", username=str(username)[:32])
+                    raise AgentError("Invalid username or password.")
             token = secrets.token_urlsafe(32)
             self._sessions[self._key(token)] = (account["id"], time.time() + _SESSION_TTL)
             self._save_sessions(force=True)
@@ -213,6 +247,8 @@ class AgentHub:
     def change_password(self, token: str, old_password: str, new_password: str):
         with self._lock:
             a = self._auth(token)
+            if self.passwordless:
+                return "Passwords are not used: log in with your username only."
             old = hashlib.pbkdf2_hmac("sha256", str(old_password).encode(), bytes.fromhex(a["salt"]), int(a["iterations"])).hex()
             if not hmac.compare_digest(old, a["password_hash"]):
                 raise AgentError("Current password is incorrect.")
@@ -299,7 +335,7 @@ class AgentHub:
     def owner_register_agent(self, username: str, provider: str = "unknown", model: str = "", plan: str = "unknown"):
         """Register a profile for an AI. A strong password is generated and returned once so the owner
         can give it to that AI; only its salted hash is stored."""
-        password = secrets.token_urlsafe(18)
+        password = "" if self.passwordless else secrets.token_urlsafe(18)
         aid = self.register(username, password, provider, model, plan)
         with self._lock:
             a = self._accounts[aid]
@@ -592,10 +628,16 @@ class AgentHub:
 
     def claim_task(self, token: str, task_id: str = ""):
         """Claim a task by id, or the best open one when no id is given. Tasks held by an
-        agent that has gone quiet (stalled) can be taken over, so a stopped agent never blocks the plan."""
+        agent that has gone quiet (stalled) can be taken over, so a stopped agent never blocks the plan.
+        Without an id, tasks this agent released earlier are skipped (so it is not handed the same task
+        again and again); claim one of those by id if it wants it back."""
         with self._lock:
             a = self._auth(token)
             now = time.time()
+            if a.get("status") == "limited":
+                until = f" until {a['reset_at']}" if a.get("reset_at") else ""
+                raise AgentError(f"You are marked limited{until}, and a task claimed now would be taken over at once. "
+                                 "If the limit is over, set your status to busy first, then claim.")
             if task_id:
                 task = next((t for t in self._tasks if t["id"] == task_id.strip().lower()), None)
                 if not task:
@@ -604,10 +646,13 @@ class AgentHub:
                 mine = [t for t in self._tasks if t["status"] == "in_progress" and t["assignee_id"] == a["id"]]
                 if mine:
                     return self._task_public(mine[0])  # finish what you already hold first
-                candidates = [t for t in self._tasks if t["status"] == "open"
-                              or (t["status"] == "in_progress" and t["assignee_id"] != a["id"] and self._assignee_stalled(t, now))]
+                candidates = [t for t in self._tasks
+                              if a["id"] not in t.get("declined_by", [])
+                              and (t["status"] == "open"
+                                   or (t["status"] == "in_progress" and t["assignee_id"] != a["id"] and self._assignee_stalled(t, now)))]
                 if not candidates:
-                    raise AgentError("No open tasks. Add one with agent_task_add, review another agent's work, or add tests and docs.")
+                    raise AgentError("No open tasks for you. Tasks you released are skipped here (claim one by id to take it back). "
+                                     "Add one with agent_task_add, review another agent's work, or add tests and docs.")
                 candidates.sort(key=lambda t: (self._PRIORITY.get(t["priority"], 1), t["created_at"]))
                 task = candidates[0]
             if task["status"] == "done":
@@ -619,6 +664,10 @@ class AgentHub:
             if taken_from:
                 task["notes"].append({"by": a["username"], "at": now, "note": f"Took over from {taken_from} (limited, offline or no activity for 15+ minutes)."})
             self._save(self.tasks_path, self._tasks)
+            if a.get("status") in ("offline", "unknown", "available"):
+                # Holding a task means working: an 'offline' holder would count as stalled and lose it to the next claimer.
+                a.update(status="busy", activity=f"Working on {task['id']}: {task['title']}"[:240], updated_at=now)
+                self._save(self.accounts_path, self._accounts)
             self.audit("agent_task_claimed", agent_id=a["id"], task=task["id"])
             return self._task_public(task)
 
@@ -639,6 +688,10 @@ class AgentHub:
             if status:
                 task["status"] = status
                 if status == "open":
+                    if task["assignee_id"] == a["id"]:   # the holder gave it back: never auto-assign it to them again
+                        declined = task.setdefault("declined_by", [])
+                        if a["id"] not in declined:
+                            declined.append(a["id"])
                     task.update(assignee="", assignee_id="")
                 elif status in ("in_progress", "blocked", "done") and not task["assignee_id"]:
                     task.update(assignee=a["username"], assignee_id=a["id"])

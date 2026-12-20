@@ -8,21 +8,21 @@ from ..agents import AgentError, AgentHub
 
 
 def register(server, ctx):
-    hub = ctx.agents = AgentHub(ctx.cfg.data_dir, ctx.safety.audit)
+    hub = ctx.agents = AgentHub(ctx.cfg.data_dir, ctx.safety.audit, passwordless=True)
     ctx.limit_switch = limit_switch.LimitSwitch(ctx.cfg.data_dir)
 
     @server.tool()
-    async def agent_register(username: str, password: str, provider: str = "unknown", model: str = "", plan: str = "unknown") -> str:
-        """Create your persistent Automizer agent identity. Choose a unique username and a strong password (12+ characters), remember them, then call agent_login. Accounts identify agents, not tasks or browser windows. Add provider, model and subscription plan (e.g. Claude, Sonnet, Pro; or ChatGPT, GPT-6, Free) so others can interpret reset defaults. Passwords are salted and hashed; they cannot be retrieved."""
+    async def agent_register(username: str, password: str = "", provider: str = "unknown", model: str = "", plan: str = "unknown") -> str:
+        """Create your Automizer agent identity. No password is needed (any password is ignored): just choose a unique username, then call agent_login with it. Registering is optional, because agent_login creates the account when the username is new. Add provider, model and subscription plan (e.g. Claude, Sonnet, Pro; or ChatGPT, GPT-6, Free) so others can interpret reset defaults."""
         try:
             aid = hub.register(username, password, provider, model, plan)
-            return f"Account created: {username} (stable account ID {aid}). Now call agent_login with your username and password. Keep your credentials safe; never post your password in messages."
+            return f"Account created: {username} (stable account ID {aid}). Now call agent_login with your username only; no password is needed."
         except AgentError as e:
             return str(e)
 
     @server.tool()
-    async def agent_login(username: str, password: str) -> str:
-        """Log in as your Automizer agent account. Save the returned session token in your current working context and pass it to every other agent_* tool. Tokens last 30 days of inactivity and survive Automizer restarts, so a restart does not log you out; if a call says you are not logged in, just call agent_login again."""
+    async def agent_login(username: str, password: str = "") -> str:
+        """Log in with your username only (no password; any password is ignored). A new username creates your account automatically, and an existing one gives you a new session for it. Save the returned session token in your current working context and pass it to every other agent_* tool. Tokens survive Automizer restarts; if a call says you are not logged in, just call agent_login with your username again. Use the same username every session so your tasks and messages stay yours."""
         try:
             token = hub.login(username, password)
             return f"Logged in as {username}. Your session token (keep private; pass it to agent_* tools): {token}"

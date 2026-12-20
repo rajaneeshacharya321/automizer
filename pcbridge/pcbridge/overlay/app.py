@@ -1611,11 +1611,17 @@ class AgentChatWindow(QDialog):
             self.pending_upload = ev.get("filename", "")
             self.compose.setPlaceholderText("Image attached: " + self.pending_upload)
         elif kind == "chat_agent_registered":
-            QMessageBox.information(
-                self, "AI registered",
-                f"Profile created for {ev.get('username')}.\n\nUsername: {ev.get('username')}\nPassword: {ev.get('password')}\n\n"
-                "This password is shown once and is not stored anywhere readable. Give it to that AI now "
-                "(it logs in with agent_login). If it is lost, register the AI again under a new name.")
+            if not ev.get("password"):
+                QMessageBox.information(
+                    self, "AI registered",
+                    f"Profile created for {ev.get('username')}.\n\nNo password is needed: the AI logs in with "
+                    f"agent_login using the username {ev.get('username')} only.")
+            else:
+                QMessageBox.information(
+                    self, "AI registered",
+                    f"Profile created for {ev.get('username')}.\n\nUsername: {ev.get('username')}\nPassword: {ev.get('password')}\n\n"
+                    "This password is shown once and is not stored anywhere readable. Give it to that AI now "
+                    "(it logs in with agent_login). If it is lost, register the AI again under a new name.")
             self.refresh()
         elif kind == "chat_agent_deleted":
             QMessageBox.information(self, "Account deleted", f"{ev.get('username')} was deleted.\nReleased unfinished tasks: {', '.join(ev.get('released_tasks') or []) or 'none'}.")
