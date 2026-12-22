@@ -166,9 +166,13 @@ class Workspace:
                 return str(p.relative_to(r.parent))     # 'Automizer\pcbridge\x.py': root name kept for clarity
         return str(p)
 
+    @staticmethod
+    def _is_link(p: Path) -> bool:
+        return os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p)
+
     def _link_ok(self, p: Path) -> bool:
         """True for an ordinary entry, or a link/junction whose target is inside a root and not private or secret."""
-        if not (os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p)):
+        if not self._is_link(p):
             return True
         try:
             real = p.resolve()
@@ -336,8 +340,10 @@ class Workspace:
         if any(d.is_relative_to(p) for d in self.private):
             raise Blocked("That folder holds pcbridge's own data.")
         count = 0
-        for dirpath, _, filenames in os.walk(p):
+        for dirpath, dirnames, filenames in os.walk(p):
             dp = Path(dirpath)
+            # The delete removes a link but not what it points to, so do not look behind links.
+            dirnames[:] = [d for d in dirnames if not self._is_link(dp / d)]
             dependency = any(part.lower() in self.skip_dirs for part in dp.relative_to(p.parent).parts)
             for f in filenames:
                 count += 1

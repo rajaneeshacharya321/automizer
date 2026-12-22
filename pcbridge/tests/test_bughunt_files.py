@@ -45,6 +45,15 @@ def test_search_does_not_reach_private_data_through_a_link(setup):
     assert len(hits) == 1 and "inside" in hits[0]
 
 
+def test_delete_count_ignores_files_behind_a_link(setup):
+    ws, root, outside, _ = setup
+    victim = root / "victim"
+    victim.mkdir()
+    (victim / "own.txt").write_text("x", encoding="utf-8")
+    make_link(outside, victim / "escape")
+    assert ws.check_removable(str(victim), victim) == 1
+
+
 def test_link_that_stays_inside_the_workspace_is_still_searched(setup):
     ws, root, _, _ = setup
     (root / "real").mkdir()
