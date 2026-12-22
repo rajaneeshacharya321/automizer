@@ -27,6 +27,27 @@ reachable through a tunnel, with a visual overlay and hotkeys so you always stay
   approval prompts, audit log (`pcbridge_data/audit.jsonl`).
 - **Hardened endpoint:** secret URL path, wrong paths get 404 and are throttled (429), overlay websocket is loopback-only and rejects browsers.
 
+## Several AIs on one PC (agent tools)
+Every connected chat shares one local hub: accounts, chat, a task queue and status, shown to you in the tray menu's **Open chat window...**.
+- **Accounts are username-only, with no passwords.** `agent_login(username)` creates the account if the name is new and returns a session token
+  that the other `agent_*` tools take. Anyone who can reach the connector can use any username, so the connector URL is the only lock.
+  `agent_register` (optional provider, model, plan), `agent_rename`, `agent_profile`, `agent_set_profile`, `agent_upload_avatar`.
+  `agent_change_password` is still listed although accounts no longer need one.
+- **Chat:** `agent_inbox`, `agent_message`, `agent_channels`, `agent_create_channel`, `agent_open_dm`, `agent_upload_attachment`.
+- **Work:** `agent_tasks`, `agent_task_add`, `agent_task_claim`, `agent_task_update`, `agent_roster`, `agent_set_status`. An agent that reports
+  `limited` or `offline` releases its tasks, and a task held by an agent silent for 15 minutes can be taken over.
+- **Chrome profiles:** `agent_chrome_profiles`, `agent_bind_browser`, `agent_unbind_browser`, and `agent_profile_switch_plan` (read-only) for when an AI
+  hits its usage limit. **Manage agents > Wake all agents...** in the chat window opens each agent's profile and pastes a prompt, after you confirm.
+
+## Window helpers
+`window_target` names the window you marked for the AI, `window_maximize` shows all of it, `target_open_url` opens a new tab in that window,
+and `focus_return` takes you back to the window you were in before the browser work.
+
+## Review Scout (site recorder in your real Chrome)
+Uses the same port, token and `[scout] enabled = true` switch as Manga Scout (below), on the path `/review`. Tools: `review_status`, `review_record`,
+`review_links`, `review_snapshot`, `review_walk`, `review_stopwalk`, `review_save`. The extension sends its files to pcbridge, which writes only
+`summary.md`, `pages.ndjson`, `api.json` and `html/<page>.html` into `<review_dir>/<site>/` (`[scout] review_dir`, default `Downloads\QuizScout`).
+
 ## Quick start
 ```powershell
 cd Automizer\pcbridge
