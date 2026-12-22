@@ -68,6 +68,9 @@ def register(server, ctx):
             if prof is None:
                 continue
             found = True
+            # the known profile wins over the parsed text: a profile name may hold brackets itself
+            known = [p["name"] for p in profiles if chrome_profiles.windows_in_profile([(w.handle, name)], p)]
+            prof = max(known, key=len, default=prof)
             lines.append(f"- window {w.handle}: {w.title} | profile: {prof or '(Chrome shows no profile name)'}")
         if not found:
             lines.append("- none")
