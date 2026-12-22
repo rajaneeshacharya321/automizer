@@ -26,8 +26,7 @@ def register(server, ctx):
         try:
             if not SITE_RE.fullmatch(d):
                 raise Blocked("Give a plain site name such as example.com.")
-            blocked = effective_blocked_hosts([*ctx.cfg.browser.blocked_hosts, *cfg.blocked_hosts, ctx.cfg.server.public_host])
-            if host_blocked("https://" + d, blocked):
+            if host_blocked("https://" + d, blocked_now()):
                 raise Blocked(f"{d} is off limits for the browser tools.")
             if not hub.connected:
                 raise Blocked("The Review Scout extension is not connected (see review_status).")
@@ -36,6 +35,9 @@ def register(server, ctx):
             ctx.bus.publish("blocked", tool=tool, reason=str(e))
             raise
         return d
+
+    def blocked_now() -> list[str]:
+        return effective_blocked_hosts([*ctx.cfg.browser.blocked_hosts, *cfg.blocked_hosts, ctx.cfg.server.public_host])
 
     def line(s: dict) -> str:
         return (f"{s.get('states', 0)} states, {s.get('routes', 0)} routes, {s.get('api', 0)} API endpoints, "
@@ -92,6 +94,13 @@ def register(server, ctx):
         links that could start, spend, delete or sign out are refused. Needs the user's approval in the overlay. Poll review_status."""
         d = check("review_walk", site)
         pages = [str(u)[:500] for u in (urls or [])][:40]
+        # The extension also walks subdomains of the site, and one of those can be off limits when the site is not.
+        off = [u for u in pages if host_blocked(u.strip().replace("\\", "/"), blocked_now())]   # Chrome reads \ as /
+        if off:
+            reason = "Off limits for the browser tools: " + ", ".join(off[:5])
+            ctx.safety.audit("blocked", tool="review_walk", reason=reason[:300], site=d[:100])
+            ctx.bus.publish("blocked", tool="review_walk", reason=reason)
+            raise Blocked(reason)
         summary = (f"Site: https://{d}/\nReview Scout opens {len(pages)} page(s) in a background tab of YOUR Chrome "
                    "(with your sign-ins):\n" + "\n".join(pages[:15]) + ("\n..." if len(pages) > 15 else ""))
         async with ctx.action("review_walk", detail={"site": d, "pages": len(pages)}, approval=summary, approval_scope=d):
