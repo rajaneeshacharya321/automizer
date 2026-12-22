@@ -41,6 +41,8 @@ class Safety:
     def panic(self, source="hotkey"):
         self._panic.set()
         self._allow_all.clear()                 # emergency stop also ends "Allow everything"
+        for fut in list(self._pending.values()):   # and cancels waiting approvals: a later "Approve" must not run them
+            self._resolve(fut, "panic")
         self.bus.publish("panic", source=source)
         self.audit("panic", source=source)
 
@@ -139,6 +141,8 @@ class Safety:
         if can_remember and self.always_approved(tool, scope):
             self.audit("approved_remembered", tool=tool, scope=scope)
             return
+        if self.panicked:                       # pressed between gate() and here
+            raise Blocked("Emergency stop is active.")
         if not self.bus.has_subscribers:
             raise Blocked(f"'{tool}' needs approval, but the overlay is not connected. Ask the user to start it.")
         if self.allow_all:
@@ -155,6 +159,8 @@ class Safety:
             raise Blocked("Approval timed out. The user did not respond.")
         finally:
             self._pending.pop(rid, None)
+        if choice == "panic" or self.panicked:
+            raise Blocked("Emergency stop pressed while waiting for approval.")
         if choice == "deny":
             raise Blocked("The user denied this action.")
         if choice == "always" and can_remember:
@@ -177,7 +183,15 @@ class Safety:
                 choice = "always_all"
             else:
                 choice = "always" if remember else "once"
-            fut.get_loop().call_soon_threadsafe(fut.set_result, choice)
+            self._resolve(fut, choice)
+
+    @staticmethod
+    def _resolve(fut: asyncio.Future, choice: str) -> None:
+        """Set an approval's answer from any thread. The first answer wins; a second one is ignored."""
+        def done():
+            if not fut.done():
+                fut.set_result(choice)
+        fut.get_loop().call_soon_threadsafe(done)
 
     # ---- audit log ------------------------------------------------------------
     def audit(self, event: str, **data):
