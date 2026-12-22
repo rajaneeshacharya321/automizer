@@ -48,13 +48,18 @@ def unpack(data: bytes, dest: Path) -> list[str]:
     for i in infos:
         name = i.filename.replace("\\", "/")
         parts = name.split("/")
-        if name.startswith("/") or ":" in parts[0] or any(p in ("..", "") for p in parts):
+        # ':' is a drive letter at the start and a hidden NTFS stream anywhere else.
+        if name.startswith("/") or ":" in name or any(p in ("..", "") for p in parts):
             raise PluginError(f"Refused an unsafe path inside the zip: {name[:80]}")
         target = (root / name).resolve()
         if root not in target.parents:
             raise PluginError(f"Refused an unsafe path inside the zip: {name[:80]}")
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(zf.read(i))
+        try:
+            content = zf.read(i)
+        except Exception as e:          # bad CRC, encrypted or unsupported entry
+            raise PluginError(f"Damaged zip entry {name[:80]}: {e}")
+        target.write_bytes(content)
         written.append(name)
     return written
 
@@ -71,10 +76,17 @@ def load_profile(site_dir: Path) -> dict:
 
 def base_url(profile: dict, domain: str) -> str:
     """https://host of the site as the recording saw it (a redirect to another host/scheme is honoured, but only to the same domain)."""
-    for e in (profile.get("pageUrlsByType") or {}).get("home") or []:
+    pages = profile.get("pageUrlsByType")
+    home = pages.get("home") if isinstance(pages, dict) else None
+    for e in home if isinstance(home, list) else []:
+        if not isinstance(e, dict):
+            continue
         for key in ("finalUrl", "url"):
-            u = urlsplit(str(e.get(key) or ""))
-            host = (u.hostname or "").removeprefix("www.")
+            try:
+                u = urlsplit(str(e.get(key) or ""))
+                host = (u.hostname or "").removeprefix("www.")
+            except ValueError:
+                continue
             if u.scheme in ("http", "https") and host == domain:
                 return f"{u.scheme}://{u.netloc}".rstrip("/")
     return f"https://{domain}"
