@@ -42,6 +42,8 @@ def load_chrome_profiles(local_state: Path | None = None) -> list[dict]:
         cache = json.loads(path.read_text(encoding="utf-8")).get("profile", {}).get("info_cache", {})
     except (OSError, ValueError, AttributeError):
         return []
+    if not isinstance(cache, dict):
+        return []
     rows = []
     for folder, info in cache.items():
         if not isinstance(info, dict):
@@ -66,7 +68,14 @@ def windows_in_profile(windows: list[tuple], profile: dict) -> list[int]:
     want = (profile.get("name") or "").strip().casefold()
     if not want:
         return []
-    return [h for h, name in windows if (profile_from_window_name(name) or "").casefold() == want]
+
+    def shows(name: str) -> bool:
+        match = _CHROME_NAME.search((name or "").strip())
+        full = ((match.group("profile") or "") if match else "").strip().casefold()
+        # the whole suffix, or the part in the closing brackets; a profile name may hold brackets itself
+        return full == want or full.endswith(f"({want})")
+
+    return [h for h, name in windows if shows(name)]
 
 
 def open_command(profile_dir: str, url: str = "") -> str:
