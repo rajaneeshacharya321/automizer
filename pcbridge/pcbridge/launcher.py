@@ -92,6 +92,7 @@ class ChildProcess:
             return
         self.error = ""
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._close_log()                # the last child may have exited by itself, leaving its log open
         self._log = open(self.log_path, "ab")
         self._log.write(f"\n--- starting {self.label} {self._banner(**opts)}---\n".encode())
         self._log.flush()
