@@ -91,7 +91,8 @@ class LimitSwitch:
 
     def _settings(self) -> dict:
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            # utf-8-sig: a hand edit can add a BOM, which must not drop the never-open list
+            data = json.loads(self.path.read_text(encoding="utf-8-sig"))
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}

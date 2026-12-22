@@ -115,7 +115,7 @@ def _ns(d: dict):
 def load(path: str | Path | None = None):
     data = {}
     if path and Path(path).exists():
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))   # Notepad / PowerShell 5 add a BOM
     cfg = _ns(_merge(DEFAULTS, data))
     cfg.data_dir = Path(cfg.data_dir)
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
