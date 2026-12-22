@@ -45,6 +45,9 @@ def parse(text: str) -> list[FileOp]:
         if head == "*** Add File" and path:
             body = []
             while i < len(rows) and not rows[i].startswith("*** "):
+                if _spacer(rows, i):
+                    i += 1
+                    continue
                 if not rows[i].startswith("+"):
                     raise PatchError(f"Add File {path}: every line must start with '+'.")
                 body.append(rows[i][1:] + "\n")
@@ -68,14 +71,23 @@ def parse(text: str) -> list[FileOp]:
     return ops
 
 
+def _spacer(rows: list[str], i: int) -> bool:
+    """A blank line that only separates two file sections. Before '*** End of File' it is a line of the hunk."""
+    if rows[i]:
+        return False
+    if i + 1 >= len(rows):
+        return True
+    return rows[i + 1].startswith("*** ") and rows[i + 1].strip() != "*** End of File"
+
+
 def _parse_hunks(rows: list[str], i: int, op: FileOp) -> int:
     hunk = None
     while i < len(rows):
         row = rows[i]
         if row.startswith("*** ") and row.strip() != "*** End of File":
             break
-        if not row and (i + 1 >= len(rows) or rows[i + 1].startswith("*** ")):
-            i += 1                                      # a blank spacer line between two file sections
+        if _spacer(rows, i):
+            i += 1
             continue
         if row.startswith("@@"):
             if hunk is None or hunk.lines:
