@@ -437,7 +437,7 @@ class AgentHub:
                 recipients = ["owner"] + [a["id"] for a in self._accounts.values() if a["id"] != sender["id"]]
             else:
                 raise AgentError("Unsupported chat type.")
-            if attachment and not (self.attachments_dir / attachment).is_file():
+            if attachment and not self._stored(attachment):
                 raise AgentError("Attachment not found.")
             msg = {"id": secrets.token_urlsafe(12), "from_id": sender["id"], "from": sender["username"],
                    "to_ids": recipients, "recipient": room["name"], "channel": room["id"],
@@ -454,6 +454,7 @@ class AgentHub:
             a = self._auth(token)
             limit = max(1, min(int(limit), 100))
             rows = [m for m in self._messages if a["id"] in m["to_ids"] and (not channel or m.get("channel") == channel) and (not unread_only or a["id"] not in m["read_by"])]
+            rows = rows[-limit:]  # only what is returned gets marked as delivered or read
             for m in rows:
                 if a["id"] not in m["delivered_to"]:
                     m["delivered_to"].append(a["id"])
@@ -463,7 +464,7 @@ class AgentHub:
                 self._save(self.messages_path, self._messages)
             return [{"id": m["id"], "from": m["from"], "from_account_id": m["from_id"], "recipient": m["recipient"],
                      "channel": m.get("channel", "general"), "message": m["body"], "attachment": m.get("attachment", ""),
-                     "timestamp": m["created_at"], "delivered": bool(m.get("delivered_to")), "read": a["id"] in m["read_by"]} for m in rows[-limit:]]
+                     "timestamp": m["created_at"], "delivered": bool(m.get("delivered_to")), "read": a["id"] in m["read_by"]} for m in rows]
 
     def channels(self, token: str):
         with self._lock:
@@ -501,7 +502,7 @@ class AgentHub:
     def set_profile(self, token: str, bio: str = "", avatar: str = ""):
         with self._lock:
             a = self._auth(token)
-            if avatar and not (self.attachments_dir / avatar).is_file():
+            if avatar and not self._stored(avatar):
                 raise AgentError("Avatar file is not present in the local attachment store.")
             a.update(bio=str(bio)[:500], avatar=str(avatar)[:120])
             self._save(self.accounts_path, self._accounts)
@@ -532,6 +533,8 @@ class AgentHub:
         body = (message or "").strip()
         if not body and not attachment:
             raise AgentError("Message cannot be empty.")
+        if attachment and not self._stored(attachment):
+            raise AgentError("Attachment not found.")
         with self._lock:
             room = next((c for c in self._channels if c["id"] == channel), None)
             if not room:
@@ -564,7 +567,7 @@ class AgentHub:
         with self._lock:
             a = next((x for x in self._accounts.values() if x["username"].casefold() == username.casefold()), None)
             if not a: raise AgentError("Agent not found.")
-            if avatar and not (self.attachments_dir / avatar).is_file(): raise AgentError("Avatar file not found.")
+            if avatar and not self._stored(avatar): raise AgentError("Avatar file not found.")
             a.update(bio=str(bio)[:500], avatar=str(avatar)[:120])
             self._save(self.accounts_path,self._accounts)
             return self._public(a)
@@ -657,7 +660,7 @@ class AgentHub:
                 task = candidates[0]
             if task["status"] == "done":
                 raise AgentError("That task is already done.")
-            if task["status"] == "in_progress" and task["assignee_id"] not in ("", a["id"]) and not self._assignee_stalled(task, now):
+            if task["status"] in ("in_progress", "blocked") and task["assignee_id"] not in ("", a["id"]) and not self._assignee_stalled(task, now):
                 raise AgentError(f"Task is being worked on by {task['assignee']}.")
             taken_from = task["assignee"] if task["assignee_id"] not in ("", a["id"]) else ""
             task.update(status="in_progress", assignee=a["username"], assignee_id=a["id"], updated_at=now)
@@ -683,7 +686,8 @@ class AgentHub:
             if task["assignee_id"] not in ("", a["id"]) and not self._assignee_stalled(task, time.time()):
                 raise AgentError(f"Only {task['assignee']} can update this task while they are active.")
             now = time.time()
-            if task["assignee_id"] not in ("", a["id"]) and status != "open":
+            # Only a real state change takes a quiet agent's task over: not a note, and never a finished task.
+            if task["assignee_id"] not in ("", a["id"]) and status not in ("", "open") and task["status"] != "done":
                 task.update(assignee=a["username"], assignee_id=a["id"])  # takeover of a stalled agent's task
             if status:
                 task["status"] = status
@@ -702,6 +706,11 @@ class AgentHub:
             self._save(self.tasks_path, self._tasks)
             self.audit("agent_task_updated", agent_id=a["id"], task=task["id"], status=task["status"])
             return self._task_public(task)
+
+    def _stored(self, name: str) -> bool:
+        """True only for a plain file name that is in the attachment store (never a path out of it)."""
+        name = str(name)
+        return not set(name) & set("/\\:") and (self.attachments_dir / name).is_file()
 
     def save_attachment(self, filename: str, data: bytes):
         if len(data) > 8 * 1024 * 1024: raise AgentError("Image exceeds 8 MB.")
