@@ -61,7 +61,7 @@ class VSCodeBridge:
                 continue                      # a window that closed without cleaning up
             finally:
                 conn.close()
-            if status != 200:
+            if status != 200 or not isinstance(data, dict):     # e.g. another server that reused a stale port
                 continue
             if not data.get("ok"):
                 raise Blocked(f"VS Code: {str(data.get('error'))[:300]}")
