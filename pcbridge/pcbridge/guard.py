@@ -41,10 +41,14 @@ class AuthGuard:
         now = time.monotonic()
         self._bad = [t for t in self._bad if now - t < 60]
         self._bad.append(now)
+        del self._bad[:-max(1000, self.max_bad + 1)]        # a flood must not grow this without limit
         flooded = len(self._bad) > self.max_bad
         if not flooded:
+            path = scope.get("path", "")
+            if self._secret and self._secret.decode() in path:   # right secret, wrong place: keep it out of the log
+                path = "(contains the secret)"
             self._audit("auth_bad_path", client=self._client(scope), method=scope.get("method", kind),
-                        path=scope.get("path", "")[:16])
+                        path=path[:16])
         elif now - self._flood_logged > 60:
             self._flood_logged = now
             self._audit("auth_flood", client=self._client(scope), per_minute=len(self._bad))
