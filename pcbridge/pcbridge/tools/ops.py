@@ -30,15 +30,16 @@ MAX_TIMEOUT_S = 600
 GRACE_S = 3                       # stop_process: time to exit on its own after its input is closed
 
 RISKY = re.compile(r"""(?ix)
-    (?:^|[\s;|&(`"'])
+    (?:^|[\s;|&({`"']|[\\/](?=[\w-]+\.exe\b))
     (?:rm|del|erase|rmdir|rd|ri|remove-item|format|diskpart|shutdown|restart-computer|stop-computer|
        taskkill|stop-process|kill|reg|regedit|sc|net|netsh|schtasks|icacls|takeown|cipher|sudo|runas|
        curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|invoke-expression|iex|bitsadmin|certutil|
-       set-executionpolicy|setx|move|mv|rename|ren|move-item|mi)(?:\s|$)
+       set-executionpolicy|setx|move|mv|rename|ren|move-item|mi)(?:\.exe)?(?:[\s;|&)}"'`]|$)
   | \b(?:pip3?|npm|pnpm|yarn|npx|choco|winget|scoop|cargo|go|uv|poetry|conda)\s+
         (?:install|i|add|uninstall|remove|update|upgrade|get)\b
   | -m\s+pip\b
-  | \bgit\s+(?:push|reset|clean|rebase|restore|remote|config|filter-branch|gc|reflog|stash\s+drop|branch\s+-d|checkout\s+--)
+  | \bgit(?:\.exe)?\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|-c\s+\S+|--[\w-]+(?:=\S+)?)\s+)*
+        (?:push|reset|clean|rebase|restore|remote|config|filter-branch|gc|reflog|stash\s+drop|branch\s+-d|checkout\s+--)
   | -enc(?:odedcommand)?\b
   | frombase64string
 """)
@@ -230,6 +231,7 @@ def register(server, ctx):
         return
     procs = ctx.processes = Processes()
     notes_file = Path(ctx.cfg.data_dir) / "project_context.json"
+    notes_lock = threading.Lock()       # several agents save notes at once
 
     def folder(path: str) -> Path:
         p = ws.resolve(path or str(ws.roots[0]), must_exist=True)
@@ -349,7 +351,8 @@ def register(server, ctx):
 
     def unstage_secrets(top: Path) -> list[str]:
         removed = []
-        for n in _git(ws, top, ["diff", "--cached", "--name-only"]).splitlines():
+        # -z: without it git quotes non-ASCII paths, and a quoted name no longer matches the secret patterns
+        for n in filter(None, _git(ws, top, ["diff", "--cached", "--name-only", "-z"]).split("\0")):
             parts = [x.lower() for x in n.split("/")]
             if ws.is_secret(Path(n)) or "pcbridge_data" in parts:
                 _git(ws, top, ["rm", "--cached", "-q", "--", n])
@@ -439,7 +442,9 @@ def register(server, ctx):
             raise Blocked("Bad branch name.")
         cwd = folder(path)
         async with ctx.action("git_checkout", detail={"path": ws.rel(cwd), "branch": branch}):
-            await ctx.sync(_git, ws, cwd, ["checkout", *(["-b"] if create else []), branch])
+            # The trailing "--" makes git read the name as a branch only: without it, a file name here would silently
+            # throw away that file's uncommitted changes.
+            await ctx.sync(_git, ws, cwd, ["checkout", *(["-b"] if create else []), branch, "--"])
         return f"now on {branch}"
 
     # ---- workspace info, project notes ------------------------------------------------
@@ -483,6 +488,10 @@ def register(server, ctx):
             raise Blocked("task_status must be pending, in_progress or done.")
         async with ctx.action("update_project_context"):
             def work():
+                with notes_lock:
+                    return save()
+
+            def save():
                 notes = load_notes()
                 changed = []
                 for k, v in fields.items():
@@ -497,7 +506,9 @@ def register(server, ctx):
                 hist = notes.get("history", [])
                 hist.append({"t": notes["lastUpdated"], "changed": changed})
                 notes["history"] = hist[-30:]
-                notes_file.write_text(json.dumps(notes, indent=2), encoding="utf-8")
+                tmp = notes_file.with_suffix(".tmp")        # a reader must never see a half-written file
+                tmp.write_text(json.dumps(notes, indent=2), encoding="utf-8")
+                tmp.replace(notes_file)
                 return changed
             changed = await ctx.sync(work)
         return f"saved: {', '.join(changed) or 'nothing changed'}"
