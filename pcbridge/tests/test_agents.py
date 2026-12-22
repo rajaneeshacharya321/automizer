@@ -280,6 +280,56 @@ def test_claim_with_empty_queue_says_what_to_do_next(tmp_path):
         hub.claim_task(alpha)
 
 
+def test_claiming_marks_an_offline_or_available_agent_busy_so_the_task_cannot_be_stolen(tmp_path):
+    import time
+    hub, alpha, beta = _two(tmp_path)
+    task = hub.add_task(alpha, "Fix the roster", "", "normal")
+    hub.set_status(alpha, "offline", "paused")                       # the pause rule leaves agents offline
+    claimed = hub.claim_task(alpha)
+    profile = hub.profile(alpha)
+    assert claimed["id"] == task["id"]
+    assert profile["status"] == "busy" and task["id"] in profile["activity"] and "Fix the roster" in profile["activity"]
+    with pytest.raises(AgentError, match="being worked on"):
+        hub.claim_task(beta, task["id"])                              # before this change an offline holder lost it at once
+    hub.set_status(beta, "available", "idle")                         # available becomes busy too
+    other = hub.add_task(beta, "Second task", "", "normal")
+    assert hub.claim_task(beta)["id"] == other["id"] and hub.profile(beta)["status"] == "busy"
+
+
+def test_a_limited_agent_cannot_claim_until_it_says_the_limit_is_over(tmp_path):
+    hub, alpha, _ = _two(tmp_path)
+    task = hub.add_task(alpha, "Docs pass", "", "normal")
+    hub.set_status(alpha, "limited", "blocked", reset_at="2026-12-20T19:15")
+    with pytest.raises(AgentError, match="marked limited until 2026-12-20T19:15"):
+        hub.claim_task(alpha)
+    assert hub.list_tasks(alpha, "open")[0]["id"] == task["id"]       # nothing was claimed
+    hub.set_status(alpha, "busy", "limit is over")
+    assert hub.claim_task(alpha)["id"] == task["id"]
+
+
+def test_auto_claim_skips_tasks_the_agent_released_but_an_id_claim_still_works(tmp_path):
+    hub, alpha, beta = _two(tmp_path)
+    wrong = hub.add_task(alpha, "Competitor research", "", "high")
+    right = hub.add_task(alpha, "Backend box 14", "", "normal")
+    assert hub.claim_task(alpha)["id"] == wrong["id"]                 # best open task by priority
+    hub.update_task(alpha, wrong["id"], "open", "not my area")        # released: remembered as declined
+    assert hub.claim_task(alpha)["id"] == right["id"]                 # not handed the same task again
+    assert hub.claim_task(beta)["id"] == wrong["id"]                  # another agent still gets it
+    hub.update_task(alpha, right["id"], "open", "")
+    with pytest.raises(AgentError, match="Tasks you released are skipped"):
+        hub.claim_task(alpha)                                         # only declined tasks left for alpha
+    assert hub.claim_task(alpha, right["id"])["id"] == right["id"]    # explicit claim takes it back
+
+
+def test_automatic_release_for_limit_or_offline_is_not_a_decline(tmp_path):
+    hub, alpha, _ = _two(tmp_path)
+    task = hub.add_task(alpha, "Port the picker", "", "normal")
+    hub.claim_task(alpha)
+    hub.set_status(alpha, "limited", "usage limit")                   # releases the task by itself
+    hub.set_status(alpha, "busy", "back")
+    assert hub.claim_task(alpha)["id"] == task["id"]                  # it never declined, so auto-claim returns it
+
+
 from conftest import call  # noqa: E402
 from test_workspace import text, ws_env  # noqa: E402,F401  (fixture reused)
 
