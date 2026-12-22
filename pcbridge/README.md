@@ -95,7 +95,7 @@ project notes; and code intelligence (active editor, problems, symbols, definiti
 | `read_file`, `write_file` / `create_file`, `edit_file`, `apply_patch`, `undo_edit` | `fs_read`, `fs_write`, `fs_edit`, `fs_patch`, `fs_undo` |
 | `delete_file`, `create_directory`, `delete_directory` | `fs_delete`, `fs_mkdir`, `fs_rmdir` |
 | `glob_files`, `search_file` | `fs_list`, `fs_search` |
-| `git_status`, `git_diff` (also staged), `git_log`, `git_show`, `git_branch` | same names (`git_diff` has `staged=true`); on top: `git_init`, `git_add`, `git_commit`, `git_checkout` |
+| `git_status`, `git_diff` (also staged), `git_log`, `git_show`, `git_branch` | same names (`git_diff` has `staged=true`); on top: `git_init`, `git_add`, `git_commit` (`paths=[...]` commits only those files and leaves other staged work alone), `git_checkout` |
 | `run_command`, `run_tests` | same names (`run_command` and `start_process` take `shell`: powershell (default), pwsh, cmd, bash or sh, by name or full path; any other shell is refused). `run_tests` auto-detects pytest, npm/pnpm/yarn/bun, cargo, go, Maven or Gradle, or runs your own `command` (PowerShell) under the same rules as `run_command`; `cwd` and `path` both name the folder. Two renames: `timeout_ms` is `timeout_s`, `test` is `script` |
 | `start_process`, `read_process_output`, `read_terminal`, `send_process_input`, `stop_process`, `list_processes`, `list_local_servers` | same names |
 | `http_request` | `http_request` (this PC only) |

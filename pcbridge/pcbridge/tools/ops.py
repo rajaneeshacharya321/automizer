@@ -390,19 +390,34 @@ def register(server, ctx):
         return f"{status or '(nothing to stage)'}{extra}"
 
     @server.tool()
-    async def git_commit(message: str, add_all: bool = False, path: str = "") -> str:
-        """Commit the staged changes (add_all=true stages everything first, minus secrets). Never pushes."""
+    async def git_commit(message: str, add_all: bool = False, path: str = "", paths: list[str] | None = None) -> str:
+        """Commit the staged changes (add_all=true stages everything first, minus secrets). Never pushes.
+        paths: commit only these files or folders (new and deleted files included, relative to path), leaving whatever
+        else is staged alone. Use it when other agents work in the same repository."""
         if not message.strip():
             raise Blocked("A commit message is required.")
         cwd = folder(path)
+        targets = [f":(literal){ws.resolve(str(cwd / p)).as_posix()}" for p in paths or []]
         async with ctx.action("git_commit", detail={"path": ws.rel(cwd), "message": message[:120]}):
             def work():
                 top = toplevel(path)
-                if add_all:
-                    _git(ws, top, ["add", "-A", "--", ".", *_excludes(ws)])
-                removed = unstage_secrets(top)
-                if not _git(ws, top, ["diff", "--cached", "--name-only"]).strip():
-                    return "nothing to commit (no staged changes)", removed
+                only, removed = [], []
+                if targets:
+                    _git(ws, top, ["add", "-A", "--", *targets, *_excludes(ws)])
+                    names = _git(ws, top, ["diff", "--cached", "--name-only", "--no-renames", "-z", "--", *targets])
+                    files = [n for n in names.split("\0") if n and not ws.is_secret(Path(n))
+                             and "pcbridge_data" not in n.lower().split("/")]
+                    if not files:
+                        return "nothing to commit (no changes in those paths)", removed
+                    if len(files) > 200:
+                        raise Blocked(f"{len(files)} files: too many for paths. Commit a smaller folder at a time.")
+                    only = ["--", *[f":(literal){n}" for n in files]]
+                else:
+                    if add_all:
+                        _git(ws, top, ["add", "-A", "--", ".", *_excludes(ws)])
+                    removed = unstage_secrets(top)
+                    if not _git(ws, top, ["diff", "--cached", "--name-only"]).strip():
+                        return "nothing to commit (no staged changes)", removed
                 ident = []
                 for key in ("user.name", "user.email"):
                     try:
@@ -411,7 +426,7 @@ def register(server, ctx):
                         has = ""
                     if not has:
                         ident += ["-c", f"{key}={'pcbridge' if key == 'user.name' else 'pcbridge@localhost'}"]
-                _git(ws, top, [*ident, "commit", "-q", "-m", message])
+                _git(ws, top, [*ident, "commit", "-q", "-m", message, *only])
                 return _git(ws, top, ["log", "-1", "--pretty=format:committed %h %s"]), removed
             result, removed = await ctx.sync(work)
         extra = f"\n(unstaged secret files: {', '.join(removed)})" if removed else ""

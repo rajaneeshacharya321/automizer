@@ -139,6 +139,27 @@ async def test_git_init_add_commit_never_stages_secrets(ws_env):
 
 
 @pytest.mark.asyncio
+async def test_git_commit_paths_leaves_other_staged_files_alone(ws_env):
+    root, _, server, _ = ws_env
+    await call(server, "git_init")
+    (root / "gone.txt").write_text("g", encoding="utf-8")
+    await call(server, "git_commit", message="base", add_all=True)
+    (root / "theirs.txt").write_text("t", encoding="utf-8")
+    await call(server, "git_add", paths=["theirs.txt"])                 # another agent's staged work
+    (root / "app").mkdir()
+    (root / "app" / "[slug].txt").write_text("s", encoding="utf-8")     # brackets are not a glob here
+    (root / "app" / ".env").write_text("TOKEN=abc\n", encoding="utf-8")
+    (root / "gone.txt").unlink()
+    res = text(await call(server, "git_commit", message="mine", paths=["app", "gone.txt"]))
+    assert "committed" in res
+    files = tracked(root)
+    assert "app/[slug].txt" in files and "gone.txt" not in files
+    assert "theirs.txt" in files and "app/.env" not in files            # still in the index...
+    assert "A  theirs.txt" in text(await call(server, "git_status"))    # ...but not committed
+    assert "nothing to commit" in text(await call(server, "git_commit", message="again", paths=["app"]))
+
+
+@pytest.mark.asyncio
 async def test_git_add_specific_path_then_checkout_branch(ws_env):
     root, _, server, _ = ws_env
     await call(server, "git_init")
