@@ -114,6 +114,17 @@ def register(server, ctx):
         p = ws.resolve(path or str(ws.roots[0]), must_exist=True)
         return p if p.is_dir() else p.parent
 
+    def history_target(path: str):
+        """(path, folder to run git in, pathspec) for git_diff and git_log. The file may be deleted: that is exactly when
+        its diff or history is wanted, so only a folder above it has to exist."""
+        p = ws.resolve(path or str(ws.roots[0]))
+        if p.is_dir():
+            return p, p, ["."]
+        cwd = p.parent
+        while not cwd.is_dir():
+            cwd = cwd.parent
+        return p, cwd, [p.relative_to(cwd).as_posix()]
+
     @server.tool()
     async def git_status(path: str = "") -> str:
         """Branch and changed files of the git repository at/above path (read-only)."""
@@ -135,12 +146,12 @@ def register(server, ctx):
     @server.tool()
     async def git_diff(path: str = "", staged: bool = False, context_lines: int = 3) -> str:
         """Diff of working changes (or staged ones) for a folder or one file. Secret files are left out."""
-        p = ws.resolve(path or str(ws.roots[0]), must_exist=True)
-        cwd = p if p.is_dir() else p.parent
-        spec = [p.name] if p.is_file() else ["."]
+        p, cwd, spec = history_target(path)
         args = ["diff", f"-U{max(0, min(int(context_lines), 20))}"] + (["--staged"] if staged else [])
         async with ctx.action("git_diff", detail={"path": ws.rel(p)}):
             out = await ctx.sync(_git, ws, cwd, [*args, "--", *spec, *_excludes(ws)])
+        if not out and not p.exists():
+            raise Blocked(f"'{path}' does not exist and has no changes.")
         return out or "(no changes)"
 
     @server.tool()
@@ -167,14 +178,15 @@ def register(server, ctx):
     @server.tool()
     async def git_log(path: str = "", max_count: int = 15) -> str:
         """Recent commits (one line each) for the repository, or for one file/folder."""
-        p = ws.resolve(path or str(ws.roots[0]), must_exist=True)
-        cwd = p if p.is_dir() else p.parent
+        p, cwd, spec = history_target(path)
         # the repository root: whole history (a pathspec would drop merges); a folder inside it: only its commits
-        spec = [p.name] if p != cwd else [] if (p / ".git").exists() else ["."]
+        spec = [] if (p / ".git").exists() else spec
         n = max(1, min(int(max_count), 100))
         async with ctx.action("git_log", detail={"path": ws.rel(p)}):
             out = await ctx.sync(_git, ws, cwd, ["log", f"-{n}", "--date=short", "--pretty=format:%h %ad %an  %s",
                                                  "--", *spec])
+        if not out and not p.exists():
+            raise Blocked(f"'{path}' does not exist and has no history.")
         return out or "(no commits)"
 
     @server.tool()

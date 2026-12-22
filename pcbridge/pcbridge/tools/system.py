@@ -103,7 +103,9 @@ def local_target(url: str, blocked_ports: set[int]) -> tuple[str, str, int, str]
     port = port or (443 if u.scheme == "https" else 80)
     if port in blocked_ports:
         raise Blocked(f"Port {port} belongs to pcbridge or the tunnel and is off limits.")
-    return u.scheme, host, port, (u.path or "/") + (f"?{u.query}" if u.query else "")
+    target = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    # http.client refuses spaces and non-ASCII letters: encode them as a browser would, leaving existing %xx alone
+    return u.scheme, host, port, urllib.parse.quote(target, safe="!#$%&'()*+,/:;=?@[]~")
 
 
 def fetch(scheme, host, port, method, target, body, headers, timeout) -> str:

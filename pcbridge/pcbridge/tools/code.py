@@ -58,7 +58,7 @@ def simple_symbols(path: Path, text: str) -> list[str]:
                     walk(ch, depth + 1)
         walk(tree, 0)
     else:
-        rx = re.compile(r"^\s*(?:export\s+)?(?:async\s+)?(function|class|def|fn|func)\s+(\w+)")
+        rx = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(function|class|def|fn|func)\b\s*\*?\s*(\w+)")
         for n, line in enumerate(text.splitlines(), 1):
             m = rx.match(line)
             if m:
