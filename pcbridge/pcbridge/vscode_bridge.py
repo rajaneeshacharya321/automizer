@@ -39,12 +39,16 @@ class VSCodeBridge:
             try:
                 d = json.loads(f.read_text(encoding="utf-8"))
                 d["port"], d["token"] = int(d["port"]), str(d["token"])
+                # One damaged file must not break every VS Code tool, and text is not a list of folders.
+                if not 0 < d["port"] < 65536 or not isinstance(d["folders"], list):
+                    continue
                 d["folders"] = [Path(x).resolve() for x in d["folders"]]
-            except (OSError, ValueError, KeyError, TypeError):
+                d["lastFocused"] = float(d.get("lastFocused") or 0)
+            except (OSError, ValueError, KeyError, TypeError, OverflowError):
                 continue
             if any(_overlaps(a, r) for a in d["folders"] for r in self.roots):
                 found.append(d)
-        return sorted(found, key=lambda d: d.get("lastFocused", 0), reverse=True)
+        return sorted(found, key=lambda d: d["lastFocused"], reverse=True)
 
     def call(self, method: str, params: dict | None = None, path: Path | None = None, timeout: float = 20):
         windows = self.windows()
