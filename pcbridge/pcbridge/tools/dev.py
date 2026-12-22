@@ -169,7 +169,8 @@ def register(server, ctx):
         """Recent commits (one line each) for the repository, or for one file/folder."""
         p = ws.resolve(path or str(ws.roots[0]), must_exist=True)
         cwd = p if p.is_dir() else p.parent
-        spec = [] if p == cwd else [p.name]
+        # the repository root: whole history (a pathspec would drop merges); a folder inside it: only its commits
+        spec = [p.name] if p != cwd else [] if (p / ".git").exists() else ["."]
         n = max(1, min(int(max_count), 100))
         async with ctx.action("git_log", detail={"path": ws.rel(p)}):
             out = await ctx.sync(_git, ws, cwd, ["log", f"-{n}", "--date=short", "--pretty=format:%h %ad %an  %s",
