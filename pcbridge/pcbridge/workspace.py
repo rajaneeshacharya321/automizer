@@ -166,6 +166,18 @@ class Workspace:
                 return str(p.relative_to(r.parent))     # 'Automizer\pcbridge\x.py': root name kept for clarity
         return str(p)
 
+    def _link_ok(self, p: Path) -> bool:
+        """True for an ordinary entry, or a link/junction whose target is inside a root and not private or secret."""
+        if not (os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p)):
+            return True
+        try:
+            real = p.resolve()
+        except (OSError, RuntimeError):
+            return False
+        return (any(real == r or real.is_relative_to(r) for r in self.roots)
+                and not any(real == d or real.is_relative_to(d) for d in self.private)
+                and not self.is_secret(real))
+
     def walk(self, base: Path, pattern: str = "*", limit: int = 200) -> list[Path]:
         """Files under base matching a glob, skipping skip_dirs, newest first. A pattern without '/' ('*.py') matches
         file names at any depth; one with '/' ('src/*', 'src/**/*.{ts,tsx}') matches the path below base."""
@@ -173,14 +185,15 @@ class Workspace:
         rx, by_name = glob_regex(pat), "/" not in pat
         out: list[Path] = []
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d.lower() not in self.skip_dirs]
             dp = Path(dirpath)
+            # os.walk follows Windows junctions, so a link must not lead anywhere resolve() would refuse.
+            dirnames[:] = [d for d in dirnames if d.lower() not in self.skip_dirs and self._link_ok(dp / d)]
             if any(dp == d or dp.is_relative_to(d) for d in self.private):
                 dirnames[:] = []
                 continue
             for f in filenames:
                 fp = dp / f
-                if self.is_secret(fp):
+                if self.is_secret(fp) or not self._link_ok(fp):
                     continue
                 if rx.match(f if by_name else fp.relative_to(base).as_posix()):
                     out.append(fp)
