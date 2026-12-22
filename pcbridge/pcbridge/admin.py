@@ -116,6 +116,8 @@ def format_audit(line: str) -> str:
         d = json.loads(line)
     except ValueError:
         return line.strip()
+    if not isinstance(d, dict):          # a damaged line can still be valid JSON
+        return line.strip()
     t = str(d.pop("t", ""))[11:]
     event, tool = d.pop("event", "?"), d.pop("tool", "")
     rest = " ".join(f"{k}={v}" for k, v in d.items())
@@ -124,7 +126,7 @@ def format_audit(line: str) -> str:
 
 def read_audit(path: Path, n: int = 200) -> list[str]:
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()[-n:]
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()[-n:] if n > 0 else []
     except OSError:
         return []
     return [format_audit(x) for x in lines if x.strip()]
