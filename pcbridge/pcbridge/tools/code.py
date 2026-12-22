@@ -24,7 +24,7 @@ def syntax_check(ws, base: Path) -> tuple[list[str], int]:
     problems, checked = [], 0
     for f in files:
         try:
-            text = ws.read_text(f)
+            text = ws.read_text(f).removeprefix("\ufeff")     # PowerShell 5 writes a BOM; it is not a syntax error
             if f.suffix == ".py":
                 compile(text, str(f), "exec")
             elif f.suffix == ".json":
@@ -46,7 +46,7 @@ def simple_symbols(path: Path, text: str) -> list[str]:
     rows: list[str] = []
     if path.suffix == ".py":
         try:
-            tree = ast.parse(text)
+            tree = ast.parse(text.removeprefix("\ufeff"))
         except SyntaxError as e:
             raise Blocked(f"Cannot parse: line {e.lineno}: {e.msg}")
 
