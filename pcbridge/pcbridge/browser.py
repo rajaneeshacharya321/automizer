@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import re
-from urllib.parse import urlsplit
+import unicodedata
+from urllib.parse import unquote, urlsplit
 
 from .safety import Blocked
 
@@ -25,9 +26,17 @@ def effective_blocked_hosts(configured) -> list[str]:
     return out
 
 
+def url_host(url: str) -> str:
+    """The host as Chrome would read it: \\ ends the host like /, %2E and full-width or ideographic dots are dots,
+    and invisible format characters are dropped."""
+    host = unquote(urlsplit(url.replace("\\", "/")).hostname or "")
+    host = unicodedata.normalize("NFKC", host).replace("\u3002", ".")
+    return "".join(c for c in host if unicodedata.category(c) != "Cf").lower().rstrip(".")
+
+
 def host_blocked(url: str, blocked_hosts) -> bool:
     """True if the URL's host is, or is a subdomain of, any blocked host."""
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    host = url_host(url)
     return any(host == b.lower() or host.endswith("." + b.lower()) for b in blocked_hosts if b)
 
 
