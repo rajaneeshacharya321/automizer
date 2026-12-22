@@ -245,3 +245,10 @@ The owner's rule: once an agent starts working in this workflow it never stops u
 - Scout batch: #29 mangamaniacs PASS, #30 toonizy PASS. The first 30 sites of the list (the 'ok' group) are now done. Next: #31 arenascan.com (the 'unknown'/'empty'/'broken' groups follow). Nothing committed.
 
 - Quick maintenance helper added 2026-12-19: `pcbridge-control.cmd` opens `scripts/pcbridge-control.ps1` menu (status/start/restart/stop/test/logs); `restart` restarts the overlay and child server, while tray **Restart server** remains the server-only action. Startup repair 2026-12-19: `overlay/app.py` was missing the `QMenu` import used during tray-menu construction; this caused the exact `NameError` in `pcbridge_data/launcher_crash.log` and prevented startup. Added the import. Full suite: 260 passed. Relaunched `pcbridge.pyw`; `pcbridge-control.cmd status` now correctly reports the overlay running and port 8766 listening. The helper's process matcher was corrected to match the project interpreter plus `pcbridge.pyw` rather than requiring an exact absolute script path. The GUI process is up; visual tray/chat interaction and tunnel reachability have not yet been confirmed. Do not commit/push; preserve all existing unrelated changes.
+
+## 22 Dec 2026 (Rajaneesh-5)
+- Agents log in by username only (7a89c34); old password accounts were wiped once, with a backup. `agent_change_password` is still registered and only answers that passwords are not used.
+- `git_commit(paths=[...])` commits just those files and leaves other staged work alone (b861aba). Agents sharing a repo should use it. The server must be restarted to load it.
+- README now covers the agent tools, window helpers and Review Scout (943cd05).
+- Full suite before b861aba: 353 passed. After it, ops, parity and dev tests: 48 passed. Nothing pushed.
+- Untracked and left for the owner to decide: `PLAN_ui_and_accounts.md`, `chat_review.png`, `ui_preview/`, and the preview and wake scripts in `scripts/`.
