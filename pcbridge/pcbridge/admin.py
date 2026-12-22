@@ -49,7 +49,8 @@ def set_public_host(text: str, host: str) -> str:
 
 
 def set_tunnel_command(text: str, command: list[str]) -> str:
-    text = re.sub(r'(?ms)^\[tunnel\]\n.*?(?=^\[|\Z)', "", text).rstrip("\n") + "\n"
+    # The header may carry a comment or trailing spaces: missing it would write a second [tunnel], which is invalid TOML.
+    text = re.sub(r'(?ms)^[ \t]*\[tunnel\][ \t]*(?:#[^\n]*)?$.*?(?=^\[|\Z)', "", text).rstrip("\n") + "\n"
     if not command:
         return text
     arr = "[" + ", ".join(_toml_str(c) for c in command) + "]"
