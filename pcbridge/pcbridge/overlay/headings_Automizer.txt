@@ -4,7 +4,7 @@ T-003 Stop two automatic jobs from typing or clicking at once
 T-004 Make popup closing and auto Continue safe
 T-005 Add on/off switches and "teach a popup" on the PC
 T-006 Type commands like /wake in the Automizer chat
-T-007 Send one message to all agents using chats already open
+T-007 Wake agents in new chats and skip busy ones
 T-008 List which chats are working or waiting, without screenshots
 T-009 Write down how waking works
 T-010 Test everything and say what is still untried

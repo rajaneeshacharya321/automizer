@@ -1,5 +1,5 @@
 # BACKLOG: every task, with "done when"
-Updated: 2026-12-27 by Levi (Automizer added to the Projects page)
+Updated: 2026-12-27 by claude (statuses matched to commits and release phone-83)
 Status: todo, doing, blocked, review, done. Size: S under 5 tool calls, M under 15, L bigger (split it before starting). "Needs" = other tasks or the user.
 IDs are never reused. Add new tasks at the end of their part. Short headings for the Projects page: pcbridge/pcbridge/overlay/headings_Automizer.txt.
 
@@ -28,17 +28,17 @@ IDs are never reused. Add new tasks at the end of their part. Short headings for
 | ID | Status | Task | Size | Needs | Done when |
 |---|---|---|---|---|---|
 | T-014 | doing | Try the newer phone app on the real phone: home screen, projects list, auto-click | S | the user | the owner has tried it and faults are written down |
-| T-015 | doing | Manage projects from the phone: tick steps, set status, add a task (written, not committed) | M | T-014 | works on the real phone and is committed |
+| T-015 | review | Manage projects from the phone: tick steps, set status, add a task (committed; not tried on the real phone) | M | T-014 | works on the real phone and is committed |
 | T-016 | todo | Rest of the phone timeline: far-away access, start from either device, sync, macros | L | the user | each step in phone-app/PLAN.md is ticked |
 | T-021 | done | Phone app: PC server API (server.py, project_edit.py) | M | - | every endpoint answers and project edits are tested |
-| T-022 | todo | Phone app: Kotlin Gradle project and signed offline build | M | - | build.ps1 produces a signed APK |
-| T-023 | todo | Phone app: pair screen, pinned HTTPS, bottom navigation, back behaviour | M | T-022 | back returns to the previous screen; old pairing is kept |
-| T-024 | todo | Phone app: home screen like the PC | S | T-023 | status, switches, quick actions, agents and projects show |
-| T-025 | todo | Phone app: agents, task queue, chat, wake and message all | M | T-023 | works against the running server |
-| T-026 | todo | Phone app: PC screen section with zoom, tap, keys and teach a popup | M | T-023 | tap clicks where touched |
-| T-027 | todo | Phone app: settings and self-update | S | T-023 | update check and settings work |
+| T-022 | done | Phone app: Kotlin Gradle project and signed offline build | M | - | build.ps1 produces a signed APK |
+| T-023 | review | Phone app: pair screen, pinned HTTPS, bottom navigation, back behaviour | M | T-022 | back returns to the previous screen; old pairing is kept |
+| T-024 | review | Phone app: home screen like the PC | S | T-023 | status, switches, quick actions, agents and projects show |
+| T-025 | review | Phone app: agents, task queue, chat, wake and message all | M | T-023 | works against the running server |
+| T-026 | review | Phone app: PC screen section with zoom, tap, keys and teach a popup | M | T-023 | tap clicks where touched |
+| T-027 | review | Phone app: settings and self-update | S | T-023 | update check and settings work |
 | T-028 | todo | Phone app: test on the emulator and fix faults | M | T-024, T-015, T-025, T-026, T-027 | each screen opened on the emulator without a crash |
-| T-029 | todo | Phone app: start server, commit phone-app, publish release, docs | S | T-028 | the phone can update itself to the new app |
+| T-029 | review | Phone app: start server, commit phone-app, publish release, docs | S | T-028 | the phone can update itself to the new app |
 
 ## Checks and bug hunts (queue t16, t124, t137, t150)
 | ID | Status | Task | Size | Needs | Done when |
