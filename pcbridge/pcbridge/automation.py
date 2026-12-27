@@ -25,6 +25,7 @@ HOME = Path.home() / ".automizer"
 MODES_FILE = HOME / "modes.json"
 POPUPS = HOME / "popups"
 LOG_FILE = HOME / "automation.log"
+HOLD_FILE = HOME / "watcher.hold"      # there while the owner has paused or panicked; every watcher process obeys it
 
 AI_PAGES = ("claude.ai/", "chatgpt.com/", "gemini.google.com/")
 CHAT_PAGES = ("claude.ai/chat/", "chatgpt.com/c/", "gemini.google.com/app/")
@@ -58,6 +59,18 @@ BANNER_TEXTS = 150                             # the last texts on a page: the m
 
 DEFAULTS = {"continue": False, "popups": False, "nudge": False, "nudge_minutes": 3, "nudge_max": 3,
             "nudge_text": "continue"}
+DEFAULTS["extra_enter"] = False    # v56 fallback, off: a third Enter when the text is still sitting in the box
+
+
+def set_hold(on: bool) -> None:
+    try:
+        if on:
+            HOME.mkdir(parents=True, exist_ok=True)
+            HOLD_FILE.touch()
+        else:
+            HOLD_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def load_modes() -> dict:
@@ -461,11 +474,13 @@ class Watcher:
     def tick(self, modes: dict) -> None:
         for hwnd in self.windows():
             for doc, url in self.chrome.documents(hwnd):
+                if HOLD_FILE.exists():
+                    return
                 try:
                     self.page(hwnd, doc, url, modes)
                 except Exception as exc:
                     note(f"could not check a page: {type(exc).__name__}")
-        if modes["popups"]:
+        if modes["popups"] and not HOLD_FILE.exists():
             self.pictures()
 
     def page(self, hwnd, doc, url, modes) -> None:
@@ -573,7 +588,7 @@ def watch_forever(interval: float = 4.0) -> None:
     while True:
         time.sleep(interval)
         modes = load_modes()
-        if not (modes["continue"] or modes["popups"] or modes["nudge"]):
+        if HOLD_FILE.exists() or not (modes["continue"] or modes["popups"] or modes["nudge"]):
             continue                              # costs nothing while everything is off
         lock = lock or _leader_lock()
         if lock is None:

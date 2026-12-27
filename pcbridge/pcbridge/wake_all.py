@@ -105,15 +105,20 @@ def _send_checked(ops, hwnd, box, text):
         yield 2.0                                # the page was not ready for typing yet
     else:
         return "the text did not reach the chat box after 3 tries"
-    for _ in range(2):
+    from .automation import load_modes
+    for _ in range(3 if load_modes()["extra_enter"] else 2):
         if ops.foreground_window() != hwnd:
             return "pasted, but focus moved before Enter; press Enter in its window yourself"
         ops.enter()
+        unread = False
         for _ in range(8):
             yield 1.0
             now = ops.composer(hwnd)
-            if now is None or (mark not in _squash(ops.box_text(now)) and not ops.send_ready(hwnd)):
+            unread = now is None
+            if not unread and mark not in _squash(ops.box_text(now)) and not ops.send_ready(hwnd):
                 return "started"
+        if unread:                               # never guess, and never send again blind
+            return "not sure it was sent: the page could not be read after Enter; check its window before waking again"
     return "pasted, but it did not send; press Send in its window"
 
 

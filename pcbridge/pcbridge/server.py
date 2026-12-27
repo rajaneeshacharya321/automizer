@@ -303,6 +303,15 @@ async def serve(cfg, dry_run=False):
     side = uvicorn.Server(uvicorn.Config(overlay_app(ctx), host="127.0.0.1", port=cfg.server.overlay_port,
                                          log_level="warning"))
     servers = [main.serve(), side.serve()]
+    if sys.platform == "win32" and not dry_run:    # WAKE-5: the watcher also runs here and obeys pause and panic
+        from . import automation
+        automation.start_watcher()
+
+        async def mirror_pause():
+            while True:
+                automation.set_hold(ctx.safety.paused or ctx.safety.panicked)
+                await asyncio.sleep(1)
+        servers.append(mirror_pause())
     hub = getattr(ctx, "scout", None)
     if hub is not None:                            # Manga Scout extension link: loopback only, its own port
         from .scout import scout_app
