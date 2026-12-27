@@ -18,4 +18,4 @@ if ($LASTEXITCODE) { throw "build failed" }
 $ErrorActionPreference = "Stop"
 New-Item build -ItemType Directory -Force | Out-Null
 Copy-Item app\build\outputs\apk\release\app-release.apk build\automizer.apk -Force
-"built build\automizer.apk, version code $(git rev-list --count HEAD), $([math]::Round((Get-Item build\automizer.apk).Length / 1MB, 1)) MB"
+"built build\automizer.apk, version code $((Get-Content app\build\outputs\apk\release\output-metadata.json -Raw | ConvertFrom-Json).elements[0].versionCode) (tag the release phone-<this>), $([math]::Round((Get-Item build\automizer.apk).Length / 1MB, 1)) MB"
