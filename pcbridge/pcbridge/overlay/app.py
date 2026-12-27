@@ -26,7 +26,7 @@ import websockets
 from PySide6.QtCore import QDir, QLockFile, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPainterPath, QPen, QPixmap)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (QTabWidget, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                 QFrame, QPushButton, QScrollArea, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
                                 QTabWidget, QSlider, QColorDialog, QGroupBox, QGridLayout)
@@ -125,35 +125,35 @@ PRESET_DESCRIPTIONS = {
 }
 
 CHAT_QSS = """
-QDialog { background: #0f1626; color: #e6e8ee; font-family: "Segoe UI", sans-serif; font-size: 13px; }
-QLabel { color: #93a0ba; font-size: 12px; font-weight: 600; padding-top: 8px; }
-QListWidget, QTextBrowser, QComboBox { background: #17213a; border: 1px solid #26324d; border-radius: 10px; padding: 6px; color: #e6e8ee; }
-QListWidget::item { padding: 8px; border-radius: 8px; margin: 2px 0; }
-QListWidget::item:hover { background: #202c49; }
-QListWidget::item:selected { background: #2457d6; color: #ffffff; }
+QDialog { background: #ffffff; color: #111a2b; font-family: "Segoe UI"; font-size: 13px; }
+QLabel { color: #5b6780; font-size: 12px; }
+QLabel#count { color: #111a2b; font-size: 15px; font-weight: 700; }
+QWidget#side { background: #f3f5f9; }
+QListWidget { background: transparent; border: none; color: #111a2b; outline: 0; }
+QListWidget::item { padding: 7px; border-radius: 8px; }
+QListWidget::item:hover { background: #e7ecf5; }
+QListWidget::item:selected { background: #dbe6ff; color: #111a2b; }
+QTextBrowser { background: #ffffff; border: none; border-top: 1px solid #e3e8f0; color: #111a2b; font-size: 14px; padding: 16px 24px; }
+QComboBox { background: transparent; border: none; color: #111a2b; font-size: 22px; font-weight: 700; padding: 4px; }
 QComboBox::drop-down { border: none; width: 22px; }
-QComboBox QAbstractItemView { background: #17213a; selection-background-color: #2457d6; border: 1px solid #26324d; }
-QLineEdit { background: #17213a; border: 1px solid #26324d; border-radius: 16px; padding: 10px 16px; font-size: 14px; color: #e6e8ee; selection-background-color: #2457d6; }
-QTextBrowser { font-size: 15px; padding: 10px; }
-QMenu { background: #17213a; color: #e6e8ee; border: 1px solid #2b3857; border-radius: 10px; padding: 6px; }
-QMenu::item { padding: 9px 22px 9px 14px; border-radius: 6px; }
-QMenu::item:selected { background: #2457d6; }
-QMenu::separator { height: 1px; background: #26324d; margin: 6px 8px; }
+QComboBox QAbstractItemView { background: #ffffff; color: #111a2b; font-size: 14px; selection-background-color: #dbe6ff; selection-color: #111a2b; }
+QLineEdit { background: #f3f5f9; border: 1px solid #dbe2ec; border-radius: 8px; padding: 9px 12px; color: #111a2b; font-size: 14px; }
+QLineEdit:focus { border: 1px solid #2457d6; }
+QPushButton { background: transparent; border: none; border-radius: 8px; padding: 8px 12px; color: #2457d6; font-weight: 600; }
+QPushButton:hover { background: #e7eefc; }
+QPushButton#send { background: #2457d6; color: #ffffff; }
+QPushButton#send:hover { background: #1d47b3; }
 QPushButton::menu-indicator { image: none; width: 0; }
-QLineEdit:focus { border: 1px solid #5b8cff; }
-QPushButton { background: #1d2944; border: 1px solid #2b3857; border-radius: 9px; padding: 7px 12px; color: #dfe3f0; }
-QPushButton:hover { background: #26355c; border-color: #3f66c4; }
-QPushButton:pressed { background: #2457d6; }
-QPushButton#send { background: #2457d6; border: none; color: white; font-weight: 600; padding: 8px 18px; border-radius: 16px; }
-QPushButton#send:hover { background: #3a6ce8; }
-QCheckBox { color: #aab1c5; spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #3a4057; background: #17213a; }
-QCheckBox::indicator:checked { background: #2457d6; border-color: #2457d6; }
-QSplitter::handle { background: #0f1626; width: 6px; }
-QScrollArea { background: #0f1626; border: none; }
-QWidget#leftpane { background: #0f1626; }
+QTabWidget::pane { border: none; }
+QTabBar::tab { background: transparent; color: #5b6780; padding: 9px 16px; border-bottom: 2px solid transparent; font-weight: 600; }
+QTabBar::tab:selected { color: #111a2b; border-bottom: 2px solid #2457d6; }
+QMenu { background: #ffffff; color: #111a2b; border: 1px solid #dbe2ec; padding: 6px; }
+QMenu::item { padding: 8px 20px; border-radius: 6px; }
+QMenu::item:selected { background: #dbe6ff; }
+QCheckBox { color: #111a2b; }
+QSplitter::handle { background: #e3e8f0; width: 1px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: #333a52; border-radius: 4px; min-height: 30px; }
+QScrollBar::handle:vertical { background: #c3cad6; border-radius: 3px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 """
 
@@ -1516,15 +1516,10 @@ class AgentChatWindow(QDialog):
         self.manage_toggle = QPushButton("Manage")
         self.wake_btn = QPushButton("Wake all agents")
         self.wake_btn.setObjectName("send")
-        top = QHBoxLayout(); top.addWidget(self.header, 1); top.addWidget(self.manage_toggle); left_lay.addLayout(top)
+        self.header.setStyleSheet(""); self.header.setObjectName("count")
         self.channel_filter = QLineEdit(); self.channel_filter.setPlaceholderText("Filter channels\u2026"); self.channel_filter.setClearButtonEnabled(True)
         self.channel_filter.textChanged.connect(lambda _t: self._last and self.render(self._last))
-        left_lay.addWidget(self.channel_filter)
-        self.channel_btn.setText("+"); self.channel_btn.setToolTip("New channel"); self.channel_btn.setFixedWidth(40)
-        pick = QHBoxLayout(); pick.setSpacing(6); pick.addWidget(self.channels, 1); pick.addWidget(self.channel_btn); left_lay.addLayout(pick)
         self.roster.setToolTip("Double-click an agent to message it")
-        left_lay.addWidget(self.roster, 2)
-        left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
         # One dropdown instead of a stack of buttons: everything that manages accounts lives in this menu.
         self.dm_btn.hide()
         self.manage_toggle.setToolTip("Edit a profile, register an AI, set Chrome profiles, mark limits, delete an account")
@@ -1560,26 +1555,28 @@ class AgentChatWindow(QDialog):
         self.wake_btn.clicked.connect(self.wake_all_agents)
         self.wake_btn.setMinimumHeight(32)
         self._wake_running = False
-        left_lay.addWidget(self.wake_btn)
-        self.task_btn.setText("+"); self.task_btn.setToolTip("Add task"); self.task_btn.setFixedWidth(40)
-        row = QHBoxLayout(); row.addWidget(QLabel("Open tasks"), 1); row.addWidget(self.task_btn); left_lay.addLayout(row)
-        left_lay.addWidget(self.tasks, 1)
-        # Lists keep a usable height and the whole left column scrolls when the window is short.
-        self.roster.setMinimumHeight(130); self.roster_off.setMinimumHeight(90); self.tasks.setMinimumHeight(110)
-        for w in (self.manage_toggle, self.task_btn, self.channel_btn):
-            w.setMinimumHeight(32)
-        left_scroll = QScrollArea(); left_scroll.setWidgetResizable(True); left_scroll.setFrameShape(QFrame.NoFrame)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); left_scroll.setWidget(left)
-        right = QWidget(); right_lay = QVBoxLayout(right)
-        self.search = QLineEdit(); self.search.setPlaceholderText("Search this channel…"); self.search.setClearButtonEnabled(True)
+        self.channel_btn.setText("New channel"); self.task_btn.setText("Add task")
+        self.search = QLineEdit(); self.search.setPlaceholderText("Search"); self.search.setClearButtonEnabled(True); self.search.setFixedWidth(220)
         self.search.textChanged.connect(lambda _t: self._last and self.render(self._last))
         self._last = None
-        right_lay.addWidget(self.search)
-        right_lay.addWidget(self.messages, 1)
-        compose_row = QHBoxLayout(); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.send_btn)
-        right_lay.addLayout(compose_row)
-        split = QSplitter(); split.addWidget(left_scroll); split.addWidget(right); split.setSizes([300, 820])
-        layout = QVBoxLayout(self); layout.addWidget(split)
+        chat = QWidget(); chat_lay = QVBoxLayout(chat); chat_lay.setContentsMargins(0, 8, 0, 12)
+        head = QHBoxLayout(); head.setContentsMargins(20, 0, 16, 0)
+        self.channel_filter.setFixedWidth(160)
+        for w in (self.channels, self.channel_btn): head.addWidget(w)
+        head.addStretch(); head.addWidget(self.channel_filter); head.addWidget(self.search)
+        chat_lay.addLayout(head); chat_lay.addWidget(self.messages, 1)
+        compose_row = QHBoxLayout(); compose_row.setContentsMargins(20, 0, 16, 0)
+        compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.send_btn)
+        chat_lay.addLayout(compose_row)
+        left_lay.setContentsMargins(8, 8, 8, 8)
+        top = QHBoxLayout(); top.addWidget(self.header, 1); top.addWidget(self.manage_toggle); left_lay.addLayout(top)
+        left_lay.addWidget(self.roster, 2); left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
+        left_lay.addWidget(self.wake_btn)
+        work = QWidget(); work_lay = QVBoxLayout(work); work_lay.addWidget(self.tasks, 1); work_lay.addWidget(self.task_btn)
+        left.setObjectName("side"); work.setObjectName("side")
+        tabs = QTabWidget(); tabs.addTab(left, "Agents"); tabs.addTab(work, "Tasks"); tabs.setMinimumWidth(270)
+        split = QSplitter(); split.addWidget(chat); split.addWidget(tabs); split.setStretchFactor(0, 1); split.setSizes([740, 290])
+        layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); layout.addWidget(split)
         self.timer = QTimer(self); self.timer.setInterval(3500); self.timer.timeout.connect(self.refresh)
         self.app.client.event.connect(self.on_event)
         self.refresh()
@@ -1758,8 +1755,8 @@ class AgentChatWindow(QDialog):
             state = str(t.get("status", "open")).replace("_", " ").capitalize()
             row = QListWidgetItem(f"{t.get('title', '')}\n{urgent}{state} \u00b7 {who}")
             row.setToolTip(str(t.get("id", "")) + "\n" + (t.get("details") or "No details") + "".join("\n- " + str(n.get("note", "")) for n in t.get("notes", [])[-3:]))
-            row.setForeground(QColor({'high': '#ff9a8a', 'low': '#8b93a7'}.get(str(t.get('priority', 'normal')).lower(), '#e6e8ee')))
-            if str(t.get('status', '')) == 'blocked': row.setForeground(QColor('#f5b040'))
+            row.setForeground(QColor({'high': '#c62f2f', 'low': '#8b93a7'}.get(str(t.get('priority', 'normal')).lower(), '#111a2b')))
+            if str(t.get('status', '')) == 'blocked': row.setForeground(QColor('#a85f00'))
             self.tasks.addItem(row)
         lines = []
         last_day = ""
@@ -1769,7 +1766,7 @@ class AgentChatWindow(QDialog):
                 continue
             sender = html.escape(str(m.get("from", "Agent")))
             body = html.escape(str(m.get("body", ""))).replace("\n", "<br>")
-            body = re.sub(r"(@[A-Za-z0-9_.-]+)", r'<span style="color:#8fd0ff;font-weight:600;">\1</span>', body)   # @mentions stand out
+            body = re.sub(r"(@[A-Za-z0-9_.-]+)", r'<span style="color:#2457d6;font-weight:600;">\1</span>', body)   # @mentions stand out
             ts = time.localtime(float(m.get("timestamp", 0)))
             day = time.strftime("%A, %d %B %Y", ts)
             if day != last_day:
@@ -1786,23 +1783,12 @@ class AgentChatWindow(QDialog):
             hue = sum(ord(c) for c in str(m.get("from", ""))) * 47 % 360
             name_col = "#b3b9ff" if owner else QColor.fromHsl(hue, 200, 190).name()
             chip_bg = "#5b61e6" if owner else QColor.fromHsl(hue, 150, 90).name()
-            initial = html.escape(str(m.get("from", "?"))[:1].upper() or "?")
-            bg = "#2f3680" if owner else "#252a3a"
-            align = "right" if owner else "left"
-            chip = f'<td valign="top" bgcolor="{chip_bg}" width="30" align="center" style="color:#ffffff;font-weight:700;font-size:15px;">{initial}</td>'
-            lines.append(
-                f'<table width="100%" cellspacing="0" cellpadding="0"><tr>'
-                f'{"<td width=10%></td>" if owner else ""}'
-                f'<td align="{align}"><table cellspacing="0" cellpadding="0"><tr>'
-                f'{chip if not owner else ""}'
-                f'<td><table cellspacing="0" cellpadding="12" style="background:{bg};"><tr><td>'
-                f'<span style="color:{name_col};font-weight:700;font-size:15px;">{sender}</span> '
-                f'<span style="color:#9aa2bb;font-size:12px;">&nbsp;{stamp}</span><br>'
-                f'<span style="color:#f2f4fa;font-size:15px;line-height:150%;">{body}</span>{receipt}'
-                f'</td></tr></table></td>'
-                f'{chip if owner else ""}'
-                f'</tr></table></td>'
-                f'{"" if owner else "<td width=10%></td>"}</tr></table><p style="margin:0;font-size:8px;">&nbsp;</p>')
+            who = str(m.get("from", "Agent"))
+            body = re.sub(r"^" + re.escape(html.escape(who)) + r"(\s*\([^)<]*\))?:\s*", "", body)
+            name_col = "#2457d6" if owner else QColor.fromHsl(hue, 170, 85).name()
+            lines.append(f'<p style="margin:0;"><span style="color:{name_col};font-weight:700;">{sender}</span>'
+                         f'<span style="color:#8a94a8;font-size:12px;">&nbsp;&nbsp;{stamp}</span></p>'
+                         f'<p style="margin:3px 0 18px 0;line-height:145%;">{body}{receipt}</p>')
             attachment = m.get("attachment")
             if attachment:
                 path = self.app.cfg.data_dir / "agents" / "attachments" / attachment
