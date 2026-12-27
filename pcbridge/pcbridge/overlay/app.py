@@ -1902,12 +1902,21 @@ class AgentChatWindow(QDialog):
 
         def _update():
             n = sum(1 for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked)
-            eta.setText(f"{n} selected, about {wake_all.estimate_seconds(n)} seconds. Don't use the keyboard or mouse while it runs.")
-        lst.itemChanged.connect(lambda _i: _update()); _update()
+            eta.setText(f"{n} selected, about {wake_all.estimate_seconds(n)} seconds. Don't use the keyboard or mouse while it runs."
+                        if n else "Tick at least one agent to continue.")
+            buttons.button(QDialogButtonBox.Ok).setEnabled(bool(n and prompt_box.toPlainText().strip()))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Give task" if pick_none else "Wake selected")
         buttons.accepted.connect(dlg.accept); buttons.rejected.connect(dlg.reject)
         lay.addWidget(buttons)
+        # A click on an agent's name ticks it too, not only a click on the small box.
+        before = {}
+        lst.itemPressed.connect(lambda item: before.update(state=item.checkState()))
+        lst.itemClicked.connect(lambda item: item.checkState() == before.get("state") and item.setCheckState(
+            Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked))
+        lst.itemChanged.connect(lambda _i: _update())
+        prompt_box.textChanged.connect(_update)
+        _update()
         if dlg.exec() != QDialog.Accepted:
             return
         prompt = prompt_box.toPlainText().strip()
