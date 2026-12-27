@@ -102,6 +102,21 @@ class Chrome:
     def com(self):
         return self.auto.UIAutomationInitializerInThread()
 
+    def window_name(self, hwnd) -> str:
+        """The window's accessible name; Chrome ends it with ' - Google Chrome - <profile>' (on a child pane)."""
+        try:
+            root = self.auto.ControlFromHandle(hwnd)
+            if not root:
+                return ""
+            name = root.Name or ""
+            if name.endswith("Google Chrome"):
+                for child in root.GetChildren():
+                    if " - Google Chrome - " in (child.Name or ""):
+                        return child.Name
+            return name
+        except Exception:
+            return ""
+
     def find(self, element, prop: int, value):
         client = self.auto.uiautomation._AutomationClient.instance().IUIAutomation
         found = element.FindAll(4, client.CreatePropertyCondition(prop, value))     # 4: all descendants
