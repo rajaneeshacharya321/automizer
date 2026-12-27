@@ -35,7 +35,7 @@ fun ProjectScreen(name: String) {
     var showDone by remember(name) { mutableStateOf(false) }
     var adding by remember(name) { mutableStateOf(false) }
 
-    LaunchedEffect(name, version) {
+    LiveEffect(name to version) {
         try {
             tasks = Api.get("/api/project?name=" + Uri.encode(name)).optJSONArray("tasks").objects().map(::parseProjectTask)
             failed = null

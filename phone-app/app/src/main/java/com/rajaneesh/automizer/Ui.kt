@@ -152,6 +152,20 @@ fun App() {
     }
 }
 
+/** Runs `load` now and every 5 s while the app is on screen, so changes made on the PC appear by themselves. */
+@Composable
+fun LiveEffect(key: Any?, load: suspend () -> Unit) {
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, key) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                load()
+                delay(5000L)
+            }
+        }
+    }
+}
+
 @Composable
 private fun Shell() {
     val snackbar = remember { SnackbarHostState() }

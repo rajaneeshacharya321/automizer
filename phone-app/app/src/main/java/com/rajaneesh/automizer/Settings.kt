@@ -24,24 +24,31 @@ fun SettingsScreen() {
     var most by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<String?>(null) }
+    var seen by remember { mutableStateOf(Triple("", "", "")) }   // the nudge values last read from the PC
 
-    LaunchedEffect(reload) {
+    LiveEffect(reload) {
         try {
             val j = Api.get("/api/settings")
             pictures = j.optInt("pictures")
             autostart = j.optBoolean("autostart")
             log = j.optJSONArray("log")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
             val modes = parseModes(j.getJSONObject("modes"))
-            minutes = modes.nudgeMinutes.toString()
-            most = modes.nudgeMax.toString()
-            text = modes.nudgeText
+            // A field you are editing is left as you typed it.
+            val now = Triple(modes.nudgeMinutes.toString(), modes.nudgeMax.toString(), modes.nudgeText)
+            if (minutes == seen.first) minutes = now.first
+            if (most == seen.second) most = now.second
+            if (text == seen.third) text = now.third
+            seen = now
         } catch (e: ApiError) {
-            AppState.notice = e.message
+            if (AppState.problem == null) AppState.notice = e.message
         }
     }
 
     fun save(done: String, path: String, vararg fields: Pair<String, Any>) =
-        AppState.change(done, after = { reload++ }) { Api.post(path, *fields) }
+        AppState.change(done, after = {
+            if (path == "/api/modes") seen = Triple(minutes, most, text)
+            reload++
+        }) { Api.post(path, *fields) }
 
     PageList {
         item { Header("Settings") }
