@@ -22,6 +22,19 @@ public class Main extends Activity {
             public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { if (r.isForMainFrame()) ask(); }
         });
         if (p.contains("host")) web.loadUrl("https://" + p.getString("host", "") + "/"); else ask();
+        new Thread(this::checkUpdate).start();
+    }
+    // Releases are tagged phone-<versionCode>. A newer one is offered as a browser download.
+    void checkUpdate() {
+        try (java.io.InputStream in = new java.net.URL("https://api.github.com/repos/rajaneeshacharya321/automizer/releases/latest").openStream()) {
+            org.json.JSONObject r = new org.json.JSONObject(new java.util.Scanner(in, "UTF-8").useDelimiter("\\A").next());
+            int newest = Integer.parseInt(r.getString("tag_name").replace("phone-", ""));
+            if (newest <= getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) return;
+            String url = r.getJSONArray("assets").getJSONObject(0).getString("browser_download_url");
+            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Update available")
+                .setPositiveButton("Download", (d, w) -> startActivity(new android.content.Intent("android.intent.action.VIEW", android.net.Uri.parse(url))))
+                .setNegativeButton("Later", null).show());
+        } catch (Exception ignored) { }
     }
     void ask() {
         final EditText t = new EditText(this); t.setText(p.getString("host", "")); t.setHint("192.168.1.5:8790");
