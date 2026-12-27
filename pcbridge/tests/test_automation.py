@@ -37,6 +37,8 @@ def test_taught_picture_is_found_even_with_a_small_change():
 
 
 class Buttons:
+    close_dialog = automation.Chrome.close_dialog       # the real rule, run against this fake page
+
     def __init__(self, names, dialog_words=""):
         self.names, self.words_, self.pressed = names, dialog_words, []
 
@@ -127,3 +129,57 @@ def test_waking_waits_for_a_slow_page_and_retries_a_lost_paste():
     ops, results = SlowPage(), []
     list(wake_all.wake_steps([dict(username="Ann", profile_dir="P", url="u")], "Hi {agent}", ops, results))
     assert results == [("Ann", "started")] and ops.sent == ["Hi Ann"] and ops.pastes == 2
+
+
+class Restored(SlowPage):
+    """Chrome brings back an old chat (window 2) next to the new-chat window (3), which has a popup."""
+
+    def __init__(self, urls, draft=False):
+        super().__init__()
+        self.urls, self.draft, self.closed, self.asked = urls, draft, [], set()
+
+    def chrome_windows(self):
+        return {1, *self.urls} if hasattr(self, "launched") else {1}
+
+    def page_url(self, hwnd):
+        return self.urls.get(hwnd, "")
+
+    def close_popup(self, hwnd):
+        self.closed.append(hwnd)
+
+    def composer(self, hwnd):
+        self.asked.add(hwnd)
+        return super().composer(hwnd)
+
+    def foreground_window(self):
+        return 3
+
+    def send_ready(self, hwnd):
+        return self.draft or super().send_ready(hwnd)
+
+
+def wake_one(ops):
+    results = []
+    list(wake_all.wake_steps([dict(username="Ann", profile_dir="P", url="https://claude.ai/new")], "Hi {agent}",
+                             ops, results, ready_wait=10))
+    return results[0][1]
+
+
+def test_only_the_new_chat_window_is_typed_into():
+    ops = Restored({2: "https://claude.ai/chat/abc", 3: "https://claude.ai/new?q=1"})
+    assert wake_one(ops) == "started" and ops.sent == ["Hi Ann"]
+    assert ops.asked == {3} and set(ops.closed) == {3}
+
+
+def test_no_new_chat_page_or_an_unsent_draft_means_nothing_is_pasted():
+    old = Restored({2: "https://claude.ai/chat/abc"})
+    assert "no new-chat page" in wake_one(old) and old.pastes == 0
+    draft = Restored({3: "https://claude.ai/new"}, draft=True)
+    assert "unsent draft" in wake_one(draft) and draft.pastes == 0
+
+
+def test_new_chat_pages_are_recognised():
+    for url in ("https://claude.ai/new", "https://chatgpt.com/", "https://gemini.google.com/app"):
+        assert wake_all.is_new_chat(url)
+    for url in ("https://claude.ai/chat/1", "https://chatgpt.com/c/1", "https://claude.ai/login", ""):
+        assert not wake_all.is_new_chat(url)

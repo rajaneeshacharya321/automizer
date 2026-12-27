@@ -45,7 +45,7 @@ Queue tasks are titled `WAKE-1` … `WAKE-10`.
 ## Tasks
 
 - [x] **WAKE-1 Probe** (read-only): `scripts/wake_probe.py` prints, per Chrome window, profile name, AI page URL, chat box, Send/Stop/Continue buttons, dialogs. No typing, no chat text. Done = result written below.
-- [ ] **WAKE-2 Reliable wake**: type only into a window showing a new-chat page; pick it by URL among several new windows; close safe popups while waiting; report clearly. Tests.
+- [x] **WAKE-2 Reliable wake**: type only into a window showing a new-chat page; pick it by URL among several new windows; close safe popups while waiting; report clearly. Tests.
 - [ ] **WAKE-3 One input lock** shared by all processes: wake run, nudge and picture click never overlap. Tests.
 - [ ] **WAKE-4 Safer watcher**: pictures only inside AI chat windows, with a cooldown; refuse risky buttons; leave verification/limit screens alone; nudge only agent chats. Tests.
 - [ ] **WAKE-5 PC side**: watcher runs in the Automizer server (obeys pause/panic); tray switches; "Teach a popup button…" and "Forget taught buttons".
@@ -66,11 +66,13 @@ Run 27 Dec (Erwin) with `.venv\Scripts\python.exe scripts\wake_probe.py`, 6 Chro
 - Chat titles appear inside button names (`more options for <title>`, `<title>, rename chat`): match whole names only.
 - An empty box can still hold one invisible character, so use the Send button, not the length, to spot a draft.
 - Only the visible tab of a window can be read. `Chrome.window_name(hwnd)` gives the profile.
-- Not seen yet: the new-chat page, a popup dialog, a verification page, a long paste turned into an attachment.
+- New-chat page (checked with `--new-chat`): `https://claude.ai/new`, same box name, ready in 1 s, no Send button while empty.
+- Not seen yet: a popup dialog, a verification page, a long paste turned into an attachment.
 
 ## Log
 
 - 27 Dec: read the code and tests, wrote this plan. Previous agent's work is uncommitted; it gets a checkpoint commit before new edits.
 - 27 Dec (Erwin): checkpoint commit b77b36b (wake files only; `overlay/app.py`, `phone-app/server.py` and the UI redesign
   files stay uncommitted, they belong to other work). WAKE-1 done.
-
+- 27 Dec (Erwin): WAKE-2 done: types only into a new window on a new-chat page, never over a draft, closes harmless popups
+  while waiting. Not yet tried live: actually pasting and sending (needs the owner's go-ahead).

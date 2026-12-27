@@ -70,6 +70,12 @@ def estimate_seconds(count: int) -> int:
     return int(count) * SECONDS_PER_AGENT
 
 
+def is_new_chat(url) -> bool:
+    """True for a provider's empty new-chat page (the only kind of page a wake may type into)."""
+    path = str(url).split("://", 1)[-1].split("?")[0].split("#")[0].rstrip("/")
+    return path in {page.split("://", 1)[-1].rstrip("/") for page in limit_switch.START_PAGES.values()}
+
+
 def _squash(text) -> str:
     return "".join(str(text).split()).casefold()
 
@@ -77,11 +83,13 @@ def _squash(text) -> str:
 def _send_checked(ops, hwnd, box, text):
     """Paste `text` into the chat box of window `hwnd` and press Enter, checking each step. Returns the outcome."""
     mark = _squash(text)[:40]
-    for _ in range(3):
+    for attempt in range(3):
         box = ops.composer(hwnd) or box
         if mark in _squash(ops.box_text(box)):
             break
         had_send = ops.send_ready(hwnd)          # a long paste can become an attachment: the Send button then appears
+        if had_send and not attempt:
+            return "its chat box already holds an unsent draft; nothing was pasted"
         if not ops.foreground(hwnd):
             return "could not bring its window to the front; nothing was pasted"
         ops.focus_box(box)
@@ -139,6 +147,7 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
             results.append((name, "its Chrome window did not appear; nothing was pasted"))
             continue
         if getattr(ops, "composer", None):
+            page_url, close_popup = getattr(ops, "page_url", None), getattr(ops, "close_popup", None)
             box, waited = None, 0.0
             while box is None and waited < ready_wait:
                 yield 1.0
@@ -146,11 +155,26 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
                 if should_stop():
                     results.extend((x["username"], "not started (stopped)") for x in queue[index:])
                     return
-                box = ops.composer(hwnd)
+                # Chrome may also bring back old windows, so take the new window that shows a new-chat page.
+                for candidate in sorted(ops.chrome_windows() - before):
+                    if page_url and not is_new_chat(page_url(candidate)):
+                        continue
+                    if close_popup:
+                        close_popup(candidate)
+                    box = ops.composer(candidate)
+                    if box is not None:
+                        hwnd = candidate
+                        break
             if box is None:
-                results.append((name, f"no chat box after {int(ready_wait)} s (page not loaded or signed out); nothing was pasted"))
+                results.append((name, f"no new-chat page with a message box after {int(ready_wait)} s (not loaded, signed "
+                                      "out or blocked by a popup); nothing was pasted"))
                 continue
             yield 1.5                            # the box exists; let the page's scripts finish wiring it up
+            if close_popup:
+                close_popup(hwnd)                # some popups only appear once the page has settled
+            if page_url and not is_new_chat(page_url(hwnd)):
+                results.append((name, "its window left the new-chat page; nothing was pasted"))
+                continue
             results.append((name, (yield from _send_checked(ops, hwnd, box, prompt_for(prompt, name)))))
             yield 2.0
             continue
@@ -200,6 +224,7 @@ class WindowsOps:
         except Exception:
             return                                    # no UI Automation: the fixed wait is used instead
         self.com, self.composer, self.box_text, self.focus_box = chrome.com, chrome.composer, chrome.text, chrome.focus
+        self.page_url, self.close_popup = chrome.page_url, chrome.close_popup
         self.send_ready = lambda hwnd: chrome.send_button(hwnd) is not None
 
     def chrome_windows(self):

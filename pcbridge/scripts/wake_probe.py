@@ -1,12 +1,14 @@
 """Read-only look at the open AI chat pages: what Automizer can see through UI Automation.
 
     .venv\\Scripts\\python.exe scripts\\wake_probe.py
+    .venv\\Scripts\\python.exe scripts\\wake_probe.py --new-chat "<profile name>"   (opens and closes one blank chat)
 
 It types and clicks nothing. It prints no chat text and no chat titles: only the profile name, the page address, the
 chat box, and buttons whose names are on a fixed word list.
 """
 from __future__ import annotations
 
+import ctypes
 import re
 import sys
 import time
@@ -15,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pcbridge import automation as a  # noqa: E402
-from pcbridge import chrome_profiles  # noqa: E402
+from pcbridge import chrome_profiles, limit_switch, wake_all  # noqa: E402
 from pcbridge.backends import winapi  # noqa: E402
 
 WORDS = re.compile(r"\b(send|stop|continue|retry|new chat|close|dismiss|got it|not now|maybe later|no thanks|skip|"
@@ -66,8 +68,42 @@ def page_report(chrome, doc, url) -> None:
     print(f"    notice words (may come from chat text): {', '.join(sorted(notices)) or 'none'}")
 
 
+def chrome_handles() -> set:
+    return {w[0] for w in winapi.enum_windows() if w[2] == "Chrome_WidgetWin_1"}
+
+
+def check_new_chat(chrome, profile_name: str) -> int:
+    """Open one blank new chat in that profile, read it, close that window again. Types nothing."""
+    profile, problem = chrome_profiles.resolve_profile(chrome_profiles.load_chrome_profiles(), name=profile_name)
+    if not profile:
+        print(problem)
+        return 1
+    before, front = chrome_handles(), winapi.foreground_handle()
+    limit_switch.launch_window(limit_switch.find_chrome(), profile["dir"], limit_switch.start_page("claude"))
+    started, found = time.time(), None
+    with chrome.com():
+        while found is None and time.time() - started < 60:
+            time.sleep(1)
+            for hwnd in chrome_handles() - before:
+                if wake_all.is_new_chat(chrome.page_url(hwnd)) and chrome.composer(hwnd) is not None:
+                    found = hwnd
+        if found is None:
+            seen = [chrome.page_url(h).split("?")[0] for h in chrome_handles() - before]
+            print(f"no new-chat page with a message box after 60 s; new windows show: {seen}")
+        else:
+            print(f"new-chat page ready after {time.time() - started:.0f} s")
+            for doc, url in chrome.documents(found):
+                page_report(chrome, doc, url)
+            ctypes.windll.user32.PostMessageW(found, 0x0010, 0, 0)     # WM_CLOSE, only the window opened above
+    time.sleep(1)
+    winapi.focus(front)
+    return 0 if found else 1
+
+
 def main() -> int:
     chrome = a.Chrome()
+    if sys.argv[1:2] == ["--new-chat"] and sys.argv[2:]:
+        return check_new_chat(chrome, sys.argv[2])
     windows = [w for w in winapi.enum_windows() if w[2] == "Chrome_WidgetWin_1"]
     with chrome.com():
         for w in windows:

@@ -142,6 +142,29 @@ class Chrome:
                 pages.append((element, url))
         return pages
 
+    def page_url(self, hwnd) -> str:
+        pages = self.documents(hwnd)
+        return pages[0][1] if pages else ""
+
+    def close_dialog(self, dialog, buttons=None) -> str:
+        """Press the close button of a harmless dialog. Returns the button's name, or '' when it is left alone."""
+        if not safe_to_close(self.words(dialog)):
+            return ""
+        for button, name, enabled in self.buttons(dialog) if buttons is None else buttons:
+            if enabled and name in DIALOG_CLOSE and self.press(button):
+                return name
+        return ""
+
+    def close_popup(self, hwnd) -> str:
+        """Close one harmless popup on this window's AI page, if there is one."""
+        for doc, _ in self.documents(hwnd):
+            for dialog in self.dialogs(doc):
+                name = self.close_dialog(dialog)
+                if name:
+                    note(f"closed a popup ('{name}')")
+                    return name
+        return ""
+
     def composer(self, hwnd):
         """The chat's message box, or None while the page is still loading (or signed out)."""
         try:
@@ -311,11 +334,11 @@ class Watcher:
         for dialog in chrome.dialogs(doc):
             buttons = chrome.buttons(dialog)
             in_dialog.update(chrome.key(b) for b, _, _ in buttons)
-            if modes["popups"] and safe_to_close(chrome.words(dialog)):
-                for button, name, enabled in buttons:
-                    if enabled and name in DIALOG_CLOSE and chrome.press(button):
-                        note(f"closed a popup ('{name}')")
-                        return                    # the page just changed: look again next round
+            if modes["popups"]:
+                name = chrome.close_dialog(dialog, buttons)
+                if name:
+                    note(f"closed a popup ('{name}')")
+                    return                        # the page just changed: look again next round
         buttons = chrome.buttons(doc)
         chat = on_page(url, self.chat_pages)
         for button, name, enabled in buttons:
