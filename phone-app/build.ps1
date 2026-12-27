@@ -14,8 +14,9 @@ Set-Content .gitignore "build/"
 @'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.rajaneesh.automizer">
 <uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
 <application android:label="Automizer" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
-<activity android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+<activity android:launchMode="singleTop" android:name=".Main" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
 </application></manifest>
 '@ | Set-Content build\AndroidManifest.xml
 $n = [int](git rev-list --count HEAD)  # version number goes up with each commit

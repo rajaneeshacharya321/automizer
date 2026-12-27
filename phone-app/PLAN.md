@@ -13,7 +13,7 @@ both, from anywhere, with several devices at once.
 |---|---|---|
 | ✅ | AI works the phone over adb (`pcbridge/pcbridge/tools/phone.py`) | written, not tried on a phone |
 | ✅ | First app: PC screen, touchpad, typing (`Main.java`, `server.py`, `page.html`) | built, not run |
-| ✅ | Signed builds (`build.ps1`) and update check | update not tried |
+| ✅ | Signed builds (`build.ps1`) and update check | installs itself; not tried |
 | ✅ | Public download on GitHub releases (tag `phone-<version>`) | release phone-65 |
 | 🟠 | Try all of the above on the real phone and PC | next |
 | ⬜ | Far-away access, private to the owner | proposed: Tailscale (owner not yet agreed) |
