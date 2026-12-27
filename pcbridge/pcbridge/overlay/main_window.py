@@ -42,6 +42,8 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 
 
 class MainWindow(QWidget):
+    CHAT = 2    # the Chat page's row in the side bar
+
     def __init__(self, owner):
         super().__init__()
         self.setObjectName("automizer")
@@ -55,12 +57,23 @@ class MainWindow(QWidget):
         self.pages.addWidget(self.projects)
         self.nav = QListWidget(objectName="nav")
         self.nav.addItems(["Home", "Projects"])
+        chat_view = getattr(owner, "chat_view", None)
+        if chat_view:    # the agent chat lives here as a page, not as its own window
+            chat = chat_view()
+            chat.setWindowFlags(Qt.Widget)
+            chat.setSizeGripEnabled(False)
+            chat.setMinimumSize(0, 0)
+            chat.reject = lambda: None    # Esc must not blank the page
+            self.pages.addWidget(chat)
+            self.nav.addItem("Chat")
+            self.resize(1200, 760)
         self.nav.setFixedWidth(170)
         self.nav.setFocusPolicy(Qt.TabFocus)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.nav.setCurrentRow(0)
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)    # no pale strip between the side bar and the dark chat page
         row.addWidget(self.nav)
         row.addWidget(self.pages, 1)
 

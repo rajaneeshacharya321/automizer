@@ -255,3 +255,7 @@ The owner's rule: once an agent starts working in this workflow it never stops u
 - README now covers the agent tools, window helpers and Review Scout (943cd05).
 - Full suite before b861aba: 353 passed. After it, ops, parity and dev tests: 48 passed. Nothing pushed.
 - Untracked and left for the owner to decide: `PLAN_ui_and_accounts.md`, `chat_review.png`, `ui_preview/`, and the preview and wake scripts in `scripts/`.
+
+## 27 Dec 2026
+- Agent chat is now the Chat page inside the main window (main_window.py, app.chat_view). show_chat() opens the window on that page.
+- Phone app: readable Projects screens; add, delete and rebind agents (server.py: /api/agent/add, /api/agent/delete, /api/agent/bind, /api/profiles). Full PC suite: 462 passed.

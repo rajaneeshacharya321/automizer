@@ -2387,12 +2387,14 @@ class App(QObject):
         self.main_win.raise_()
         self.main_win.activateWindow()
 
-    def show_chat(self):
+    def chat_view(self):
         if getattr(self, "_chat_view", None) is None:
             self._chat_view = AgentChatWindow(self)
-        self._chat_view.show()
-        self._chat_view.raise_()
-        self._chat_view.activateWindow()
+        return self._chat_view
+
+    def show_chat(self):
+        self.show_main()
+        self.main_win.nav.setCurrentRow(self.main_win.CHAT)
 
     def test_effects(self):
         g = self.canvas.geometry()
