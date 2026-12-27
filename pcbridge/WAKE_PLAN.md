@@ -48,7 +48,7 @@ Queue tasks are titled `WAKE-1` … `WAKE-10`.
 - [x] **WAKE-1 Probe** (read-only): `scripts/wake_probe.py` prints, per Chrome window, profile name, AI page URL, chat box, Send/Stop/Continue buttons, dialogs. No typing, no chat text. Done = result written below.
 - [x] **WAKE-2 Reliable wake**: type only into a window showing a new-chat page; pick it by URL among several new windows; close safe popups while waiting; report clearly. Tests.
 - [x] **WAKE-3 One input lock** shared by all processes: wake run, nudge and picture click never overlap. Tests.
-- [ ] **WAKE-4 Safer watcher**: pictures only inside AI chat windows, with a cooldown; refuse risky buttons; leave verification/limit screens alone; nudge only agent chats. Tests.
+- [x] **WAKE-4 Safer watcher**: pictures only inside AI chat windows, with a cooldown; refuse risky buttons; leave verification/limit screens alone; nudge only agent chats. Tests.
 - [ ] **WAKE-5 PC side**: watcher runs in the Automizer server (obeys pause/panic); tray switches; "Teach a popup button…" and "Forget taught buttons".
 - [ ] **WAKE-6 Owner commands** in the Automizer chat box (`/wake`, `/send`, `/auto`, `/popups`, `/nudge`, `/stop`, `/status`, `/help`). Only from the owner, never from agent messages. Tests.
 - [ ] **WAKE-7 Reuse open chats**: same message to all, into the agent's idle chat if open; skip if working; else new window. Tests.
@@ -73,6 +73,7 @@ Run 27 Dec (Erwin) with `.venv\Scripts\python.exe scripts\wake_probe.py`, 6 Chro
 ## Log
 
 - 27 Dec: read the code and tests, wrote this plan. Previous agent's work is uncommitted; it gets a checkpoint commit before new edits.
+- 27 Dec (Edward): WAKE-4 done. Read-only check on 6 real windows: paused-by-limit chats are left alone, a notice whose reset time has passed is not. Untried for real: clicking or teaching a picture, sending a nudge, a verification page.
 - 27 Dec (Erwin): checkpoint commit b77b36b (wake files only; `overlay/app.py`, `phone-app/server.py` and the UI redesign
   files stay uncommitted, they belong to other work). WAKE-1 done.
 - 27 Dec (Erwin): WAKE-2 done: types only into a new window on a new-chat page, never over a draft, closes harmless popups
