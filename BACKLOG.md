@@ -37,8 +37,12 @@ IDs are never reused. Add new tasks at the end of their part. Short headings for
 | T-025 | review | Phone app: agents, task queue, chat, wake and message all | M | T-023 | works against the running server |
 | T-026 | review | Phone app: PC screen section with zoom, tap, keys and teach a popup | M | T-023 | tap clicks where touched |
 | T-027 | review | Phone app: settings and self-update | S | T-023 | update check and settings work |
-| T-028 | todo | Phone app: test on the emulator and fix faults | M | T-024, T-015, T-025, T-026, T-027 | each screen opened on the emulator without a crash |
+| T-028 | review | Phone app: test on the emulator and fix faults | M | T-024, T-015, T-025, T-026, T-027 | each screen opened on the emulator without a crash |
 | T-029 | review | Phone app: start server, commit phone-app, publish release, docs | S | T-028 | the phone can update itself to the new app |
+| T-030 | review | Phone app: Phone access panel for permissions, accessibility, notifications and device admin (on the phone; owner is granting them) | M | the user | each item shows [on] on the real phone |
+| T-031 | review | Phone app: fix the update popup that came back every time (release labelled 83 held 82) | S | - | a newer published release installs from the app and does not ask again |
+| T-032 | review | phone.ps1: mobile data and location from the PC over wireless debugging (only status tried) | S | - | on and off work on the real phone |
+| T-033 | todo | Phone app: control link without wireless debugging, with a visible notification and a stop button | L | T-030 | the PC can tap, type and take a screenshot through the app, and the owner can stop it |
 
 ## Checks and bug hunts (queue t16, t124, t137, t150)
 | ID | Status | Task | Size | Needs | Done when |

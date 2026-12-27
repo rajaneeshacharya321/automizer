@@ -27,3 +27,7 @@ T-026 Control the PC screen from the phone
 T-027 Phone app settings and updates
 T-028 Test the phone app and fix faults
 T-029 Publish the new phone app
+T-030 Give the phone app its permissions
+T-031 Stop the update popup coming back
+T-032 Switch mobile data and location from the PC
+T-033 Control the phone through the app itself
