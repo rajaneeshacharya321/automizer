@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextlib
 import time
 
-from . import limit_switch
+from . import input_lock, limit_switch
 
 LOAD_WAIT = 7.0           # seconds the new window gets to load when the page cannot be read
 READY_WAIT = 90.0         # how long a chat page may take to show its message box
@@ -123,7 +123,17 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
     `ops` provides: chrome_windows() -> set of hwnds, launch(profile_dir, url), pick_new(new_hwnds) -> hwnd,
     foreground(hwnd) -> bool, foreground_window() -> hwnd, set_clipboard(text), paste(), enter().
     Optional, to wait for slow pages and check the result: composer(hwnd) -> box or None, box_text(box) -> str,
-    focus_box(box), send_ready(hwnd) -> bool."""
+    focus_box(box), send_ready(hwnd) -> bool, page_url(hwnd) -> str, close_popup(hwnd), and lock() -> a context
+    manager giving False when something else is using the keyboard and mouse."""
+    lock = getattr(ops, "lock", None)
+    with lock() if lock else contextlib.nullcontext(True) as mine:
+        if not mine:
+            results.extend((t["username"], input_lock.BUSY) for t in targets)
+            return
+        yield from _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait)
+
+
+def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait):
     queue = list(targets)
     for index, t in enumerate(queue):
         name = t["username"]
@@ -217,6 +227,8 @@ class WindowsOps:
         from .backends import winapi
         self._w = winapi
         self._set_clipboard = set_clipboard           # Qt clipboard setter, called from the main thread
+        self.changed_clipboard = False
+        self.lock = input_lock.held
         self.com = contextlib.nullcontext
         try:
             from .automation import Chrome
@@ -254,6 +266,7 @@ class WindowsOps:
         return self._w.foreground_handle()
 
     def set_clipboard(self, text):
+        self.changed_clipboard = True
         self._set_clipboard(text)
 
     def _combo(self, *vks):
@@ -279,24 +292,28 @@ def run(targets, prompt, results, should_stop=lambda: False):
             for delay in wake_steps(targets, prompt, ops, results, should_stop=should_stop):
                 time.sleep(delay)
     finally:
-        pyperclip.copy(before)
+        if ops.changed_clipboard:            # a run that found the keyboard busy must not touch it
+            pyperclip.copy(before)
 
 
 def send_to(hwnd, text) -> str:
     """Type `text` into the chat already open in window `hwnd` and send it (used to nudge a chat that stopped)."""
-    import pyperclip
-    before = pyperclip.paste()
-    ops = WindowsOps(pyperclip.copy)
-    if not getattr(ops, "composer", None):
-        return "the page cannot be read"
-    box = ops.composer(hwnd)
-    if box is None:
-        return "no chat box found"
-    steps = _send_checked(ops, hwnd, box, text)
-    try:
-        while True:
-            time.sleep(next(steps))
-    except StopIteration as done:
-        return done.value
-    finally:
-        pyperclip.copy(before)
+    with input_lock.held() as mine:
+        if not mine:
+            return input_lock.BUSY
+        import pyperclip
+        before = pyperclip.paste()
+        ops = WindowsOps(pyperclip.copy)
+        if not getattr(ops, "composer", None):
+            return "the page cannot be read"
+        box = ops.composer(hwnd)
+        if box is None:
+            return "no chat box found"
+        steps = _send_checked(ops, hwnd, box, text)
+        try:
+            while True:
+                time.sleep(next(steps))
+        except StopIteration as done:
+            return done.value
+        finally:
+            pyperclip.copy(before)

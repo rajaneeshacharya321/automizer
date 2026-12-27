@@ -46,7 +46,7 @@ Queue tasks are titled `WAKE-1` … `WAKE-10`.
 
 - [x] **WAKE-1 Probe** (read-only): `scripts/wake_probe.py` prints, per Chrome window, profile name, AI page URL, chat box, Send/Stop/Continue buttons, dialogs. No typing, no chat text. Done = result written below.
 - [x] **WAKE-2 Reliable wake**: type only into a window showing a new-chat page; pick it by URL among several new windows; close safe popups while waiting; report clearly. Tests.
-- [ ] **WAKE-3 One input lock** shared by all processes: wake run, nudge and picture click never overlap. Tests.
+- [x] **WAKE-3 One input lock** shared by all processes: wake run, nudge and picture click never overlap. Tests.
 - [ ] **WAKE-4 Safer watcher**: pictures only inside AI chat windows, with a cooldown; refuse risky buttons; leave verification/limit screens alone; nudge only agent chats. Tests.
 - [ ] **WAKE-5 PC side**: watcher runs in the Automizer server (obeys pause/panic); tray switches; "Teach a popup button…" and "Forget taught buttons".
 - [ ] **WAKE-6 Owner commands** in the Automizer chat box (`/wake`, `/send`, `/auto`, `/popups`, `/nudge`, `/stop`, `/status`, `/help`). Only from the owner, never from agent messages. Tests.
@@ -76,3 +76,5 @@ Run 27 Dec (Erwin) with `.venv\Scripts\python.exe scripts\wake_probe.py`, 6 Chro
   files stay uncommitted, they belong to other work). WAKE-1 done.
 - 27 Dec (Erwin): WAKE-2 done: types only into a new window on a new-chat page, never over a draft, closes harmless popups
   while waiting. Not yet tried live: actually pasting and sending (needs the owner's go-ahead).
+- 27 Dec (Erwin): WAKE-3 done: `pcbridge/input_lock.py` (lock file `~/.automizer/input.lock`), used by wake runs, nudges
+  and picture clicks; 440 tests pass. Gap: agents' own screen tools (mouse_click, key_type) do not take this lock.

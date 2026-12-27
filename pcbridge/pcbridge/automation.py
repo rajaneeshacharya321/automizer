@@ -18,6 +18,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import input_lock
+
 HOME = Path.home() / ".automizer"
 MODES_FILE = HOME / "modes.json"
 POPUPS = HOME / "popups"
@@ -379,8 +381,10 @@ class Watcher:
         for path in templates:
             spot = find_picture(screen, Image.open(path).convert("L"))
             if spot:
-                click(*spot)
-                note(f"clicked a taught picture ({path.stem})")
+                with input_lock.held() as mine:
+                    if mine:
+                        click(*spot)
+                        note(f"clicked a taught picture ({path.stem})")
                 return
 
 
