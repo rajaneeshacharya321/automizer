@@ -125,33 +125,33 @@ PRESET_DESCRIPTIONS = {
 }
 
 CHAT_QSS = """
-QDialog { background: #14161c; color: #e6e8ee; font-family: "Segoe UI", sans-serif; font-size: 13px; }
-QLabel { color: #8b93a7; font-size: 11px; font-weight: 600; letter-spacing: 1px; padding-top: 6px; }
-QListWidget, QTextBrowser, QComboBox { background: #1b1e27; border: 1px solid #2a2f3d; border-radius: 10px; padding: 6px; color: #e6e8ee; }
+QDialog { background: #0f1626; color: #e6e8ee; font-family: "Segoe UI", sans-serif; font-size: 13px; }
+QLabel { color: #93a0ba; font-size: 12px; font-weight: 600; padding-top: 8px; }
+QListWidget, QTextBrowser, QComboBox { background: #17213a; border: 1px solid #26324d; border-radius: 10px; padding: 6px; color: #e6e8ee; }
 QListWidget::item { padding: 8px; border-radius: 8px; margin: 2px 0; }
-QListWidget::item:hover { background: #242938; }
-QListWidget::item:selected { background: #3a3f8f; color: #ffffff; }
+QListWidget::item:hover { background: #202c49; }
+QListWidget::item:selected { background: #2457d6; color: #ffffff; }
 QComboBox::drop-down { border: none; width: 22px; }
-QComboBox QAbstractItemView { background: #1b1e27; selection-background-color: #3a3f8f; border: 1px solid #2a2f3d; }
-QLineEdit { background: #1b1e27; border: 1px solid #2a2f3d; border-radius: 16px; padding: 10px 16px; font-size: 14px; color: #e6e8ee; selection-background-color: #5b61e6; }
+QComboBox QAbstractItemView { background: #17213a; selection-background-color: #2457d6; border: 1px solid #26324d; }
+QLineEdit { background: #17213a; border: 1px solid #26324d; border-radius: 16px; padding: 10px 16px; font-size: 14px; color: #e6e8ee; selection-background-color: #2457d6; }
 QTextBrowser { font-size: 15px; padding: 10px; }
-QMenu { background: #1b1e27; color: #e6e8ee; border: 1px solid #2f3547; border-radius: 10px; padding: 6px; }
+QMenu { background: #17213a; color: #e6e8ee; border: 1px solid #2b3857; border-radius: 10px; padding: 6px; }
 QMenu::item { padding: 9px 22px 9px 14px; border-radius: 6px; }
-QMenu::item:selected { background: #3a3f8f; }
-QMenu::separator { height: 1px; background: #2a2f3d; margin: 6px 8px; }
+QMenu::item:selected { background: #2457d6; }
+QMenu::separator { height: 1px; background: #26324d; margin: 6px 8px; }
 QPushButton::menu-indicator { image: none; width: 0; }
-QLineEdit:focus { border: 1px solid #6c72ff; }
-QPushButton { background: #232838; border: 1px solid #2f3547; border-radius: 9px; padding: 7px 12px; color: #dfe3f0; }
-QPushButton:hover { background: #2d3350; border-color: #4a52a8; }
-QPushButton:pressed { background: #3a3f8f; }
-QPushButton#send { background: #5b61e6; border: none; color: white; font-weight: 600; padding: 8px 18px; border-radius: 16px; }
-QPushButton#send:hover { background: #747aff; }
+QLineEdit:focus { border: 1px solid #5b8cff; }
+QPushButton { background: #1d2944; border: 1px solid #2b3857; border-radius: 9px; padding: 7px 12px; color: #dfe3f0; }
+QPushButton:hover { background: #26355c; border-color: #3f66c4; }
+QPushButton:pressed { background: #2457d6; }
+QPushButton#send { background: #2457d6; border: none; color: white; font-weight: 600; padding: 8px 18px; border-radius: 16px; }
+QPushButton#send:hover { background: #3a6ce8; }
 QCheckBox { color: #aab1c5; spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #3a4057; background: #1b1e27; }
-QCheckBox::indicator:checked { background: #5b61e6; border-color: #5b61e6; }
-QSplitter::handle { background: #14161c; width: 6px; }
-QScrollArea { background: #14161c; border: none; }
-QWidget#leftpane { background: #14161c; }
+QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #3a4057; background: #17213a; }
+QCheckBox::indicator:checked { background: #2457d6; border-color: #2457d6; }
+QSplitter::handle { background: #0f1626; width: 6px; }
+QScrollArea { background: #0f1626; border: none; }
+QWidget#leftpane { background: #0f1626; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: #333a52; border-radius: 4px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
@@ -1464,7 +1464,8 @@ class AgentChatWindow(QDialog):
         self.off_toggle.toggled.connect(lambda on: (self.roster_off.setVisible(on), self._set_off_toggle_text()))
         self.roster_off.setVisible(False)
         self.tasks = QListWidget()
-        self.task_btn = QPushButton("+ Task")
+        self.tasks.setWordWrap(True); self.tasks.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.task_btn = QPushButton("Add task")
         self.task_btn.clicked.connect(self.add_task)
         self.register_btn = QPushButton("+ Register AI")
         self.register_btn.clicked.connect(self.register_agent)
@@ -1504,9 +1505,9 @@ class AgentChatWindow(QDialog):
         self.send_btn.clicked.connect(self.send_message)
         self.attach_btn = QPushButton("Attach image")
         self.attach_btn.clicked.connect(self.attach_image)
-        self.channel_btn = QPushButton("+ Channel")
+        self.channel_btn = QPushButton("New channel")
         self.channel_btn.clicked.connect(self.create_channel)
-        self.dm_btn = QPushButton("DM selected")
+        self.dm_btn = QPushButton("Message agent")
         self.dm_btn.clicked.connect(self.open_dm)
         self.profile_btn = QPushButton("Edit selected profile")
         self.profile_btn.clicked.connect(self.edit_profile)
@@ -1515,9 +1516,10 @@ class AgentChatWindow(QDialog):
         left_lay.addWidget(self.header)
         self.channel_filter = QLineEdit(); self.channel_filter.setPlaceholderText("Filter channels…"); self.channel_filter.setClearButtonEnabled(True)
         self.channel_filter.textChanged.connect(lambda _t: self._last and self.render(self._last))
-        left_lay.addWidget(QLabel("CHANNELS / DIRECT MESSAGES")); left_lay.addWidget(self.channel_filter); left_lay.addWidget(self.channels)
+        left_lay.addWidget(QLabel("Channel")); left_lay.addWidget(self.channel_filter); left_lay.addWidget(self.channels)
         pair = QHBoxLayout(); pair.setSpacing(6); pair.addWidget(self.channel_btn); pair.addWidget(self.dm_btn); left_lay.addLayout(pair)
-        left_lay.addWidget(QLabel("AGENTS · double-click to DM")); left_lay.addWidget(self.roster, 2)
+        self.roster.setToolTip("Double-click an agent to message it")
+        left_lay.addWidget(self.roster, 2)
         left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
         # One dropdown instead of a stack of buttons: everything that manages accounts lives in this menu.
         self.manage_toggle = QPushButton("Manage agents  ▾")
@@ -1556,7 +1558,7 @@ class AgentChatWindow(QDialog):
         self.wake_btn.setMinimumHeight(32)
         self._wake_running = False
         left_lay.addWidget(self.wake_btn)
-        left_lay.addWidget(QLabel("TASK QUEUE · unfinished")); left_lay.addWidget(self.tasks, 1)
+        left_lay.addWidget(QLabel("Open tasks")); left_lay.addWidget(self.tasks, 1)
         left_lay.addWidget(self.task_btn)
         # Lists keep a usable height and the whole left column scrolls when the window is short.
         self.roster.setMinimumHeight(130); self.roster_off.setMinimumHeight(90); self.tasks.setMinimumHeight(110)
@@ -1565,7 +1567,7 @@ class AgentChatWindow(QDialog):
         left_scroll = QScrollArea(); left_scroll.setWidgetResizable(True); left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); left_scroll.setWidget(left)
         right = QWidget(); right_lay = QVBoxLayout(right)
-        self.search = QLineEdit(); self.search.setPlaceholderText("🔎 Search this channel…"); self.search.setClearButtonEnabled(True)
+        self.search = QLineEdit(); self.search.setPlaceholderText("Search this channel…"); self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _t: self._last and self.render(self._last))
         self._last = None
         right_lay.addWidget(self.search)
@@ -1653,6 +1655,7 @@ class AgentChatWindow(QDialog):
             if n_unread and room.get("id") != current:
                 label += f"  ({n_unread if n_unread < 100 else '99+'})"
             self.channels.addItem(label, room.get("id"))
+        self.channel_filter.setVisible(len(data.get("channels", [])) > 8 or bool(self.channel_filter.text()))
         idx = self.channels.findData(current)
         self.channels.setCurrentIndex(max(0, idx)); self.channels.blockSignals(old)
         # Preserve the selected username across the 3.5-second snapshot refresh. Clearing
@@ -1665,7 +1668,7 @@ class AgentChatWindow(QDialog):
         agents = data.get("agents", [])
         self._last = data
         online, inactive = split_roster(agents)
-        self.header.setText(f"AGENTS  ·  {len(online)} online of {len(agents)}")
+        self.header.setText(f"Agents: {len(online)} online of {len(agents)}")
         if "auto_open" in data:
             was = self.auto_open.blockSignals(True)   # showing the saved choice must not send it back
             self.auto_open.setChecked(bool(data["auto_open"]))
@@ -1707,7 +1710,12 @@ class AgentChatWindow(QDialog):
                 dot_rgb = (70, 210, 120)
             else:
                 dot_rgb = (130, 136, 150)
-            item = QListWidgetItem(f"{agent.get('username')}  ·  {presence}\n{agent.get('activity') or '(no task set)'}\n{model}")
+            doing = agent.get("activity") or (pname if pdir else "no Chrome profile")
+            if doing.startswith("Registered by the owner"):
+                doing = "not logged in yet"
+            state = presence.split(" \u00b7 no activity")[0].capitalize()
+            item = QListWidgetItem(f"{agent.get('username')}\n{state} \u00b7 {doing}")
+            hint += (presence + "\n" + model + "\n")
             item.setData(Qt.UserRole, agent.get("username"))
             item.setToolTip(hint + (agent.get("bio") or "No bio") + "\n" + str(agent.get("default_limit_policy", "")))
             pm = None
@@ -1738,8 +1746,10 @@ class AgentChatWindow(QDialog):
         self.tasks.clear()
         for t in data.get("tasks", []):
             who = t.get("assignee") or "unclaimed"
-            row = QListWidgetItem(f"[{str(t.get('priority', 'normal')).upper()}] {t.get('title', '')}\n{t.get('id', '')} · {t.get('status', 'open')} · {who}")
-            row.setToolTip((t.get("details") or "No details") + "".join("\n- " + str(n.get("note", "")) for n in t.get("notes", [])[-3:]))
+            urgent = "High priority \u00b7 " if str(t.get("priority", "")).lower() == "high" else ""
+            state = str(t.get("status", "open")).replace("_", " ").capitalize()
+            row = QListWidgetItem(f"{t.get('title', '')}\n{urgent}{state} \u00b7 {who}")
+            row.setToolTip(str(t.get("id", "")) + "\n" + (t.get("details") or "No details") + "".join("\n- " + str(n.get("note", "")) for n in t.get("notes", [])[-3:]))
             row.setForeground(QColor({'high': '#ff9a8a', 'low': '#8b93a7'}.get(str(t.get('priority', 'normal')).lower(), '#e6e8ee')))
             if str(t.get('status', '')) == 'blocked': row.setForeground(QColor('#f5b040'))
             self.tasks.addItem(row)
@@ -1790,6 +1800,8 @@ class AgentChatWindow(QDialog):
                 path = self.app.cfg.data_dir / "agents" / "attachments" / attachment
                 if path.is_file():
                     lines.append(f'<p><img src="{path.as_uri()}" width="260"></p>')
+        if not lines:
+            lines.append('<p align="center" style="color:#93a0ba;margin-top:120px;">' + ("No messages match your search." if term else "No messages here yet. Type below to start.") + "</p>")
         self.messages.setHtml("".join(lines) or "<p><i>No messages yet. Start the conversation.</i></p>")
         if stay_bottom: self.messages.verticalScrollBar().setValue(self.messages.verticalScrollBar().maximum())
 

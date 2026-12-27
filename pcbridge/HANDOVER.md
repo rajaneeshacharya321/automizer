@@ -259,3 +259,4 @@ The owner's rule: once an agent starts working in this workflow it never stops u
 ## 27 Dec 2026
 - Agent chat is now the Chat page inside the main window (main_window.py, app.chat_view). show_chat() opens the window on that page.
 - Phone app: readable Projects screens; add, delete and rebind agents (server.py: /api/agent/add, /api/agent/delete, /api/agent/bind, /api/profiles). Full PC suite: 462 passed.
+- Chat page refined (app.py CHAT_QSS and render): navy/blue theme, two-line agent rows, simpler task rows, empty-channel text, channel filter only above 8 channels. 462 passed. The phone server is started through WMI so a pcbridge restart does not kill it.
