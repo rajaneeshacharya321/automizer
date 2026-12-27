@@ -42,6 +42,10 @@ def find_chrome(env=None) -> str | None:
 
 def provider_key(provider: str) -> str:
     low = (provider or "").casefold()
+    # Accounts may name the company instead of the chat product.
+    for company, key in (("anthropic", "claude"), ("openai", "chatgpt"), ("google", "gemini")):
+        if company in low:
+            return key
     return next((key for key in START_PAGES if key in low), "")
 
 
