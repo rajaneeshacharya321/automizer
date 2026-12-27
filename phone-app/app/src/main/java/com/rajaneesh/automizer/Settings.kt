@@ -52,6 +52,7 @@ fun SettingsScreen() {
 
     PageList {
         item { Header("Settings") }
+        item { AccessPanel() }
         item {
             Panel {
                 PanelTitle("Nudge")
