@@ -1,0 +1,15 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<style>body{margin:0;background:#111;color:#eee;font:16px sans-serif}img{width:100%}#pad{height:35vh;line-height:35vh;text-align:center;background:#252525;color:#777;touch-action:none}button,input{font:inherit;padding:12px;margin:3px}</style>
+<img id="s"><div id="pad">touchpad: tap = click</div>
+<input id="t" placeholder="type, then Send"><button onclick="act({k:'text',t:t.value});t.value=''">Send</button><br>
+<button onclick="act({k:'right'})">Right click</button><button onclick="act({k:'scroll',y:240})">▲</button><button onclick="act({k:'scroll',y:-240})">▼</button><button onclick="act({k:'key',t:'enter'})">Enter</button><button onclick="act({k:'key',t:'back'})">⌫</button><button onclick="act({k:'key',t:'esc'})">Esc</button><button onclick="act({k:'key',t:'win'})">Win</button>
+<script>
+let code=localStorage.code||(localStorage.code=prompt('Pairing code')||''),x,y,moved;
+const h=()=>({'X-Code':code});
+function bad(){localStorage.removeItem('code');document.body.textContent='Wrong code. Close the app and open it again.'}
+const act=c=>fetch('/act',{method:'POST',headers:h(),body:JSON.stringify(c)}).then(r=>r.ok||bad());
+async function shot(){try{const r=await fetch('/shot',{headers:h()});if(r.status==403)return bad();URL.revokeObjectURL(s.src);s.src=URL.createObjectURL(await r.blob())}catch(e){}setTimeout(shot,700)}shot();
+pad.ontouchstart=e=>{x=e.touches[0].clientX;y=e.touches[0].clientY;moved=0};
+pad.ontouchmove=e=>{const p=e.touches[0],dx=Math.round((p.clientX-x)*2),dy=Math.round((p.clientY-y)*2);if(dx||dy){moved=1;x=p.clientX;y=p.clientY;act({k:'move',x:dx,y:dy})}};
+pad.ontouchend=()=>moved||act({k:'left'});
+</script>
