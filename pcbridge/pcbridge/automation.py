@@ -59,6 +59,7 @@ BANNER_TEXTS = 150                             # the last texts on a page: the m
 
 DEFAULTS = {"continue": False, "popups": False, "nudge": False, "nudge_minutes": 3, "nudge_max": 3,
             "nudge_text": "continue"}
+DEFAULTS["resend"] = False         # v56 fallback, off: up to 3 more sends while the text is provably still in the box
 DEFAULTS["extra_enter"] = False    # v56 fallback, off: a third Enter when the text is still sitting in the box
 
 

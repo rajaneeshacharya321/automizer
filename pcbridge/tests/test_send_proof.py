@@ -52,7 +52,22 @@ def test_unreadable_page_is_not_reported_as_started():
 
 def test_third_enter_only_when_switched_on(monkeypatch):
     for on, enters in ((False, 2), (True, 3)):
-        monkeypatch.setattr(automation, "load_modes", lambda: {"extra_enter": on})
+        monkeypatch.setattr(automation, "load_modes", lambda: {"extra_enter": on, "resend": False})
         ops = Ops(readable_after=True)
         assert "did not send" in outcome(ops)
         assert ops.enters == enters
+
+
+def test_resend_is_capped(monkeypatch):
+    monkeypatch.setattr(automation, "load_modes", lambda: {"extra_enter": False, "resend": True})
+    ops = Ops(readable_after=True)
+    assert "after 3 more tries" in outcome(ops)
+    assert ops.enters == 5
+
+
+def test_resend_leaves_a_limit_screen_alone(monkeypatch):
+    monkeypatch.setattr(automation, "load_modes", lambda: {"extra_enter": False, "resend": True})
+    ops = Ops(readable_after=True)
+    ops.blocked = lambda hwnd: "limit"
+    assert "limit screen" in outcome(ops)
+    assert ops.enters == 2

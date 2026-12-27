@@ -24,6 +24,7 @@ import time
 from . import input_lock, limit_switch
 
 LOAD_WAIT = 7.0           # seconds the new window gets to load when the page cannot be read
+RESENDS, RESEND_WAIT = 3, 8.0
 READY_WAIT = 90.0         # how long a chat page may take to show its message box
 APPEAR_POLLS = 12         # x 0.5 s to wait for the new Chrome window to show up
 SECONDS_PER_AGENT = 12    # rough, for the "this will take about" line
@@ -80,7 +81,7 @@ def _squash(text) -> str:
     return "".join(str(text).split()).casefold()
 
 
-def _send_checked(ops, hwnd, box, text):
+def _send_checked(ops, hwnd, box, text, should_stop=lambda: False):
     """Paste `text` into the chat box of window `hwnd` and press Enter, checking each step. Returns the outcome."""
     mark = _squash(text)[:40]
     for attempt in range(3):
@@ -119,7 +120,36 @@ def _send_checked(ops, hwnd, box, text):
                 return "started"
         if unread:                               # never guess, and never send again blind
             return "not sure it was sent: the page could not be read after Enter; check its window before waking again"
+    if load_modes()["resend"]:
+        return (yield from _resend(ops, hwnd, mark, should_stop))
     return "pasted, but it did not send; press Send in its window"
+
+
+def _resend(ops, hwnd, mark, should_stop):
+    """Press Enter again, at most RESENDS times, only while our text is provably still in the box."""
+    blocked = getattr(ops, "blocked", None)
+    for _ in range(RESENDS):
+        yield RESEND_WAIT
+        if should_stop():
+            return "not resent: stopped"
+        why = blocked(hwnd) if blocked else ""
+        if why:
+            return f"not resent: the page shows a {why} screen"
+        now = ops.composer(hwnd)
+        if now is None:
+            return "not sure it was sent: the page could not be read; check its window before waking again"
+        if mark not in _squash(ops.box_text(now)):
+            if ops.send_ready(hwnd):
+                return "not resent: the chat box changed; check its window"
+            return "started"
+        if ops.foreground_window() != hwnd:
+            return "pasted, but focus moved before Enter; press Enter in its window yourself"
+        ops.enter()
+        yield 2.0
+        now = ops.composer(hwnd)
+        if now is not None and mark not in _squash(ops.box_text(now)) and not ops.send_ready(hwnd):
+            return "started"
+    return f"pasted, but it did not send after {RESENDS} more tries; press Send in its window"
 
 
 def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=lambda: False, ready_wait=READY_WAIT):
@@ -190,7 +220,7 @@ def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait
             if page_url and not is_new_chat(page_url(hwnd)):
                 results.append((name, "its window left the new-chat page; nothing was pasted"))
                 continue
-            results.append((name, (yield from _send_checked(ops, hwnd, box, prompt_for(prompt, name)))))
+            results.append((name, (yield from _send_checked(ops, hwnd, box, prompt_for(prompt, name), should_stop))))
             yield 2.0
             continue
         yield load_wait
@@ -242,6 +272,7 @@ class WindowsOps:
             return                                    # no UI Automation: the fixed wait is used instead
         self.com, self.composer, self.box_text, self.focus_box = chrome.com, chrome.composer, chrome.text, chrome.focus
         self.page_url, self.close_popup = chrome.page_url, chrome.close_popup
+        self.blocked = lambda hwnd: next(filter(None, (chrome.blocked(d, u) for d, u in chrome.documents(hwnd))), "")
         self.send_ready = lambda hwnd: chrome.send_button(hwnd) is not None
 
     def chrome_windows(self):

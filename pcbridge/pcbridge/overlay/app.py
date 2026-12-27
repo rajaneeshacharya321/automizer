@@ -2345,7 +2345,8 @@ class App(QObject):
         sub = menu.addMenu("Popups, Continue and nudge")
         switches = {}
         for key, label in (("popups", "Close harmless popups"), ("continue", "Press Continue"),
-                           ("nudge", "Nudge stopped agent chats"), ("extra_enter", "Fallback: third Enter if not sent")):
+                           ("nudge", "Nudge stopped agent chats"), ("extra_enter", "Fallback: third Enter if not sent"),
+                           ("resend", "Fallback: resend up to 3 times")):
             act = sub.addAction(label)
             act.setCheckable(True)
             act.triggered.connect(lambda on, k=key: automation.save_modes({k: on}))
