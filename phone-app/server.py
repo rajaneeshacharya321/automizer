@@ -263,6 +263,8 @@ def get(path: str, q: dict):
     if path == "/api/chat":
         reply = hub({"type": "chat_snapshot", "channel": q.get("channel", "general")}, "chat_snapshot")
         return {"channels": reply["channels"], "unread": reply["unread"], "messages": reply["messages"][-100:]}
+    if path == "/api/profiles":
+        return {"profiles": hub({"type": "chat_chrome_profiles"}, "chat_chrome_profiles")["profiles"]}
     if path == "/api/wake":
         plan = wake_plan()
         return {"targets": plan["targets"], "skipped": plan["skipped"], **wake_status()}
@@ -293,6 +295,15 @@ def post(path: str, c: dict):
         hub({"type": "chat_send", "channel": c.get("channel", "general"), "message": c["message"]}, "chat_sent")
     elif path == "/api/agent":
         hub({"type": "chat_set_agent_status", "username": c["username"], "status": c["status"]}, "chat_update")
+    elif path == "/api/agent/add":
+        hub({"type": "chat_register_agent", "username": c["username"], "provider": c.get("provider", "claude")},
+            "chat_agent_registered")
+    elif path == "/api/agent/delete":
+        hub({"type": "chat_delete_agent", "username": c["username"]}, "chat_agent_deleted")
+    elif path == "/api/agent/bind":
+        folder = str(c.get("profile_dir") or "")
+        hub({"type": "chat_bind_chrome", "username": c["username"], "profile_dir": folder, "clear": not folder},
+            "chat_update")
     elif path == "/api/wake":
         wake_start(c.get("agents", []), str(c.get("message", "")))
     elif path == "/api/wake/stop":

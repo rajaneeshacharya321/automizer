@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,17 +47,77 @@ fun AgentsScreen() {
 @Composable
 private fun AgentList() {
     val data = AppState.overview
+    var adding by remember { mutableStateOf(false) }
     PageList {
-        item { Spacer(Modifier.height(2.dp)) }
+        item {
+            Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Add agent") }
+        }
         if (data == null) item { Loading() }
         else if (data.agents.isEmpty()) item { Muted("No agents have registered yet.") }
-        else items(data.agents.sortedBy(::statusRank)) { AgentCard(it) }
+        else items(data.agents.sortedBy(::statusRank), key = { it.name }) { AgentCard(it) }
     }
+    if (adding) AddAgent { adding = false }
+}
+
+@Composable
+private fun AddAgent(close: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var provider by remember { mutableStateOf("claude") }
+    AlertDialog(onDismissRequest = close, title = { Text("Add agent") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it.trim().take(32) }, label = { Text("Name, like Rajaneesh2-Claude") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("claude" to "Claude", "chatgpt" to "ChatGPT").forEach { (key, word) ->
+                        FilterChip(provider == key, { provider = key }, label = { Text(word) })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.length >= 3, onClick = {
+                AppState.change("Agent added") { Api.post("/api/agent/add", "username" to name, "provider" to provider) }
+                close()
+            }) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+}
+
+/** Pick the Chrome profile (on the PC) that this agent's chat runs in. */
+@Composable
+private fun ProfilePicker(agent: Agent, close: () -> Unit) {
+    var profiles by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    var failed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(agent.name) {
+        try {
+            profiles = Api.get("/api/profiles").optJSONArray("profiles").objects()
+                .map { it.text("dir") to listOf(it.text("name"), it.text("email")).filter(String::isNotBlank).joinToString(" · ") }
+        } catch (e: ApiError) {
+            failed = e.message
+        }
+    }
+    fun bind(dir: String) {
+        AppState.change("Profile saved") { Api.post("/api/agent/bind", "username" to agent.name, "profile_dir" to dir) }
+        close()
+    }
+    AlertDialog(onDismissRequest = close, title = { Text("Chrome profile") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                failed?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (profiles == null && failed == null) Loading()
+                profiles?.forEach { (dir, label) -> TextButton(onClick = { bind(dir) }) { Text(label.ifBlank { dir }) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = { bind("") }) { Text("No profile") } },
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
 }
 
 @Composable
 private fun AgentCard(agent: Agent) = Panel {
     var menu by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     AgentRow(agent)
     val where = listOf(agent.provider, agent.profile).filter { it.isNotBlank() }.joinToString(" · ")
     if (where.isNotEmpty()) Muted(where)
@@ -68,17 +129,31 @@ private fun AgentCard(agent: Agent) = Panel {
             AppState.agentTab = 2
         }) { Text("Message") }
         Box {
-            TextButton(onClick = { menu = true }) { Text("Status") }
+            TextButton(onClick = { menu = true }) { Text("Manage") }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                listOf("available", "offline", "unknown").forEach { status ->
+                listOf("available", "limited", "offline", "unknown").forEach { status ->
                     DropdownMenuItem(text = { Text("Mark ${statusWord(status)}") }, onClick = {
                         menu = false
                         AppState.change { Api.post("/api/agent", "username" to agent.name, "status" to status) }
                     })
                 }
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("Change Chrome profile") }, onClick = { menu = false; picking = true })
+                DropdownMenuItem(text = { Text("Delete account", color = MaterialTheme.colorScheme.error) },
+                    onClick = { menu = false; deleting = true })
             }
         }
     }
+    if (picking) ProfilePicker(agent) { picking = false }
+    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Delete ${agent.name}?") },
+        text = { Text("This removes the account for good. Its unfinished tasks go back to the queue.") },
+        confirmButton = {
+            TextButton(onClick = {
+                deleting = false
+                AppState.change("Account deleted") { Api.post("/api/agent/delete", "username" to agent.name) }
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } })
 }
 
 @Composable

@@ -15,6 +15,32 @@ import androidx.compose.ui.unit.dp
 
 private val STATUSES = listOf("Not started", "In progress", "In review", "Blocked", "Done")
 
+/** The PC window's words for each group. */
+fun groupWord(group: String) = when (group) {
+    "Blocked" -> "Stuck"
+    "In progress" -> "Being worked on"
+    "In review" -> "Being checked"
+    "Not started" -> "Not started yet"
+    "At launch" -> "Saved for launch"
+    "Done" -> "Finished"
+    else -> group
+}
+
+/** One coloured dot and count per group that has tasks. */
+@Composable
+fun CountLegend(counts: Map<String, Int>) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        groupColors.keys.forEach { group ->
+            val n = counts[group] ?: 0
+            if (n > 0) Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Dot(groupColors.getValue(group), 8.dp)
+                Muted("$n ${groupWord(group).lowercase()}")
+            }
+        }
+    }
+}
+
 @Composable
 fun ProjectsScreen() {
     val data = AppState.overview
@@ -32,7 +58,7 @@ fun ProjectScreen(name: String) {
     var failed by remember(name) { mutableStateOf<String?>(null) }
     var version by remember(name) { mutableStateOf(0) }
     var open by remember(name) { mutableStateOf<String?>(null) }
-    var showDone by remember(name) { mutableStateOf(false) }
+    var shown by remember(name) { mutableStateOf(groupColors.keys - "Done") }
     var adding by remember(name) { mutableStateOf(false) }
 
     LiveEffect(name to version) {
@@ -66,20 +92,32 @@ fun ProjectScreen(name: String) {
             if (failed == null) item { Loading() }
         } else {
             item {
-                FilterChip(showDone, { showDone = !showDone },
-                    label = { Text("Show done (${all.count { it.group == "Done" }})") })
+                val counts = all.groupingBy { it.group }.eachCount()
+                Panel {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("${counts["Done"] ?: 0}", style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold, color = Green)
+                        Text("of ${all.size} tasks finished", Modifier.padding(bottom = 6.dp))
+                    }
+                    StackBar(counts)
+                    CountLegend(counts)
+                }
             }
             groupColors.keys.forEach { group ->
-                val rows = if (group == "Done" && !showDone) emptyList() else all.filter { it.group == group }
+                val rows = all.filter { it.group == group }
                 if (rows.isNotEmpty()) {
                     item {
-                        Row(verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { shown = if (group in shown) shown - group else shown + group },
+                            modifier = Modifier.fillMaxWidth()) {
                             Dot(groupColors.getValue(group))
-                            Text("$group · ${rows.size}", fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.width(10.dp))
+                            Text("${groupWord(group)} (${rows.size})", Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground)
+                            Text(if (group in shown) "Hide" else "Show")
                         }
                     }
-                    items(rows) { task ->
+                    if (group in shown) items(rows) { task ->
                         val key = task.file + task.id + task.title
                         TaskCard(name, task, open == key, toggle = { open = if (open == key) null else key }, edit = ::edit)
                     }
@@ -98,12 +136,15 @@ private fun TaskCard(
     project: String, t: ProjectTask, expanded: Boolean, toggle: () -> Unit,
     edit: (String, Array<out Pair<String, Any>>) -> Unit,
 ) = Panel(onClick = toggle) {
-    Text(if (t.id.isEmpty()) t.title else "${t.id}  ${t.title}", fontWeight = FontWeight.Medium,
+    Text(t.title, fontWeight = FontWeight.Medium,
         maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-    if (t.steps.isNotEmpty()) Muted("${t.steps.count { it.done }} of ${t.steps.size} steps done")
+    val facts = listOf(t.id, if (t.steps.isEmpty()) "" else "${t.steps.count { it.done }} of ${t.steps.size} steps")
+        .filter { it.isNotEmpty() }.joinToString(" · ")
+    if (facts.isNotEmpty()) Muted(facts)
     if (!expanded) return@Panel
+    HorizontalDivider()
     if (t.about.isNotEmpty()) Text(t.about, style = MaterialTheme.typography.bodyMedium)
-    if (t.why.isNotEmpty() && t.why != "-") Muted("Done when: ${t.why}")
+    if (t.why.isNotEmpty() && t.why != "-") Muted("Finished when: ${t.why}")
     Muted("From ${t.file}")
     t.steps.forEachIndexed { index, step ->
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -113,11 +154,12 @@ private fun TaskCard(
             Text(step.label, style = MaterialTheme.typography.bodyMedium)
         }
     }
+    Muted("Move to")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         STATUSES.forEach { status ->
             FilterChip(t.group == status, {
                 edit("/api/project/status", arrayOf("file" to t.file, "id" to t.id, "group" to status))
-            }, label = { Text(status) })
+            }, label = { Text(groupWord(status)) })
         }
     }
     val label = if (t.id.isEmpty()) t.title else "${t.id} ${t.title}"

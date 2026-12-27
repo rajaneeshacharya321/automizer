@@ -149,12 +149,13 @@ fun AgentRow(agent: Agent) {
 
 @Composable
 fun ProjectCard(p: Project) = Panel(onClick = { AppState.push(Page.ProjectPage(p.name)) }) {
-    PanelTitle(p.name)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PanelTitle(p.name) }
+        PanelTitle(if (p.tasks > 0) "${100 * (p.counts["Done"] ?: 0) / p.tasks}%" else "")
+    }
     StackBar(p.counts)
-    val blocked = p.counts["Blocked"] ?: 0
-    Muted("${p.counts["Done"] ?: 0} of ${p.tasks} tasks done" +
-        (if (p.steps > 0) " · ${p.stepsDone}/${p.steps} steps" else "") +
-        (if (blocked > 0) " · $blocked blocked" else ""))
+    CountLegend(p.counts)
+    Muted("${p.tasks} tasks" + (if (p.steps > 0) " · ${p.stepsDone} of ${p.steps} steps done" else ""))
 }
 
 /** Pick agents and a message; the PC opens a new chat for each in its own Chrome profile. */
