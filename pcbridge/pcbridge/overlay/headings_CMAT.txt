@@ -1,0 +1,129 @@
+T-001 Set up the notes and checks that let a new AI chat continue the work
+T-002 Test whether a brand-new AI chat can pick up the project from the notes
+T-003 Check CMAT exam facts against official Tribhuvan University notices
+T-004 Score other CMAT prep websites to see what they do well and badly
+T-005 Review the CMAT Nepal website while signed in with a test account
+T-006 Prepare interview questions, a poll and sample profiles for students
+T-007 Choose the site's name, web address and brand style
+T-008 Start version history for the code and back it up privately on GitHub
+T-009 Decide whether questions get written while the site is being built
+T-010 List every page the site needs and what each web address will be
+T-011 Create the logo, colours, fonts and writing tone
+T-012 Build reusable buttons and layouts, with light and dark themes
+T-013 Design the Home, test, result, dashboard and guide screens
+T-014 Set up the website's code project with automatic quality checks
+T-015 Set up the online database and connect the website to it
+T-016 Build page layouts that Google can find and that share well
+T-017 Publish CMAT exam guide pages using only verified facts
+T-265 Write drafts: what CMAT is, who can apply and how to apply
+T-266 Write drafts: exam pattern, syllabus, dates, notices and results
+T-267 Put the approved exam guides on the website as real pages
+T-018 Make a page for each degree you can enter through CMAT
+T-268 Collect official sources for the eight degree programmes
+T-357 Write draft text for the eight degree programme pages
+T-359 Confirm the BMS programme and its subjects from official sources
+T-019 Make the About, Contact, privacy, terms and cookie pages
+T-362 Write the page explaining how practice questions are made and checked
+T-364 Write the About page saying the site is independent of the university
+T-366 Gather facts for a qualified person to review privacy and terms
+T-367 Write the Contact page, including how to report a wrong question
+T-368 Check whether the question bank and sample test are ready to publish
+T-369 Check the question review sheet is ready for a human expert
+T-370 Write safe steps for checking that data backups can be restored
+T-371 Make one list of the things only the site owner can do
+T-373 Check degree names and whether each still runs, using university records
+T-020 Put the site online with visitor stats, error and downtime alerts
+T-021 Offer a free sample test of about 8 questions without signing up
+T-022 Write sample questions and have an expert check them (paused)
+T-023 Define the format every question must follow and check it automatically
+T-024 Write short instructions for AI helpers on research, content and testing
+T-025 Make a Chrome tool that records other sites for review without screenshots
+T-026 Upload the code publicly, run automatic checks and make a preview site
+T-027 Build the first home page, styled like an exam answer sheet
+T-028 Before launch, remove demo questions, placeholder names and dead links
+T-029 Add the logo, top menu and playful extras to the home page
+T-116 Maybe later: printable practice sets with an answer bubble sheet
+T-117 Share the pencil and pen effects so every page uses the same ones
+T-118 Build the sample test screen: question paper beside an answer sheet
+T-119 Animate the finished answer sheet being scanned and marked
+T-120 Improve the pencil and red pen sounds
+T-121 Let students print their marked sheet and the explained answers
+T-122 Give practice, results, dashboard and sign-in pages the same look
+T-123 Answer open questions about what data the site stores and how
+T-124 Choose which extra pages and features to add
+T-125 Add test screen switches for pencil, red pen and plane effects
+T-126 Make filled bubbles look shaded by hand, different every time
+T-127 End marking with a rubber stamp animation that can be skipped
+T-128 Add a plain exam layout students can switch to
+T-129 Make a trial design of the sign-in step and student dashboard
+T-380 Point the owner to the trial dashboard design so it can be reviewed
+T-130 Build the first student dashboard: saved tests, goals and weak topics
+T-131 Add real Google and email sign-in and keep the guest's first test
+T-132 Redesign the home page to look calmer, with sign-in at the side
+T-133 Show the daily 10-question goal, weekly progress and streak
+T-134 Show the student's weakest topics from recent tests
+T-135 Let students continue a test they closed halfway
+T-136 Add an exam date countdown note to the dashboard
+T-137 Send the scanned sheet to the dashboard and link returning visitors there
+T-138 Add sign-in screens while still letting guests use the dashboard
+T-139 Let students enter the exam date in Nepali (BS) or English (AD) dates
+T-140 Keep Google, email and sample test buttons visible on the home page
+T-143 Polish the look of navigation, mock tests and dashboard
+T-246 Fix anything cut off or overflowing on small phone screens
+T-253 Repair the automatic test of the sample test after design changes
+T-250 Check study guides are accessible and drafts stay unpublished
+T-142 Replace the crowded top of the home page with one clear way in
+T-141 Old dashboard sidebar and card layout task, replaced by T-248
+T-248 Redesign the dashboard with an exam date sidebar and study cards
+T-030 Create the database and stop students seeing answers or others' data
+T-031 Build accounts, user roles and first-time setup
+T-032 Build the staff area to add, import, review and publish questions
+T-033 Let staff build mock tests, write articles and notices, and set roles
+T-034 Let students report a wrong question, with a queue for editors
+T-251 Link each error report straight to the question in the editor
+T-035 Let students download their data, delete it or close their account
+T-255 Check the download, delete and close account features against the notes
+T-258 Add a plain page explaining what data the site keeps
+T-036 Keep exam timing and marks in one setting so every page matches
+T-037 Plan who writes questions, the rules, and draft the first 100
+T-038 Show official notices and warn staff when dates are outdated
+T-254 Test that the notices feed and old-date warning work
+T-050 Let students practise by topic, against time, or redo mistakes
+T-051 Make tests survive closing or lost internet without losing answers
+T-052 Build the full mock test screen, including on small phones
+T-053 Mark tests on the server so answers cannot be seen early
+T-054 Let the site be installed on phones and work without internet
+T-055 Test a full mock automatically, including network drops and phones
+T-056 Prepare 300 checked questions and 2 full mock tests
+T-057 Check the test page loads fast enough
+T-070 Show results with score, section marks, timing and explanations
+T-264 Record and show how long the student spent on each question
+T-263 Show right, wrong and blank counts for each section
+T-071 Show real progress, weak topics and time per question
+T-072 Bring back wrong, skipped and saved questions for revision
+T-262 Check the mistake notebook and bookmarks match the notes
+T-073 Create a study plan based on the exam date and past practice
+T-074 Estimate exam readiness only when there is enough practice data
+T-075 Show both BS and AD dates
+T-076 Make the site usable by keyboard and screen reader users
+T-077 Make the site fast on an average phone with a 4G connection
+T-078 Trial the site with 10 to 20 students and collect feedback
+T-079 Have every published question reviewed a second time
+T-090 Check security: who can access what, abuse limits and secret keys
+T-260 Check the outside code packages for known security problems
+T-091 Practise restoring a backup and set up failure alerts
+T-092 Test that the site copes with heavy traffic in exam season
+T-093 Confirm everything needed for launch is finished, with proof
+T-094 Prepare 1,200 checked questions and 10 full mock tests
+T-095 Run the launch checklist, open quietly, then launch publicly
+T-110 Grow to 3,000 questions and add monthly current affairs
+T-111 Hold a live national mock test with rankings
+T-112 List colleges with sources and the date each was checked
+T-113 Maybe add a paid plan with local payment methods
+T-114 Make an Android app version of the site
+T-115 Send study reminders by email, Telegram or WhatsApp
+T-609 Make the test screen load faster
+T-610 Make the results screen load faster
+T-611 Trim the home page code to fit its size limit
+T-612 Add a Nepali language switch
+T-613 Test sign-in and roles on the real database

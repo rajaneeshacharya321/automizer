@@ -438,6 +438,25 @@ def teach(x0: float, y0: float, x1: float, y1: float, chrome=None) -> Path:
     return path
 
 
+def teach_at_cursor() -> Path:
+    """Learn the button the mouse is pointing at, on the main screen."""
+    from ctypes import wintypes
+    physical_pixels()
+    user, point = ctypes.windll.user32, wintypes.POINT()
+    user.GetCursorPos(ctypes.byref(point))
+    x, y = point.x / user.GetSystemMetrics(0), point.y / user.GetSystemMetrics(1)
+    if not (0 <= x < 1 and 0 <= y < 1):
+        raise ValueError("Not learned: point at a button on the main screen.")
+    return teach(x, y, x, y)
+
+
+def forget_taught() -> int:
+    pictures = list(POPUPS.glob("*.png"))
+    for path in pictures:
+        path.unlink(missing_ok=True)
+    return len(pictures)
+
+
 class Watcher:
     """One pass over the AI pages per `tick`: close popups, press Continue, nudge chats that stopped."""
 

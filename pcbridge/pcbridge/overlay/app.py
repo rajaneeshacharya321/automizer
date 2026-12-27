@@ -2046,6 +2046,14 @@ class App(QObject):
 
         self.tray = QSystemTrayIcon(make_icon())
         menu = QMenu()
+        menu.addAction("Automizer").triggered.connect(self.show_main)
+        from . import shortcuts
+        self.startup_act = menu.addAction("Start with Windows")
+        self.startup_act.setCheckable(True)
+        self.startup_act.setChecked(shortcuts.STARTUP.exists())
+        self.startup_act.toggled.connect(shortcuts.set_startup)
+        self._add_watcher_menu(menu)
+        menu.addSeparator()
         self.status_item = menu.addAction("pcbridge: waiting for server")
         self.status_item.setEnabled(False)
         self.server_item = menu.addAction("Server: stopped")
@@ -2332,6 +2340,52 @@ class App(QObject):
         self._log_view.raise_()
         self._log_view.activateWindow()
 
+    def _add_watcher_menu(self, menu):
+        from .. import automation
+        sub = menu.addMenu("Popups, Continue and nudge")
+        switches = {}
+        for key, label in (("popups", "Close harmless popups"), ("continue", "Press Continue"),
+                           ("nudge", "Nudge stopped agent chats"), ("extra_enter", "Fallback: third Enter if not sent")):
+            act = sub.addAction(label)
+            act.setCheckable(True)
+            act.triggered.connect(lambda on, k=key: automation.save_modes({k: on}))
+            switches[key] = act
+
+        def refresh():                       # the phone app can change these too
+            modes = automation.load_modes()
+            for key, act in switches.items():
+                act.setChecked(modes[key])
+
+        def say(text):
+            self.tray.showMessage("Automizer", text, QSystemTrayIcon.Information, 6000)
+
+        def learn():
+            try:
+                automation.teach_at_cursor()
+                say("Button learned. It is clicked only while popup closing is on.")
+            except Exception as exc:
+                say(str(exc))
+
+        def start_learning():
+            say("Point the mouse at the button. It is captured in 5 seconds.")
+            QTimer.singleShot(5000, learn)
+
+        sub.aboutToShow.connect(refresh)
+        refresh()
+        sub.addSeparator()
+        sub.addAction("Teach a popup button…").triggered.connect(start_learning)
+        sub.addAction("Forget taught buttons").triggered.connect(
+            lambda: say(f"Forgot {automation.forget_taught()} taught button(s)."))
+
+    def show_main(self):
+        from .main_window import MainWindow
+        if getattr(self, 'main_win', None) is None:
+            self.main_win = MainWindow(self)
+            self.main_win.setWindowIcon(make_icon())
+        self.main_win.showNormal()
+        self.main_win.raise_()
+        self.main_win.activateWindow()
+
     def show_chat(self):
         if getattr(self, "_chat_view", None) is None:
             self._chat_view = AgentChatWindow(self)
@@ -2430,11 +2484,23 @@ def main(argv=None):
     lock = QLockFile(QDir.temp().filePath("pcbridge_overlay.lock"))
     if not lock.tryLock(100):
         print("pcbridge overlay is already running (see the tray icon).")
+        Path(QDir.temp().filePath("automizer_open")).touch()     # ask the running copy to show its window
         return 0
     if not QSystemTrayIcon.isSystemTrayAvailable():
         print("No system tray available; the overlay still works but has no menu.")
     ui = App(cfg, serve=args.serve)
     app.aboutToQuit.connect(ui.shutdown)
+    flag = Path(QDir.temp().filePath("automizer_open"))
+    flag.unlink(missing_ok=True)
+    opener = QTimer()
+
+    def open_if_asked():
+        if flag.exists():
+            flag.unlink(missing_ok=True)
+            ui.show_main()
+
+    opener.timeout.connect(open_if_asked)
+    opener.start(1000)
     code = app.exec()
     lock.unlock()
     return code
