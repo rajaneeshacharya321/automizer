@@ -19,6 +19,7 @@ checks that the text arrived in it and that it was sent, and retries instead of 
 from __future__ import annotations
 
 import contextlib
+import threading
 import time
 
 from . import input_lock, limit_switch
@@ -330,6 +331,50 @@ def run(targets, prompt, results, should_stop=lambda: False):
     finally:
         if ops.changed_clipboard:            # a run that found the keyboard busy must not touch it
             pyperclip.copy(before)
+
+
+class Runner:
+    """This process's one background wake run, shared by the wake_agents tool and the owner's chat commands."""
+
+    def __init__(self):
+        self.results: list = []
+        self.total = 0
+        self.thread = None
+        self.cancel = threading.Event()
+
+    def busy(self) -> bool:
+        return bool(self.thread and self.thread.is_alive())
+
+    def start(self, targets, message, stopped=lambda: False, on_done=None) -> bool:
+        """Wake `targets` in the background. False when a run is already going. `on_done(summary)` is called at the end."""
+        if self.busy():
+            return False
+        self.cancel.clear()
+        results = self.results = []
+        self.total = len(targets)
+
+        def work():
+            try:
+                run(targets, message, results, should_stop=lambda: self.cancel.is_set() or stopped())
+            except Exception as exc:
+                results.append(("automizer", f"the run stopped: {type(exc).__name__}: {exc}"[:200]))
+            if on_done:
+                on_done(summary(results))
+
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+        return True
+
+    def stop(self) -> bool:
+        """Agents not reached yet are skipped. False when nothing is running."""
+        if not self.busy():
+            return False
+        self.cancel.set()
+        return True
+
+    def report(self) -> str:
+        done = "\n".join(f"{name}: {outcome}" for name, outcome in self.results)
+        return f"{'Running' if self.busy() else 'Finished'}: {len(self.results)} of {self.total} done.\n{done}".strip()
 
 
 def send_to(hwnd, text) -> str:

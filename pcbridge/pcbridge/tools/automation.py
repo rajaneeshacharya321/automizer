@@ -5,19 +5,11 @@ The auto-Continue and popup modes are the owner's switches (phone app), so no to
 """
 from __future__ import annotations
 
-import threading
-
 from .. import wake_all
 
 
 def register(server, ctx):
-    run = {"results": [], "thread": None, "total": 0}
-
-    def work(targets, message):
-        try:
-            wake_all.run(targets, message, run["results"], should_stop=lambda: ctx.safety.panicked)
-        except Exception as exc:
-            run["results"].append(("automizer", f"the run stopped: {type(exc).__name__}: {exc}"[:200]))
+    runner = ctx.wake_runner = wake_all.Runner()      # also used by the owner's /wake and /stop in the chat
 
     @server.tool()
     async def wake_agents(token: str, message: str, agents: list[str] | None = None) -> str:
@@ -28,7 +20,7 @@ def register(server, ctx):
             return str(exc)
         if not message.strip():
             return "The message is empty."
-        if run["thread"] and run["thread"].is_alive():
+        if runner.busy():
             return "A wake run is already going; see wake_status."
         targets, skipped = wake_all.plan_wake(ctx.agents.roster(), ctx.limit_switch.excluded)
         wanted = {a.casefold() for a in agents or []}
@@ -39,14 +31,11 @@ def register(server, ctx):
         names = ", ".join(t["username"] for t in chosen)
         async with ctx.action("wake_agents", detail={"agents": names[:200]},
                               approval=f"Wake {names} with this message:\n{message[:500]}"):
-            run["results"], run["total"] = [], len(chosen)
-            run["thread"] = threading.Thread(target=work, args=(chosen, message), daemon=True)
-            run["thread"].start()
+            if not runner.start(chosen, message, stopped=lambda: ctx.safety.panicked):
+                return "A wake run is already going; see wake_status."
         return f"Waking {names} (about {wake_all.estimate_seconds(len(chosen))} s). Call wake_status for the outcome."
 
     @server.tool()
     async def wake_status() -> str:
         """How the last wake_agents run went."""
-        going = bool(run["thread"] and run["thread"].is_alive())
-        done = "\n".join(f"{name}: {outcome}" for name, outcome in run["results"])
-        return f"{'Running' if going else 'Finished'}: {len(run['results'])} of {run['total']} done.\n{done}".strip()
+        return runner.report()

@@ -1,0 +1,134 @@
+"""Slash commands the owner types in the Automizer chat: /wake, /send, /auto, /popups, /nudge, /stop, /status, /help.
+
+Only the chat window's and the phone app's send path comes here (server.py `chat_send`). An agent's agent_message
+never does, so no AI can run these. A command and its answer are stored for the owner only: no agent receives them.
+"""
+from __future__ import annotations
+
+import re
+
+from . import automation, wake_all
+
+DEFAULT_MESSAGE = "{agent}, log in to Automizer as {agent}, check your inbox and tasks, and carry on with your work."
+SWITCHES = {"/auto": ("continue", "Auto-Continue"), "/popups": ("popups", "Popup closing"), "/nudge": ("nudge", "Nudge")}
+HELP = """/wake @name [message]  open a new chat for that agent and send it. @everyone wakes all that can be woken.
+/send @name message  the same with your own message. {agent} becomes each agent's name.
+/auto on|off  press Continue when a reply is cut off.
+/popups on|off  close harmless popups.
+/nudge on|off  type "continue" into an agent chat that has stopped.
+/stop  end the wake run. /stop all also turns auto-Continue, popups and nudge off.
+/status  what is running and what is switched on."""
+
+
+def is_command(text: str) -> bool:
+    """One slash word at the start, such as /wake. A path like /usr/bin is ordinary text."""
+    return bool(re.match(r"/[A-Za-z]+(\s|$)", str(text).strip()))
+
+
+def split_targets(rest: str):
+    """'@a @b do this' -> (['a', 'b'], 'do this')"""
+    names = []
+    while match := re.match(r"@([A-Za-z0-9_.\-]+)[,:]?(\s+|$)", rest):
+        names.append(match.group(1))
+        rest = rest[match.end():]
+    return names, rest.strip()
+
+
+def status(ctx) -> str:
+    runner, modes = ctx.wake_runner, automation.load_modes()
+    lines = [runner.report() if runner.total else "No wake run since Automizer started."]
+    switches = [f"{label} {'on' if modes[key] else 'off'}" for key, label in SWITCHES.values()]
+    extras = [name for key, name in (("resend", "resend"), ("extra_enter", "extra Enter")) if modes[key]]
+    lines.append(", ".join(switches) + (f". Fallbacks on: {', '.join(extras)}" if extras else "") + ".")
+    if ctx.safety.panicked:
+        lines.append("Stopped by the panic hotkey: nothing is clicked or typed until you reset it.")
+    elif ctx.safety.paused:
+        lines.append("Paused: the watcher waits.")
+    return "\n".join(lines)
+
+
+def switch(word: str, rest: str) -> str:
+    key, label = SWITCHES[word]
+    choice = rest.strip().lower()
+    if choice in ("on", "off"):
+        automation.save_modes({key: choice == "on"})
+        return f"{label} is {choice}."
+    if not choice:
+        return f"{label} is {'on' if automation.load_modes()[key] else 'off'}. Use {word} on or {word} off."
+    return f"Use {word} on or {word} off."
+
+
+def stop(ctx, rest: str) -> str:
+    said = ["Stopping the wake run: agents not reached yet are skipped." if ctx.wake_runner.stop()
+            else "No wake run is going."]
+    if rest.strip().lower() == "all":
+        automation.save_modes({key: False for key, _ in SWITCHES.values()})
+        said.append("Auto-Continue, popup closing and nudge are off.")
+    return " ".join(said)
+
+
+def wake(word: str, rest: str, ctx, dm_agent: str = "", on_done=None) -> str:
+    if ctx.safety.panicked:
+        return "Automizer is stopped by the panic hotkey. Reset it first."
+    if ctx.wake_runner.busy():
+        return "A wake run is already going. /status shows it, /stop ends it."
+    names, message = split_targets(rest)
+    if word == "/send" and not message:
+        return "Use /send @name your message, or /send @everyone your message."
+    targets, skipped = wake_all.plan_wake(ctx.agents.roster(), ctx.limit_switch.excluded)
+    ready = [t for t in targets if t["checked"]]
+    if not names and dm_agent:
+        names = [dm_agent]
+    if not names:                                 # never start a run for people the owner has not seen named
+        if not ready:
+            return "No agent can be woken: give them a Chrome profile first."
+        return (f"Nothing was sent. Say who: {word} @name, or {word} @everyone for "
+                f"{', '.join(t['username'] for t in ready)}.")
+    wanted = {n.casefold() for n in names}
+    chosen = [t for t in targets if (t["checked"] and "everyone" in wanted) or t["username"].casefold() in wanted]
+    reasons = {name.casefold(): why for name, why in skipped}
+    known = {t["username"].casefold() for t in targets}
+    lines = [f"Not woken: {n} ({reasons.get(n.casefold(), 'no such agent')})." for n in names
+             if n.casefold() != "everyone" and n.casefold() not in known]
+    if not chosen:
+        return "\n".join(["Nobody to wake."] + lines)
+    lines += [f"Note: {t['username']} {t['note']}." for t in chosen if t["note"]]
+    if not ctx.wake_runner.start(chosen, message or DEFAULT_MESSAGE, stopped=lambda: ctx.safety.panicked,
+                                 on_done=on_done):
+        return "A wake run is already going. /status shows it, /stop ends it."
+    lines.insert(0, f"Waking {', '.join(t['username'] for t in chosen)} (about "
+                    f"{wake_all.estimate_seconds(len(chosen))} s). The PC's keyboard and mouse are busy meanwhile.")
+    return "\n".join(lines)
+
+
+def answer(text: str, ctx, dm_agent: str = "", on_done=None) -> str:
+    """Run one command and return what to tell the owner."""
+    parts = text.strip().split(maxsplit=1)
+    word, rest = parts[0].lower(), parts[1] if len(parts) > 1 else ""
+    if word == "/help":
+        return HELP
+    if word == "/status":
+        return status(ctx)
+    if word == "/stop":
+        return stop(ctx, rest)
+    if word in SWITCHES:
+        return switch(word, rest)
+    if word in ("/wake", "/send"):
+        return wake(word, rest, ctx, dm_agent, on_done)
+    return f"Unknown command {word}. It was not sent to any agent. /help lists the commands."
+
+
+def handle(ctx, channel: str, text: str) -> dict:
+    """Store the owner's command, run it and post the answer in the same channel. Returns the stored command."""
+    hub = ctx.agents
+    sent = hub.owner_note(channel, text.strip())
+
+    def say(body: str) -> None:
+        hub.owner_note(channel, body, reply=True)
+        ctx.bus.publish("chat_update", channel=channel)
+
+    try:
+        say(answer(text, ctx, hub.owner_dm_agent(channel), on_done=say))
+    except Exception as exc:
+        say(f"That command failed: {type(exc).__name__}: {exc}"[:300])
+    return sent

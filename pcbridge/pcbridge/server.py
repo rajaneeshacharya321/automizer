@@ -13,6 +13,7 @@ from starlette.applications import Starlette
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from . import owner_commands
 from .backends import make_backend
 from .context import Ctx
 from .events import EventBus
@@ -160,7 +161,12 @@ def overlay_app(ctx: Ctx) -> Starlette:
                     hub = getattr(ctx, "agents", None)
                     if hub is not None:
                         try:
-                            result = hub.owner_send(str(msg.get("channel") or "general"), str(msg.get("message") or ""), str(msg.get("attachment") or ""))
+                            channel = str(msg.get("channel") or "general")
+                            text, attachment = str(msg.get("message") or ""), str(msg.get("attachment") or "")
+                            if owner_commands.is_command(text) and not attachment:
+                                result = owner_commands.handle(ctx, channel, text)
+                            else:
+                                result = hub.owner_send(channel, text, attachment)
                             ctx.bus.publish("chat_update", channel=result["channel"])
                             await sock.send_text(json.dumps({"type":"chat_sent","id":result["id"]}))
                         except Exception as exc:

@@ -546,6 +546,28 @@ class AgentHub:
             self._messages.append(msg); self._messages=self._messages[-5000:]; self._save(self.messages_path,self._messages)
             return msg
 
+    def owner_note(self, channel: str, body: str, reply: bool = False) -> dict:
+        """A chat command of the owner's, or Automizer's answer to it. No agent's inbox gets either."""
+        with self._lock:
+            room = next((c for c in self._channels if c["id"] == channel), None)
+            if not room:
+                raise AgentError("Chat/channel not found.")
+            sender, name, to = ("automizer", "Automizer", "owner") if reply else ("owner", "You", "automizer")
+            seen = [] if reply else [to]
+            msg = {"id": secrets.token_urlsafe(12), "from_id": sender, "from": name, "to_ids": [to],
+                   "recipient": room["name"], "channel": channel, "body": body[:4000], "attachment": "",
+                   "created_at": time.time(), "delivered_to": list(seen), "read_by": list(seen)}
+            self._messages.append(msg); self._messages = self._messages[-5000:]
+            self._save(self.messages_path, self._messages)
+            return msg
+
+    def owner_dm_agent(self, channel: str) -> str:
+        """The agent's name when `channel` is the owner's direct chat with it, else ''."""
+        with self._lock:
+            room = next((c for c in self._channels if c["id"] == channel), None)
+            account = self._accounts.get((room or {}).get("owner_dm", ""))
+            return account["username"] if account else ""
+
     def owner_create_dm(self, username: str):
         with self._lock:
             a = next((x for x in self._accounts.values() if x["username"].casefold() == username.removeprefix("@").casefold()), None)
