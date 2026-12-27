@@ -1,0 +1,40 @@
+# BACKLOG: every task, with "done when"
+Updated: 2026-12-27 by Levi (Automizer added to the Projects page)
+Status: todo, doing, blocked, review, done. Size: S under 5 tool calls, M under 15, L bigger (split it before starting). "Needs" = other tasks or the user.
+IDs are never reused. Add new tasks at the end of their part. Short headings for the Projects page: pcbridge/pcbridge/overlay/headings_Automizer.txt.
+
+## Waking agents (owner request 27 Dec; steps and rules in pcbridge/WAKE_PLAN.md)
+| ID | Status | Task | Size | Needs | Done when |
+|---|---|---|---|---|---|
+| T-001 | done | WAKE-1: read-only probe of what Automizer can see on claude.ai | S | - | result written in WAKE_PLAN.md |
+| T-002 | done | WAKE-2: reliable wake on slow pages; types only into a new chat, never over a draft [not yet tried with a real send] | M | T-001 | tests pass; a real blank chat is recognised |
+| T-003 | done | WAKE-3: one keyboard and mouse lock for wake runs, nudges and picture clicks | S | T-002 | the three can never overlap; tests pass |
+| T-004 | todo | WAKE-4: safer watcher for popups, Continue and nudges | M | T-003 | taught pictures only clicked inside AI chat windows, with a cooldown; risky buttons and login or limit screens left alone; only agent chats nudged; tests pass |
+| T-005 | todo | WAKE-5: run the watcher on the PC, with switches and "teach a popup button" | L | T-004 | modes work on a normal PC start, obey pause and panic, and can be switched in the tray |
+| T-006 | todo | WAKE-6: owner commands in the Automizer chat (/wake /send /auto /popups /nudge /stop /status /help) | M | T-005 | each command replies in the channel; agent messages can never run them; tests pass |
+| T-007 | todo | WAKE-7: send the same message to all agents, reusing open idle chats | M | T-006 | idle open chat gets the message with its own agent name; busy or drafted chats are skipped; tests pass |
+| T-008 | todo | WAKE-8: chats_status tool that lists who is working, waiting or idle, as text | S | T-004 | an agent can check chats without a screenshot; no message text is returned; tests pass |
+| T-009 | todo | WAKE-9: docs for waking and a hint for agents to use these tools instead of screenshots | S | T-006, T-007, T-008 | README section and tool descriptions updated |
+| T-010 | todo | WAKE-10: full tests, read-only check on the real PC, list what is still untested | S | T-009 | all tests pass and WAKE_PLAN.md says what was not tried |
+
+## Automizer window (PLAN_ui_and_accounts.md, pcbridge/UI_PLAN.md)
+| ID | Status | Task | Size | Needs | Done when |
+|---|---|---|---|---|---|
+| T-011 | review | New Automizer window: home page, Projects page and shortcuts (built, not committed) | M | the user | the owner has checked it and it is committed |
+| T-012 | todo | Projects page: a plain-words explanation for each task (short headings come first) | M | T-011 | opening a task explains it in everyday words |
+| T-013 | todo | Chat window: pinned messages and a light theme that follows the accent colour | M | T-011 | both work and the smoke test covers them |
+
+## Phone app (phone-app/PLAN.md)
+| ID | Status | Task | Size | Needs | Done when |
+|---|---|---|---|---|---|
+| T-014 | doing | Try the newer phone app on the real phone: home screen, projects list, auto-click | S | the user | the owner has tried it and faults are written down |
+| T-015 | doing | Manage projects from the phone: tick steps, set status, add a task (written, not committed) | M | T-014 | works on the real phone and is committed |
+| T-016 | todo | Rest of the phone timeline: far-away access, start from either device, sync, macros | L | the user | each step in phone-app/PLAN.md is ticked |
+
+## Checks and bug hunts (queue t16, t124, t137, t150)
+| ID | Status | Task | Size | Needs | Done when |
+|---|---|---|---|---|---|
+| T-017 | todo | Live-check the never-open profile list and the title-bar fix after a restart (t16) | S | the user watching | results noted on t16 |
+| T-018 | todo | Bug hunt in pcbridge/tools/network.py (t124) | M | - | new test file passes |
+| T-019 | todo | Bug hunt in the window, screen, input and clipboard tools (t137) | M | - | new test file passes with a fake backend |
+| T-020 | todo | Bug hunt in hotkeys.py, launcher.py and admin.py (t150) | M | - | new test file passes |

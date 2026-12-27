@@ -1,0 +1,20 @@
+T-001 See what Automizer can read on a Claude page without screenshots
+T-002 Make waking work even when the page loads slowly
+T-003 Stop two automatic jobs from typing or clicking at once
+T-004 Make popup closing and auto Continue safe
+T-005 Add on/off switches and "teach a popup" on the PC
+T-006 Type commands like /wake in the Automizer chat
+T-007 Send one message to all agents using chats already open
+T-008 List which chats are working or waiting, without screenshots
+T-009 Write down how waking works
+T-010 Test everything and say what is still untried
+T-011 Check and save the new Automizer window
+T-012 Explain each project task in everyday words
+T-013 Add pinned messages and a light chat theme
+T-014 Try the updated phone app on your phone
+T-015 Manage projects from your phone
+T-016 Use the phone app from far away and sync with the PC
+T-017 Check that blocked Chrome profiles are never opened
+T-018 Look for bugs in the network tools
+T-019 Look for bugs in the screen and typing tools
+T-020 Look for bugs in the hotkeys and startup code

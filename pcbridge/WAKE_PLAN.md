@@ -41,6 +41,7 @@ Queue tasks are titled `WAKE-1` … `WAKE-10`.
 - Modes stay off until the owner turns them on; the panic hotkey stops all of it.
 - A limit is a stop: never move work to another account to get past it.
 - Commit by explicit path; never push.
+- When a WAKE step is finished, also set its row in `..\BACKLOG.md` to done (the Projects page reads that file).
 
 ## Tasks
 
