@@ -12,12 +12,19 @@ Safety rules (all enforced here and covered by tests/test_wake_all.py):
 
 `plan_wake` and `wake_steps` are pure (no Qt, no Windows calls): `wake_steps` is a generator that does one action per step and
 yields how many seconds to wait before the next one, so the overlay can drive it with a timer and tests can drive it instantly.
+
+Slow pages: when `ops` can see the page (UI Automation, see automation.Chrome) the run waits until the chat box exists,
+checks that the text arrived in it and that it was sent, and retries instead of pasting into a half-loaded page.
 """
 from __future__ import annotations
 
+import contextlib
+import time
+
 from . import limit_switch
 
-LOAD_WAIT = 7.0           # seconds the new window gets to load the chat page before pasting
+LOAD_WAIT = 7.0           # seconds the new window gets to load when the page cannot be read
+READY_WAIT = 90.0         # how long a chat page may take to show its message box
 APPEAR_POLLS = 12         # x 0.5 s to wait for the new Chrome window to show up
 SECONDS_PER_AGENT = 12    # rough, for the "this will take about" line
 
@@ -63,11 +70,52 @@ def estimate_seconds(count: int) -> int:
     return int(count) * SECONDS_PER_AGENT
 
 
-def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=lambda: False):
+def _squash(text) -> str:
+    return "".join(str(text).split()).casefold()
+
+
+def _send_checked(ops, hwnd, box, text):
+    """Paste `text` into the chat box of window `hwnd` and press Enter, checking each step. Returns the outcome."""
+    mark = _squash(text)[:40]
+    for _ in range(3):
+        box = ops.composer(hwnd) or box
+        if mark in _squash(ops.box_text(box)):
+            break
+        had_send = ops.send_ready(hwnd)          # a long paste can become an attachment: the Send button then appears
+        if not ops.foreground(hwnd):
+            return "could not bring its window to the front; nothing was pasted"
+        ops.focus_box(box)
+        ops.set_clipboard(text)
+        yield 0.4
+        if ops.foreground_window() != hwnd:
+            return "focus moved to another window; nothing was pasted"
+        ops.paste()
+        yield 1.5
+        box = ops.composer(hwnd) or box
+        if mark in _squash(ops.box_text(box)) or (not had_send and ops.send_ready(hwnd)):
+            break
+        yield 2.0                                # the page was not ready for typing yet
+    else:
+        return "the text did not reach the chat box after 3 tries"
+    for _ in range(2):
+        if ops.foreground_window() != hwnd:
+            return "pasted, but focus moved before Enter; press Enter in its window yourself"
+        ops.enter()
+        for _ in range(8):
+            yield 1.0
+            now = ops.composer(hwnd)
+            if now is None or (mark not in _squash(ops.box_text(now)) and not ops.send_ready(hwnd)):
+                return "started"
+    return "pasted, but it did not send; press Send in its window"
+
+
+def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=lambda: False, ready_wait=READY_WAIT):
     """Generator that wakes `targets` one after another. Appends (username, outcome) to `results`.
 
     `ops` provides: chrome_windows() -> set of hwnds, launch(profile_dir, url), pick_new(new_hwnds) -> hwnd,
-    foreground(hwnd) -> bool, foreground_window() -> hwnd, set_clipboard(text), paste(), enter()."""
+    foreground(hwnd) -> bool, foreground_window() -> hwnd, set_clipboard(text), paste(), enter().
+    Optional, to wait for slow pages and check the result: composer(hwnd) -> box or None, box_text(box) -> str,
+    focus_box(box), send_ready(hwnd) -> bool."""
     queue = list(targets)
     for index, t in enumerate(queue):
         name = t["username"]
@@ -89,6 +137,22 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
                 break
         if not hwnd:
             results.append((name, "its Chrome window did not appear; nothing was pasted"))
+            continue
+        if getattr(ops, "composer", None):
+            box, waited = None, 0.0
+            while box is None and waited < ready_wait:
+                yield 1.0
+                waited += 1.0
+                if should_stop():
+                    results.extend((x["username"], "not started (stopped)") for x in queue[index:])
+                    return
+                box = ops.composer(hwnd)
+            if box is None:
+                results.append((name, f"no chat box after {int(ready_wait)} s (page not loaded or signed out); nothing was pasted"))
+                continue
+            yield 1.5                            # the box exists; let the page's scripts finish wiring it up
+            results.append((name, (yield from _send_checked(ops, hwnd, box, prompt_for(prompt, name)))))
+            yield 2.0
             continue
         yield load_wait
         if should_stop():
@@ -129,6 +193,14 @@ class WindowsOps:
         from .backends import winapi
         self._w = winapi
         self._set_clipboard = set_clipboard           # Qt clipboard setter, called from the main thread
+        self.com = contextlib.nullcontext
+        try:
+            from .automation import Chrome
+            chrome = Chrome()
+        except Exception:
+            return                                    # no UI Automation: the fixed wait is used instead
+        self.com, self.composer, self.box_text, self.focus_box = chrome.com, chrome.composer, chrome.text, chrome.focus
+        self.send_ready = lambda hwnd: chrome.send_button(hwnd) is not None
 
     def chrome_windows(self):
         return {info[0] for info in self._w.enum_windows() if info[2] == "Chrome_WidgetWin_1"}
@@ -170,3 +242,36 @@ class WindowsOps:
 
     def enter(self):
         self._combo(0x0D)
+
+
+def run(targets, prompt, results, should_stop=lambda: False):
+    """Wake `targets` from a background thread (phone server, MCP tool). The clipboard is put back afterwards."""
+    import pyperclip
+    before = pyperclip.paste()
+    ops = WindowsOps(pyperclip.copy)
+    try:
+        with ops.com():
+            for delay in wake_steps(targets, prompt, ops, results, should_stop=should_stop):
+                time.sleep(delay)
+    finally:
+        pyperclip.copy(before)
+
+
+def send_to(hwnd, text) -> str:
+    """Type `text` into the chat already open in window `hwnd` and send it (used to nudge a chat that stopped)."""
+    import pyperclip
+    before = pyperclip.paste()
+    ops = WindowsOps(pyperclip.copy)
+    if not getattr(ops, "composer", None):
+        return "the page cannot be read"
+    box = ops.composer(hwnd)
+    if box is None:
+        return "no chat box found"
+    steps = _send_checked(ops, hwnd, box, text)
+    try:
+        while True:
+            time.sleep(next(steps))
+    except StopIteration as done:
+        return done.value
+    finally:
+        pyperclip.copy(before)

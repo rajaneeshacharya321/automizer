@@ -104,7 +104,7 @@ class Safety:
     # fs_add_root widens what Claude may touch, so a stale config must never switch its prompt off; the opt-in network
     # tools (git_push/pull/merge, http_request_remote) reach beyond this PC, so the connector URL alone is never enough.
     ALWAYS_ASK = frozenset({"fs_add_root", "git_push", "git_pull", "git_merge", "http_request_remote", "scout_explore",
-                            "review_record", "review_walk"})
+                            "review_record", "review_walk", "wake_agents"})
 
     # Tools whose approval may be remembered per scope (a domain): the overlay then offers "Always approve <scope>" next to
     # "Approve once" and "Deny". Only scout_explore: it browses a named site in background tabs, and the site is re-checked against
