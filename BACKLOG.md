@@ -12,10 +12,10 @@ IDs are never reused. Add new tasks at the end of their part. Short headings for
 | T-004 | done | WAKE-4: safer watcher for popups, Continue and nudges | M | T-003 | taught pictures only clicked inside AI chat windows, with a cooldown; risky buttons and login or limit screens left alone; only agent chats nudged; tests pass |
 | T-005 | review | WAKE-5: run the watcher on the PC, with switches and "teach a popup button" | L | T-004 | modes work on a normal PC start, obey pause and panic, and can be switched in the tray |
 | T-006 | done | WAKE-6: owner commands in the Automizer chat (/wake /send /auto /popups /nudge /stop /status /help) [not yet typed into the real chat window] | M | T-005 | each command replies in the channel; agent messages can never run them; tests pass |
-| T-007 | todo | WAKE-7: send the same message to all agents, reusing open idle chats | M | T-006 | idle open chat gets the message with its own agent name; busy or drafted chats are skipped; tests pass |
-| T-008 | todo | WAKE-8: chats_status tool that lists who is working, waiting or idle, as text | S | T-004 | an agent can check chats without a screenshot; no message text is returned; tests pass |
-| T-009 | todo | WAKE-9: docs for waking and a hint for agents to use these tools instead of screenshots | S | T-006, T-007, T-008 | README section and tool descriptions updated |
-| T-010 | todo | WAKE-10: full tests, read-only check on the real PC, list what is still untested | S | T-009 | all tests pass and WAKE_PLAN.md says what was not tried |
+| T-007 | done | WAKE-7: new chats only; skip agents whose chat is still working | M | T-006 | a working agent is skipped; old chats are never typed into; tests pass |
+| T-008 | done | WAKE-8: chats_status tool that lists who is working, waiting or idle, as text | S | T-004 | an agent can check chats without a screenshot; no message text is returned; tests pass |
+| T-009 | done | WAKE-9: docs for waking and a hint for agents to use these tools instead of screenshots | S | T-006, T-007, T-008 | README section and tool descriptions updated |
+| T-010 | done | WAKE-10: full tests, read-only check on the real PC, list what is still untested | S | T-009 | all tests pass and WAKE_PLAN.md says what was not tried |
 
 ## Automizer window (PLAN_ui_and_accounts.md, pcbridge/UI_PLAN.md)
 | ID | Status | Task | Size | Needs | Done when |

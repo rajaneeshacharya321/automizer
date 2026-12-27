@@ -51,10 +51,10 @@ Queue tasks are titled `WAKE-1` … `WAKE-10`.
 - [x] **WAKE-4 Safer watcher**: pictures only inside AI chat windows, with a cooldown; refuse risky buttons; leave verification/limit screens alone; nudge only agent chats. Tests.
 - [ ] **WAKE-5 PC side**: watcher runs in the Automizer server (obeys pause/panic); tray switches; "Teach a popup button…" and "Forget taught buttons".
 - [x] **WAKE-6 Owner commands** in the Automizer chat box (`/wake`, `/send`, `/auto`, `/popups`, `/nudge`, `/stop`, `/status`, `/help`). Only from the owner, never from agent messages. Tests.
-- [ ] **WAKE-7 Reuse open chats**: same message to all, into the agent's idle chat if open; skip if working; else new window. Tests.
-- [ ] **WAKE-8 `chats_status` tool**: who is working / waiting / idle, as text. Tests.
-- [ ] **WAKE-9 Docs**: README section, tool descriptions, a hint telling agents to use these instead of screenshots.
-- [ ] **WAKE-10 Verify**: full tests, read-only check on the real PC, commit, list what is still untested.
+- [x] **WAKE-7 Skip working chats**: wake prompts go in new chats only (owner's rule), so open chats are never reused; an agent whose chat is still working is skipped. Tests.
+- [x] **WAKE-8 `chats_status` tool**: who is working / waiting / idle, as text. Tests.
+- [x] **WAKE-9 Docs**: README section, tool descriptions, a hint telling agents to use these instead of screenshots.
+- [x] **WAKE-10 Verify**: full tests, read-only check on the real PC, commit, list what is still untested.
 
 ## Probe results (WAKE-1)
 
@@ -81,3 +81,4 @@ Run 27 Dec (Erwin) with `.venv\Scripts\python.exe scripts\wake_probe.py`, 6 Chro
 - 27 Dec (Erwin): WAKE-3 done: `pcbridge/input_lock.py` (lock file `~/.automizer/input.lock`), used by wake runs, nudges
   and picture clicks; 440 tests pass. Gap: agents' own screen tools (mouse_click, key_type) do not take this lock.
 - 27 Dec (Alucard_S55): WAKE-6 done: `pcbridge/owner_commands.py`. Run only from `chat_send` (chat window, phone), stored for the owner only. `/wake` without a name lists the agents instead of starting. 459 tests pass. Not yet typed into the real chat window.
+- 27 Dec (claude): WAKE-7 to WAKE-10 done: `pcbridge/chats.py`, `chats_status` tool, `/chats`, README. 462 tests pass; read-only chat survey worked on the real windows. Not tried live: a real wake send, skipping a busy agent during a real run, `/chats` in the chat window, the new tool over MCP (needs a server restart). WAKE-5 still needs a live check of its tray switches and teaching.

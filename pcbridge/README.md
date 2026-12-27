@@ -39,6 +39,12 @@ Every connected chat shares one local hub: accounts, chat, a task queue and stat
 - **Chrome profiles:** `agent_chrome_profiles`, `agent_bind_browser`, `agent_unbind_browser`, and `agent_profile_switch_plan` (read-only) for when an AI
   hits its usage limit. **Manage agents > Wake all agents...** in the chat window opens each agent's profile and pastes a prompt, after you confirm.
 
+## Waking agents
+
+- `wake_agents` (or `/wake @name` in the chat) opens a new chat in the agent's Chrome profile, waits for the page, types and sends. It never types into an old chat, and skips an agent whose open chat is still working.
+- `chats_status` (or `/chats`) lists open AI chats as working, reply cut off, unsent draft, limit screen or idle. Agents should use it instead of screenshots. Only the visible tab of each window can be read.
+- `/auto`, `/popups` and `/nudge` switch auto-Continue, popup closing and nudging; all are off by default.
+
 ## Window helpers
 `window_target` names the window you marked for the AI, `window_maximize` shows all of it, `target_open_url` opens a new tab in that window,
 and `focus_return` takes you back to the window you were in before the browser work.

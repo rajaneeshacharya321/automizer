@@ -1,4 +1,5 @@
-"""Slash commands the owner types in the Automizer chat: /wake, /send, /auto, /popups, /nudge, /stop, /status, /help.
+"""Slash commands the owner types in the Automizer chat: /wake, /send, /auto, /popups, /nudge, /stop, /status, /chats,
+/help.
 
 Only the chat window's and the phone app's send path comes here (server.py `chat_send`). An agent's agent_message
 never does, so no AI can run these. A command and its answer are stored for the owner only: no agent receives them.
@@ -7,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import automation, wake_all
+from . import automation, chats, wake_all
 
 DEFAULT_MESSAGE = "{agent}, log in to Automizer as {agent}, check your inbox and tasks, and carry on with your work."
 SWITCHES = {"/auto": ("continue", "Auto-Continue"), "/popups": ("popups", "Popup closing"), "/nudge": ("nudge", "Nudge")}
@@ -17,7 +18,8 @@ HELP = """/wake @name [message]  open a new chat for that agent and send it. @ev
 /popups on|off  close harmless popups.
 /nudge on|off  type "continue" into an agent chat that has stopped.
 /stop  end the wake run. /stop all also turns auto-Continue, popups and nudge off.
-/status  what is running and what is switched on."""
+/status  what is running and what is switched on.
+/chats  which agent chats are working, cut off or idle."""
 
 
 def is_command(text: str) -> bool:
@@ -109,6 +111,8 @@ def answer(text: str, ctx, dm_agent: str = "", on_done=None) -> str:
         return HELP
     if word == "/status":
         return status(ctx)
+    if word == "/chats":
+        return chats.look(ctx.agents.roster())
     if word == "/stop":
         return stop(ctx, rest)
     if word in SWITCHES:

@@ -5,7 +5,9 @@ The auto-Continue and popup modes are the owner's switches (phone app), so no to
 """
 from __future__ import annotations
 
-from .. import wake_all
+import asyncio
+
+from .. import chats, wake_all
 
 
 def register(server, ctx):
@@ -39,3 +41,11 @@ def register(server, ctx):
     async def wake_status() -> str:
         """How the last wake_agents run went."""
         return runner.report()
+
+    @server.tool()
+    async def chats_status() -> str:
+        """Who is working, cut off or idle: reads the open AI chats as text, so no screenshot is needed. Use this instead of taking screenshots to check on other agents."""
+        try:
+            return await asyncio.to_thread(chats.look, ctx.agents.roster())
+        except Exception as exc:
+            return f"The chats could not be read: {type(exc).__name__}: {exc}"[:300]

@@ -22,7 +22,7 @@ import contextlib
 import threading
 import time
 
-from . import input_lock, limit_switch
+from . import chrome_profiles, input_lock, limit_switch
 
 LOAD_WAIT = 7.0           # seconds the new window gets to load when the page cannot be read
 RESENDS, RESEND_WAIT = 3, 8.0
@@ -160,7 +160,8 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
     foreground(hwnd) -> bool, foreground_window() -> hwnd, set_clipboard(text), paste(), enter().
     Optional, to wait for slow pages and check the result: composer(hwnd) -> box or None, box_text(box) -> str,
     focus_box(box), send_ready(hwnd) -> bool, page_url(hwnd) -> str, close_popup(hwnd), and lock() -> a context
-    manager giving False when something else is using the keyboard and mouse."""
+    manager giving False when something else is using the keyboard and mouse, and working_windows() -> [(hwnd, window
+    name)] of chats still writing: an agent whose profile has one is left alone."""
     lock = getattr(ops, "lock", None)
     with lock() if lock else contextlib.nullcontext(True) as mine:
         if not mine:
@@ -171,11 +172,17 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
 
 def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait):
     queue = list(targets)
+    # Looked at once, before anything is opened: chats this run starts must not block agents sharing a profile.
+    look = getattr(ops, "working_windows", None)
+    busy = look() if look else []
     for index, t in enumerate(queue):
         name = t["username"]
         if should_stop():
             results.extend((x["username"], "not started (stopped)") for x in queue[index:])
             return
+        if chrome_profiles.windows_in_profile(busy, {"name": t.get("profile_name", "")}):
+            results.append((name, "a chat in its Chrome profile is still working; not woken"))
+            continue
         before = ops.chrome_windows()
         try:
             ops.launch(t["profile_dir"], t["url"])
@@ -275,6 +282,8 @@ class WindowsOps:
         self.page_url, self.close_popup = chrome.page_url, chrome.close_popup
         self.blocked = lambda hwnd: next(filter(None, (chrome.blocked(d, u) for d, u in chrome.documents(hwnd))), "")
         self.send_ready = lambda hwnd: chrome.send_button(hwnd) is not None
+        from . import chats
+        self.working_windows = lambda: chats.working_windows(chrome, self.chrome_windows())
 
     def chrome_windows(self):
         return {info[0] for info in self._w.enum_windows() if info[2] == "Chrome_WidgetWin_1"}
