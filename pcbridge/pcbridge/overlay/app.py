@@ -1513,16 +1513,20 @@ class AgentChatWindow(QDialog):
         self.profile_btn.clicked.connect(self.edit_profile)
         left = QWidget(); left.setObjectName("leftpane"); left_lay = QVBoxLayout(left)
         self.header = QLabel("AGENTS"); self.header.setStyleSheet("font-size:14px;color:#e6e8ee;font-weight:700;letter-spacing:0;")
-        left_lay.addWidget(self.header)
-        self.channel_filter = QLineEdit(); self.channel_filter.setPlaceholderText("Filter channels…"); self.channel_filter.setClearButtonEnabled(True)
+        self.manage_toggle = QPushButton("Manage")
+        self.wake_btn = QPushButton("Wake all agents")
+        self.wake_btn.setObjectName("send")
+        top = QHBoxLayout(); top.addWidget(self.header, 1); top.addWidget(self.manage_toggle); left_lay.addLayout(top)
+        self.channel_filter = QLineEdit(); self.channel_filter.setPlaceholderText("Filter channels\u2026"); self.channel_filter.setClearButtonEnabled(True)
         self.channel_filter.textChanged.connect(lambda _t: self._last and self.render(self._last))
-        left_lay.addWidget(QLabel("Channel")); left_lay.addWidget(self.channel_filter); left_lay.addWidget(self.channels)
-        pair = QHBoxLayout(); pair.setSpacing(6); pair.addWidget(self.channel_btn); pair.addWidget(self.dm_btn); left_lay.addLayout(pair)
+        left_lay.addWidget(self.channel_filter)
+        self.channel_btn.setText("+"); self.channel_btn.setToolTip("New channel"); self.channel_btn.setFixedWidth(40)
+        pick = QHBoxLayout(); pick.setSpacing(6); pick.addWidget(self.channels, 1); pick.addWidget(self.channel_btn); left_lay.addLayout(pick)
         self.roster.setToolTip("Double-click an agent to message it")
         left_lay.addWidget(self.roster, 2)
         left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
         # One dropdown instead of a stack of buttons: everything that manages accounts lives in this menu.
-        self.manage_toggle = QPushButton("Manage agents  ▾")
+        self.dm_btn.hide()
         self.manage_toggle.setToolTip("Edit a profile, register an AI, set Chrome profiles, mark limits, delete an account")
         manage_menu = QMenu(self.manage_toggle)
 
@@ -1530,6 +1534,7 @@ class AgentChatWindow(QDialog):
             a = manage_menu.addAction(text)
             a.triggered.connect(lambda _checked=False, f=fn: f())
             return a
+        _act("Message selected agent", self.open_dm)
         _act("Edit selected profile…", self.edit_profile)
         _act("Register a new AI…", self.register_agent)
         _act("Wake all agents…", self.wake_all_agents)
@@ -1551,18 +1556,17 @@ class AgentChatWindow(QDialog):
             self.auto_open_action.blockSignals(was)
         manage_menu.aboutToShow.connect(_sync_auto_open_action)
         self.manage_toggle.setMenu(manage_menu)
-        left_lay.addWidget(self.manage_toggle)
-        self.wake_btn = QPushButton("Wake all agents…")
         self.wake_btn.setToolTip("Copy a prompt, click this: a new Chrome window opens in each registered agent's profile, the prompt is pasted and sent.")
         self.wake_btn.clicked.connect(self.wake_all_agents)
         self.wake_btn.setMinimumHeight(32)
         self._wake_running = False
         left_lay.addWidget(self.wake_btn)
-        left_lay.addWidget(QLabel("Open tasks")); left_lay.addWidget(self.tasks, 1)
-        left_lay.addWidget(self.task_btn)
+        self.task_btn.setText("+"); self.task_btn.setToolTip("Add task"); self.task_btn.setFixedWidth(40)
+        row = QHBoxLayout(); row.addWidget(QLabel("Open tasks"), 1); row.addWidget(self.task_btn); left_lay.addLayout(row)
+        left_lay.addWidget(self.tasks, 1)
         # Lists keep a usable height and the whole left column scrolls when the window is short.
         self.roster.setMinimumHeight(130); self.roster_off.setMinimumHeight(90); self.tasks.setMinimumHeight(110)
-        for w in (self.manage_toggle, self.task_btn, self.channel_btn, self.dm_btn):
+        for w in (self.manage_toggle, self.task_btn, self.channel_btn):
             w.setMinimumHeight(32)
         left_scroll = QScrollArea(); left_scroll.setWidgetResizable(True); left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); left_scroll.setWidget(left)
@@ -1655,7 +1659,7 @@ class AgentChatWindow(QDialog):
             if n_unread and room.get("id") != current:
                 label += f"  ({n_unread if n_unread < 100 else '99+'})"
             self.channels.addItem(label, room.get("id"))
-        self.channel_filter.setVisible(len(data.get("channels", [])) > 8 or bool(self.channel_filter.text()))
+        self.channel_filter.setVisible(len(data.get("channels", [])) > 30 or bool(self.channel_filter.text()))
         idx = self.channels.findData(current)
         self.channels.setCurrentIndex(max(0, idx)); self.channels.blockSignals(old)
         # Preserve the selected username across the 3.5-second snapshot refresh. Clearing
@@ -1735,6 +1739,10 @@ class AgentChatWindow(QDialog):
         self.roster.blockSignals(roster_signals)
         self.roster_off.blockSignals(inactive_signals)
         self._set_off_toggle_text(len(inactive))
+        self.roster.setVisible(bool(online) or not inactive)
+        if inactive and not online and not getattr(self, "_auto_shown", False):
+            self._auto_shown = True
+            self.off_toggle.setChecked(True)
         flagged = {a.get("username"): agent_flag(a) for a in agents if agent_flag(a)}
         if self._flagged is not None:
             for name, why in flagged.items():
