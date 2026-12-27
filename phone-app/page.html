@@ -10,7 +10,7 @@
 <script>
 let teaching=0,on=0;
 function go(v){for(const e of [home,proj,auto,screen_])e.hidden=e.id!=v;if(v=="proj"||v=="auto")info()}
-async function info(){const d=await(await fetch("/info",{headers:h()})).json();st.textContent=(d.auto?"Running":"Stopped")+", "+d.saved+" saved buttons";proj.innerText=Object.entries(d.projects).map(([n,l])=>n+"\n"+l.map(i=>"  - "+(i.name||i.title||JSON.stringify(i))).join("\n")).join("\n\n")}
+async function info(){const d=await(await fetch("/info",{headers:h()})).json();st.textContent=(d.auto?"Running":"Stopped")+", "+d.saved+" saved buttons";proj.innerText=Object.entries(d.projects).map(([n,l])=>n+"\n"+l.map(i=>(i.title||i)+(i.steps||[]).map(s=>"\n  "+(s[0]?"\u2705 ":"\u2b1c ")+s[1]).join("")).join("\n")).join("\n\n")}
 const set=v=>act({k:"auto",on:v}).then(info);
 const screen_=document.getElementById("screen");
 document.addEventListener("click",e=>{if(teaching&&e.target.id=="s"){const r=s.getBoundingClientRect();act({k:"teach",x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height});teaching=0;go("auto")}});
