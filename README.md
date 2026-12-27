@@ -4,6 +4,9 @@ An MCP server that lets Claude see and control your own Windows PC, added to cla
 
 > **Read this first:** anyone who has your connector URL can run commands on your PC. Keep it as secret as a password, and stay in dry-run mode until you want Claude to act for real.
 
+## Phone app
+When the user says **the phone app**, they mean `phone-app/` (Android). Read `phone-app/PLAN.md` first.
+
 ## What is here
 
 | Folder | What it is |

@@ -3,6 +3,9 @@
 Read this first if you are a new Claude session picking this project up. Project folder: `Downloads\Automizer\pcbridge`
 (workspace root is `Automizer`). Python venv: `.venv` (use `.venv\Scripts\python.exe` for pytest and `scripts/`: the system Python has no deps; only `python -m pcbridge ...` hops to the venv by itself).
 
+## Phone app
+When the user says **the phone app**, they mean `phone-app/` (Android). Read `phone-app/PLAN.md` first.
+
 ## Rule for every Claude session on this project (set by the user)
 After ANY change to the project (code, config, scripts, decisions, test results), update this file BEFORE ending your reply:
 adjust Layout, Run, Tested vs not tested, Next steps and Gotchas so they match reality, and keep it short. A session can end
