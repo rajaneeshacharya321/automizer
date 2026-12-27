@@ -1,1 +1,6 @@
 build/
+app/build/
+.gradle/
+.kotlin/
+local.properties
+__pycache__/

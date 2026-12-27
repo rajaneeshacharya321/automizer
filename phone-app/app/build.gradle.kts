@@ -1,0 +1,60 @@
+import java.io.File
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val keys = File(System.getProperty("user.home"), ".automizer")     // signing key, outside the project
+val revision = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
+    .standardOutput.asText.get().trim().toInt()                    // version goes up with every commit
+
+android {
+    namespace = "com.rajaneesh.automizer"
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = "com.rajaneesh.automizer"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = revision
+        versionName = "1.$revision"
+    }
+
+    signingConfigs {
+        create("release") {
+            val pass = File(keys, "release.pass").takeIf { it.isFile }?.readText()?.trim()
+            storeFile = File(keys, "release.jks")
+            storePassword = pass
+            keyAlias = "automizer"
+            keyPassword = pass
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2026.02.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.8.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+}
