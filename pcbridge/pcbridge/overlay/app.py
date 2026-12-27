@@ -1478,6 +1478,7 @@ class AgentChatWindow(QDialog):
         self.auto_open.toggled.connect(lambda on: self.app.client.send({"type": "chat_set_auto_open", "on": bool(on)}))
         self._never_profiles = []       # profile folders the owner excluded (from the snapshot key never_open_profiles)
         self._never_pending = False     # True while the profile list requested for the exclusion picker is on its way
+        self._give_prompt = ""          # set while "Give to agent" waits for a fresh agent list
         self.never_btn = QPushButton("Never open windows in these profiles…")
         self.never_btn.setToolTip("Pick Chrome profiles (for example your own or your college account) where Automizer must never open a window on its own.")
         self.never_btn.clicked.connect(self.pick_never_open)
@@ -1604,7 +1605,10 @@ class AgentChatWindow(QDialog):
 
     def on_event(self, ev):
         kind = ev.get("type")
-        if kind == "chat_snapshot": self.render(ev)
+        if kind == "chat_snapshot":
+            self.render(ev)
+            prompt, self._give_prompt = self._give_prompt, ""
+            if prompt: QTimer.singleShot(0, lambda: self.wake_all_agents(prompt=prompt, pick_none=True))
         elif kind in ("chat_update", "limit_switch"): self.refresh()
         elif kind == "chat_dm_opened":
             self.channel = ev.get("channel", "general")
@@ -1846,8 +1850,24 @@ class AgentChatWindow(QDialog):
         if not ok: return
         self.app.client.send({"type": "chat_register_agent", "username": username.strip(), "provider": provider, "model": model.strip(), "plan": plan})
 
-    def wake_all_agents(self):
-        """Owner clicks "Wake all agents": confirm the list and the prompt, then open each agent's Chrome profile and paste it."""
+    def give_to_agent(self, prompt):
+        """The Projects page's "Give to agent": fetch the agents first (the chat may never have been shown), then ask which."""
+        if not self.app.client.isRunning():
+            QMessageBox.information(self, "Give to agent", "Not connected to the Automizer server. Try again in a moment.")
+            return
+        self._give_prompt = prompt
+        self.request()
+
+    def add_to_queue(self, title, details):
+        if not self.app.client.isRunning():
+            QMessageBox.information(self, "Add to queue", "Not connected to the Automizer server. Try again in a moment.")
+            return False
+        self.app.client.send({"type": "chat_add_task", "title": title, "details": details, "priority": "normal"})
+        return True
+
+    def wake_all_agents(self, *_, prompt=None, pick_none=False):
+        """Owner clicks "Wake all agents": confirm the list and the prompt, then open each agent's Chrome profile and paste it.
+        With a prompt and pick_none it is "Give to agent": nobody is ticked until the owner picks."""
         from .. import wake_all
         if self._wake_running:
             QMessageBox.information(self, "Wake all agents", "A wake-up run is already in progress. Use its Stop button first."); return
@@ -1858,13 +1878,13 @@ class AgentChatWindow(QDialog):
         if not targets:
             QMessageBox.information(self, "Wake all agents", "No agent can be woken: set a Chrome profile for them first (Manage agents, Set Chrome profile)."); return
         dlg = QDialog(self)
-        dlg.setWindowTitle("Wake all agents")
+        dlg.setWindowTitle("Give to agent" if pick_none else "Wake all agents")
         dlg.setStyleSheet(CHAT_QSS)
         dlg.resize(560, 620)
         lay = QVBoxLayout(dlg)
         lay.addWidget(QLabel("Prompt to send (use {agent} for each agent's own name). It starts from your clipboard:"))
         prompt_box = QPlainTextEdit()
-        prompt_box.setPlainText(QGuiApplication.clipboard().text())
+        prompt_box.setPlainText(prompt or QGuiApplication.clipboard().text())
         lay.addWidget(prompt_box, 1)
         lay.addWidget(QLabel("Agents to wake (a new Chrome window opens in each one's profile; nothing is closed):"))
         lst = QListWidget()
@@ -1873,7 +1893,7 @@ class AgentChatWindow(QDialog):
             row = QListWidgetItem(label)
             row.setData(Qt.UserRole, t["username"])
             row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
-            row.setCheckState(Qt.Checked if t["checked"] else Qt.Unchecked)
+            row.setCheckState(Qt.Checked if t["checked"] and not pick_none else Qt.Unchecked)
             lst.addItem(row)
         lay.addWidget(lst, 1)
         if skipped:
@@ -1885,7 +1905,7 @@ class AgentChatWindow(QDialog):
             eta.setText(f"{n} selected, about {wake_all.estimate_seconds(n)} seconds. Don't use the keyboard or mouse while it runs.")
         lst.itemChanged.connect(lambda _i: _update()); _update()
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Wake selected")
+        buttons.button(QDialogButtonBox.Ok).setText("Give task" if pick_none else "Wake selected")
         buttons.accepted.connect(dlg.accept); buttons.rejected.connect(dlg.reject)
         lay.addWidget(buttons)
         if dlg.exec() != QDialog.Accepted:

@@ -95,8 +95,9 @@ class Tree(QTreeWidget):
 
 
 class ProjectsView(QWidget):
-    def __init__(self):
+    def __init__(self, owner=None):
         super().__init__()
+        self.owner = owner    # the tray app; without it the task buttons are left out
         self.projects = {}
         self.names = QListWidget()
         self.names.setFixedWidth(210)
@@ -180,14 +181,47 @@ class ProjectsView(QWidget):
                 head.addChild(item)
                 body = QTreeWidgetItem(item)
                 body.setFlags(Qt.ItemIsEnabled)
-                box = QLabel(self.body_text(task))
-                box.setTextFormat(Qt.PlainText)
-                box.setWordWrap(True)
-                box.setAlignment(Qt.AlignTop)
-                box.setStyleSheet("QLabel{background:#f4f6fa;border:1px solid #dbe2ec;border-radius:8px;"
-                                  "padding:10px 12px;font-size:14px;font-weight:400;color:#17212f}")
-                self.tree.setItemWidget(body, 0, box)
+                self.tree.setItemWidget(body, 0, self.task_box(name, task))
             head.setExpanded(group != "Done")
+
+    def task_box(self, project, task):
+        """What an opened task shows: its description, then the buttons that hand it to an agent."""
+        text = QLabel(self.body_text(task))
+        text.setTextFormat(Qt.PlainText)
+        text.setWordWrap(True)
+        text.setAlignment(Qt.AlignTop)
+        text.setStyleSheet("QLabel{background:#f4f6fa;border:1px solid #dbe2ec;border-radius:8px;"
+                           "padding:10px 12px;font-size:14px;font-weight:400;color:#17212f}")
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(text)
+        if getattr(self.owner, "chat_view", None):
+            give = QPushButton("Give to agent", objectName="primary")
+            queue = QPushButton("Add to queue")
+            give.clicked.connect(lambda _=False: self.give(project, task))
+            queue.clicked.connect(lambda _=False, button=queue: self.queue(project, task, button))
+            row = QHBoxLayout()
+            row.addWidget(give)
+            row.addWidget(queue)
+            row.addStretch(1)
+            lay.addLayout(row)
+        return box
+
+    @staticmethod
+    def label_of(task):
+        return f"{task['id']} {task['title']}" if task.get("id") else task["title"]
+
+    def give(self, project, task):
+        # Same wording as the phone app's "Give to agent"; {agent} becomes each chosen agent's name.
+        self.owner.chat_view().give_to_agent(
+            f"{{agent}}, in the project \u201c{project}\u201d please take this task: {self.label_of(task)} "
+            f"(file {task['file']}). Log in to Automizer as {{agent}} and update the project files as you go.")
+
+    def queue(self, project, task, button):
+        if self.owner.chat_view().add_to_queue(f"{project}: {self.label_of(task)}"[:160], f"File: {task['file']}"):
+            button.setText("Added to queue")
+            button.setEnabled(False)
 
     def show_task(self, item, _=None):
         task = item.data(0, Qt.UserRole) if item else None

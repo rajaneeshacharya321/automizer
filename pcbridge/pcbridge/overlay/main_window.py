@@ -50,7 +50,7 @@ class MainWindow(QWidget):
         self.setWindowTitle("Automizer")
         self.setStyleSheet(STYLE)
         self.resize(940, 700)
-        self.projects = ProjectsView()
+        self.projects = ProjectsView(owner)
         self.home = HomePage(owner, self._project_data)
         self.pages = QStackedWidget()
         self.pages.addWidget(self.home)
