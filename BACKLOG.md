@@ -10,7 +10,7 @@ IDs are never reused. Add new tasks at the end of their part. Short headings for
 | T-002 | done | WAKE-2: reliable wake on slow pages; types only into a new chat, never over a draft [not yet tried with a real send] | M | T-001 | tests pass; a real blank chat is recognised |
 | T-003 | done | WAKE-3: one keyboard and mouse lock for wake runs, nudges and picture clicks | S | T-002 | the three can never overlap; tests pass |
 | T-004 | done | WAKE-4: safer watcher for popups, Continue and nudges | M | T-003 | taught pictures only clicked inside AI chat windows, with a cooldown; risky buttons and login or limit screens left alone; only agent chats nudged; tests pass |
-| T-005 | todo | WAKE-5: run the watcher on the PC, with switches and "teach a popup button" | L | T-004 | modes work on a normal PC start, obey pause and panic, and can be switched in the tray |
+| T-005 | review | WAKE-5: run the watcher on the PC, with switches and "teach a popup button" | L | T-004 | modes work on a normal PC start, obey pause and panic, and can be switched in the tray |
 | T-006 | todo | WAKE-6: owner commands in the Automizer chat (/wake /send /auto /popups /nudge /stop /status /help) | M | T-005 | each command replies in the channel; agent messages can never run them; tests pass |
 | T-007 | todo | WAKE-7: send the same message to all agents, reusing open idle chats | M | T-006 | idle open chat gets the message with its own agent name; busy or drafted chats are skipped; tests pass |
 | T-008 | todo | WAKE-8: chats_status tool that lists who is working, waiting or idle, as text | S | T-004 | an agent can check chats without a screenshot; no message text is returned; tests pass |
@@ -30,6 +30,15 @@ IDs are never reused. Add new tasks at the end of their part. Short headings for
 | T-014 | doing | Try the newer phone app on the real phone: home screen, projects list, auto-click | S | the user | the owner has tried it and faults are written down |
 | T-015 | doing | Manage projects from the phone: tick steps, set status, add a task (written, not committed) | M | T-014 | works on the real phone and is committed |
 | T-016 | todo | Rest of the phone timeline: far-away access, start from either device, sync, macros | L | the user | each step in phone-app/PLAN.md is ticked |
+| T-021 | done | Phone app: PC server API (server.py, project_edit.py) | M | - | every endpoint answers and project edits are tested |
+| T-022 | todo | Phone app: Kotlin Gradle project and signed offline build | M | - | build.ps1 produces a signed APK |
+| T-023 | todo | Phone app: pair screen, pinned HTTPS, bottom navigation, back behaviour | M | T-022 | back returns to the previous screen; old pairing is kept |
+| T-024 | todo | Phone app: home screen like the PC | S | T-023 | status, switches, quick actions, agents and projects show |
+| T-025 | todo | Phone app: agents, task queue, chat, wake and message all | M | T-023 | works against the running server |
+| T-026 | todo | Phone app: PC screen section with zoom, tap, keys and teach a popup | M | T-023 | tap clicks where touched |
+| T-027 | todo | Phone app: settings and self-update | S | T-023 | update check and settings work |
+| T-028 | todo | Phone app: test on the emulator and fix faults | M | T-024, T-015, T-025, T-026, T-027 | each screen opened on the emulator without a crash |
+| T-029 | todo | Phone app: start server, commit phone-app, publish release, docs | S | T-028 | the phone can update itself to the new app |
 
 ## Checks and bug hunts (queue t16, t124, t137, t150)
 | ID | Status | Task | Size | Needs | Done when |

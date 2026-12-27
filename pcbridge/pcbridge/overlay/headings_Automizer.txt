@@ -18,3 +18,12 @@ T-017 Check that blocked Chrome profiles are never opened
 T-018 Look for bugs in the network tools
 T-019 Look for bugs in the screen and typing tools
 T-020 Look for bugs in the hotkeys and startup code
+T-021 Give the phone app what it needs from the PC
+T-022 Set up the new phone app project in Kotlin
+T-023 Pairing, bottom menu and a back button that works
+T-024 A proper home screen on the phone
+T-025 See and wake your agents from the phone
+T-026 Control the PC screen from the phone
+T-027 Phone app settings and updates
+T-028 Test the phone app and fix faults
+T-029 Publish the new phone app
