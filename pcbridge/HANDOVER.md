@@ -262,3 +262,4 @@ The owner's rule: once an agent starts working in this workflow it never stops u
 - Chat page refined (app.py CHAT_QSS and render): navy/blue theme, two-line agent rows, simpler task rows, empty-channel text, channel filter only above 8 channels. 462 passed. The phone server is started through WMI so a pcbridge restart does not kill it.
 - Chat left column rebuilt: Manage in the header, + buttons for channel and task, one Wake button, accounts auto-expand when nobody is online.
 - Chat page redesigned: light theme, conversation first with channel title and search on top, Agents/Tasks tabs on the right, flat messages.
+- Chat: scroll position kept (redraw only on change; list scrollbars restored), messages shown as cards, channel filter hidden. 462 passed. Activity status limit: an agent is only as live as its last agent_* call (stale after 15 min).

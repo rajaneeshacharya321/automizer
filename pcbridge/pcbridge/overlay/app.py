@@ -128,12 +128,12 @@ CHAT_QSS = """
 QDialog { background: #ffffff; color: #111a2b; font-family: "Segoe UI"; font-size: 13px; }
 QLabel { color: #5b6780; font-size: 12px; }
 QLabel#count { color: #111a2b; font-size: 15px; font-weight: 700; }
-QWidget#side { background: #f3f5f9; }
+QWidget#side { background: #ffffff; border-left: 2px solid #c3cad6; }
 QListWidget { background: transparent; border: none; color: #111a2b; outline: 0; }
 QListWidget::item { padding: 7px; border-radius: 8px; }
 QListWidget::item:hover { background: #e7ecf5; }
 QListWidget::item:selected { background: #dbe6ff; color: #111a2b; }
-QTextBrowser { background: #ffffff; border: none; border-top: 1px solid #e3e8f0; color: #111a2b; font-size: 14px; padding: 16px 24px; }
+QTextBrowser { background: #e4e9f2; border: none; border-top: 2px solid #c3cad6; color: #111a2b; font-size: 14px; padding: 16px 24px; }
 QComboBox { background: transparent; border: none; color: #111a2b; font-size: 22px; font-weight: 700; padding: 4px; }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView { background: #ffffff; color: #111a2b; font-size: 14px; selection-background-color: #dbe6ff; selection-color: #111a2b; }
@@ -1559,6 +1559,7 @@ class AgentChatWindow(QDialog):
         self.search = QLineEdit(); self.search.setPlaceholderText("Search"); self.search.setClearButtonEnabled(True); self.search.setFixedWidth(220)
         self.search.textChanged.connect(lambda _t: self._last and self.render(self._last))
         self._last = None
+        self.channels.setMinimumWidth(260); self.channels.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         chat = QWidget(); chat_lay = QVBoxLayout(chat); chat_lay.setContentsMargins(0, 8, 0, 12)
         head = QHBoxLayout(); head.setContentsMargins(20, 0, 16, 0)
         self.channel_filter.setFixedWidth(160)
@@ -1656,11 +1657,12 @@ class AgentChatWindow(QDialog):
             if n_unread and room.get("id") != current:
                 label += f"  ({n_unread if n_unread < 100 else '99+'})"
             self.channels.addItem(label, room.get("id"))
-        self.channel_filter.setVisible(len(data.get("channels", [])) > 30 or bool(self.channel_filter.text()))
+        self.channel_filter.hide()
         idx = self.channels.findData(current)
         self.channels.setCurrentIndex(max(0, idx)); self.channels.blockSignals(old)
         # Preserve the selected username across the 3.5-second snapshot refresh. Clearing
         # either list otherwise drops selection and makes owner actions appear unreliable.
+        places = [(w, w.verticalScrollBar().value()) for w in (self.roster, self.roster_off, self.tasks)]
         selected = self._selected_agent_item()
         selected_username = selected.data(Qt.UserRole) if selected else None
         roster_signals = self.roster.blockSignals(True)
@@ -1715,7 +1717,9 @@ class AgentChatWindow(QDialog):
             if doing.startswith("Registered by the owner"):
                 doing = "not logged in yet"
             state = presence.split(" \u00b7 no activity")[0].capitalize()
-            item = QListWidgetItem(f"{agent.get('username')}\n{state} \u00b7 {doing}")
+            if doing == "not logged in yet":
+                state, doing = "Never", "logged in"
+            item = QListWidgetItem(f"{agent.get('username')}\n" + (f"{state} {doing}" if state == "Never" else f"{state} \u00b7 {doing}"))
             hint += (presence + "\n" + model + "\n")
             item.setData(Qt.UserRole, agent.get("username"))
             item.setToolTip(hint + (agent.get("bio") or "No bio") + "\n" + str(agent.get("default_limit_policy", "")))
@@ -1758,6 +1762,8 @@ class AgentChatWindow(QDialog):
             row.setForeground(QColor({'high': '#c62f2f', 'low': '#8b93a7'}.get(str(t.get('priority', 'normal')).lower(), '#111a2b')))
             if str(t.get('status', '')) == 'blocked': row.setForeground(QColor('#a85f00'))
             self.tasks.addItem(row)
+        for w, place in places:
+            w.doItemsLayout(); w.verticalScrollBar().setValue(place)
         lines = []
         last_day = ""
         term = self.search.text().strip().lower()
@@ -1786,9 +1792,13 @@ class AgentChatWindow(QDialog):
             who = str(m.get("from", "Agent"))
             body = re.sub(r"^" + re.escape(html.escape(who)) + r"(\s*\([^)<]*\))?:\s*", "", body)
             name_col = "#2457d6" if owner else QColor.fromHsl(hue, 170, 85).name()
-            lines.append(f'<p style="margin:0;"><span style="color:{name_col};font-weight:700;">{sender}</span>'
-                         f'<span style="color:#8a94a8;font-size:12px;">&nbsp;&nbsp;{stamp}</span></p>'
-                         f'<p style="margin:3px 0 18px 0;line-height:145%;">{body}{receipt}</p>')
+            card = "#dbe6ff" if owner else "#ffffff"
+            lines.append(f'<table width="100%" cellspacing="0" cellpadding="0"><tr><td width="6" bgcolor="{name_col}"></td>'
+                         f'<td bgcolor="{card}"><table cellpadding="12"><tr><td>'
+                         f'<span style="color:{name_col};font-weight:700;font-size:15px;">{sender}</span>'
+                         f'<span style="color:#6b7690;font-size:12px;">&nbsp;&nbsp;{stamp}</span><br>'
+                         f'<span style="line-height:140%;">{body}</span>{receipt}</td></tr></table></td></tr></table>'
+                         '<p style="margin:0;font-size:10px;">&nbsp;</p>')
             attachment = m.get("attachment")
             if attachment:
                 path = self.app.cfg.data_dir / "agents" / "attachments" / attachment
@@ -1796,8 +1806,15 @@ class AgentChatWindow(QDialog):
                     lines.append(f'<p><img src="{path.as_uri()}" width="260"></p>')
         if not lines:
             lines.append('<p align="center" style="color:#93a0ba;margin-top:120px;">' + ("No messages match your search." if term else "No messages here yet. Type below to start.") + "</p>")
-        self.messages.setHtml("".join(lines) or "<p><i>No messages yet. Start the conversation.</i></p>")
-        if stay_bottom: self.messages.verticalScrollBar().setValue(self.messages.verticalScrollBar().maximum())
+        page = "".join(lines)
+        shown = getattr(self, "_shown", None)
+        if shown != (self.channel, page):    # redrawing an unchanged page would move the reader
+            place = bar.value()
+            self.messages.setHtml(page)
+            jump = stay_bottom or shown is None or shown[0] != self.channel
+            bar.setValue(bar.maximum() if jump else place)
+            if jump: QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))    # after the text is laid out
+            self._shown = (self.channel, page)
 
     def send_message(self):
         body = self.compose.text().strip(); attachment = self.pending_upload
