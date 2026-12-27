@@ -1,14 +1,24 @@
 <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <style>body{margin:0;background:#111;color:#eee;font:16px sans-serif}img{width:100%}#pad{height:35vh;line-height:35vh;text-align:center;background:#252525;color:#777;touch-action:none}button,input{font:inherit;padding:12px;margin:3px}</style>
-<img id="s"><div id="pad">touchpad: tap = click</div>
+<div id="home"><h2>Automizer</h2><button onclick="go('screen')">PC screen</button><button onclick="go('proj')">Projects</button><button onclick="go('auto')">Auto-click</button></div>
+<div id="proj" hidden></div>
+<div id="auto" hidden><p id="st"></p><button onclick="set(1)">Start</button><button onclick="set(0)">Stop</button><button onclick="teaching=1;go('screen')">Teach a button</button><button onclick="act({k:'forget'}).then(info)">Forget all</button></div>
+<div id="screen" hidden><img id="s"><div id="pad">touchpad: tap = click</div>
 <input id="t" placeholder="type, then Send"><button onclick="act({k:'text',t:t.value});t.value=''">Send</button><br>
 <button onclick="act({k:'right'})">Right click</button><button onclick="act({k:'scroll',y:240})">▲</button><button onclick="act({k:'scroll',y:-240})">▼</button><button onclick="act({k:'key',t:'enter'})">Enter</button><button onclick="act({k:'key',t:'back'})">⌫</button><button onclick="act({k:'key',t:'esc'})">Esc</button><button onclick="act({k:'key',t:'win'})">Win</button>
+</div><button onclick="go('home')">Home</button>
 <script>
+let teaching=0,on=0;
+function go(v){for(const e of [home,proj,auto,screen_])e.hidden=e.id!=v;if(v=="proj"||v=="auto")info()}
+async function info(){const d=await(await fetch("/info",{headers:h()})).json();st.textContent=(d.auto?"Running":"Stopped")+", "+d.saved+" saved buttons";proj.innerText=Object.entries(d.projects).map(([n,l])=>n+"\n"+l.map(i=>"  - "+(i.name||i.title||JSON.stringify(i))).join("\n")).join("\n\n")}
+const set=v=>act({k:"auto",on:v}).then(info);
+const screen_=document.getElementById("screen");
+document.addEventListener("click",e=>{if(teaching&&e.target.id=="s"){const r=s.getBoundingClientRect();act({k:"teach",x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height});teaching=0;go("auto")}});
 let code=localStorage.code||(localStorage.code=prompt('Pairing code')||''),x,y,moved;
 const h=()=>({'X-Code':code});
 function bad(){localStorage.removeItem('code');document.body.textContent='Wrong code. Close the app and open it again.'}
 const act=c=>fetch('/act',{method:'POST',headers:h(),body:JSON.stringify(c)}).then(r=>r.ok||bad());
-async function shot(){try{const r=await fetch('/shot',{headers:h()});if(r.status==403)return bad();URL.revokeObjectURL(s.src);s.src=URL.createObjectURL(await r.blob())}catch(e){}setTimeout(shot,700)}shot();
+async function shot(){if(screen_.hidden)return setTimeout(shot,700);try{const r=await fetch('/shot',{headers:h()});if(r.status==403)return bad();URL.revokeObjectURL(s.src);s.src=URL.createObjectURL(await r.blob())}catch(e){}setTimeout(shot,700)}shot();
 pad.ontouchstart=e=>{x=e.touches[0].clientX;y=e.touches[0].clientY;moved=0};
 pad.ontouchmove=e=>{const p=e.touches[0],dx=Math.round((p.clientX-x)*2),dy=Math.round((p.clientY-y)*2);if(dx||dy){moved=1;x=p.clientX;y=p.clientY;act({k:'move',x:dx,y:dy})}};
 pad.ontouchend=()=>moved||act({k:'left'});

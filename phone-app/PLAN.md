@@ -31,3 +31,5 @@ both, from anywhere, with several devices at once.
 - Signing key: `%USERPROFILE%\.automizer` (release.jks, release.pass). Never replace it, or updates stop installing.
 - Build: `build.ps1` (version = git commit count). Release the APK as tag `phone-<that number>`, or the app
   will not see the update.
+
+Asked later on 2026-12-27: home screen like the PC, projects and project management (list only so far), wake agents and message all except self (not built; wake fails when the page loads slowly), auto Continue and popup closing without AI tokens (first version: exact-picture auto-click).
