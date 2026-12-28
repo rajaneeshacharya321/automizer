@@ -31,13 +31,15 @@ APPEAR_POLLS = 12         # x 0.5 s to wait for the new Chrome window to show up
 SECONDS_PER_AGENT = 12    # rough, for the "this will take about" line
 
 
-def plan_wake(agents, excluded=()):
+def plan_wake(agents, excluded=(), working=()):
     """(targets, skipped) for a list of agent rows from the roster.
 
     targets: [{username, provider, profile_dir, profile_name, email, url, checked, note}] in name order. `checked` is the default
-    state of the tick box: limited agents and profiles on the never-open list start unticked (the owner can tick them).
+    state of the tick box: limited agents (until their reset time passes), agents in `working` (chat still replying) and
+    profiles on the never-open list start unticked (the owner can tick them).
     skipped: [(username, reason)] for agents that cannot be woken at all (no Chrome profile bound, unknown provider)."""
     skip_dirs = {str(d).casefold() for d in excluded or ()}
+    busy = {str(n).casefold() for n in working}
     targets, skipped = [], []
     for a in sorted(agents, key=lambda x: str(x.get("username", "")).casefold()):
         name = str(a.get("username") or "")
@@ -53,8 +55,10 @@ def plan_wake(agents, excluded=()):
             continue
         note = ""
         checked = True
-        if a.get("limited"):
+        if a.get("limited") and not a.get("limit_reset_passed"):
             checked, note = False, "reported a usage limit"
+        elif name.casefold() in busy:
+            checked, note = False, "its chat is still replying"
         elif pdir.casefold() in skip_dirs:
             checked, note = False, "profile is on your never-open list"
         targets.append({"username": name, "provider": str(a.get("provider") or ""), "profile_dir": pdir,

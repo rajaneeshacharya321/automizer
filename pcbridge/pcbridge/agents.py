@@ -316,7 +316,7 @@ class AgentHub:
                     if profile_dir and (a.get("chrome_profile_dir") or "").casefold() == profile_dir.casefold()]
             return sorted(rows, key=lambda x: x["username"].casefold())
 
-    def owner_set_status(self, username: str, status: str, reset_at: str = "", reset_note: str = ""):
+    def owner_set_status(self, username: str, status: str, reset_at: str = "", reset_note: str = "", by: str = "the owner"):
         """The owner can see the provider's limit screen when an agent cannot report it itself."""
         if status not in {"available", "busy", "limited", "offline", "unknown"}:
             raise AgentError("Status must be available, busy, limited, offline, or unknown.")
@@ -324,10 +324,10 @@ class AgentHub:
             a = next((x for x in self._accounts.values() if x["username"].casefold() == (username or "").strip().casefold()), None)
             if not a:
                 raise AgentError("Agent not found.")
-            activity = {"limited": "Marked as limited by the owner", "available": "Marked available by the owner"}.get(status, f"Marked {status} by the owner")
+            activity = {"limited": f"Marked as limited by {by}", "available": f"Marked available by {by}"}.get(status, f"Marked {status} by {by}")
             a.update(status=status, activity=activity, reset_at=str(reset_at)[:80] or None, reset_note=str(reset_note)[:240])
             # updated_at is left alone on purpose: the owner touching a profile is not the agent being alive.
-            released = self._release_tasks(a, f"{a['username']} was marked {status} by the owner") if status in ("limited", "offline") else []
+            released = self._release_tasks(a, f"{a['username']} was marked {status} by {by}") if status in ("limited", "offline") else []
             self._save(self.accounts_path, self._accounts)
             self.audit("agent_status_by_owner", agent_id=a["id"], status=status, released_tasks=released)
             return self._presence(a)
@@ -408,6 +408,8 @@ class AgentHub:
         with self._lock:
             now = time.time()
             rows = [self._presence(a, now) for a in self._accounts.values()]
+            from . import watch      # here, not at the top: watch imports modules that import this one
+            watch.annotate(rows, self.root.parent)
             return sorted(rows, key=lambda x: x["username"].casefold())
 
     def send(self, token: str, recipient: str, message: str, channel: str = "general", attachment: str = ""):

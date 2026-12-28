@@ -41,6 +41,13 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   connect();
   post(msg.report);
 });
+// Tabs already open when the extension loads or reloads have no working copy of the scripts: give them one.
+chrome.runtime.onInstalled.addListener(async () => {
+  for (const tab of await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })) {
+    for (const s of chrome.runtime.getManifest().content_scripts)
+      chrome.scripting.executeScript({ target: { tabId: tab.id }, files: s.js, world: s.world || "ISOLATED" }).catch(() => {});
+  }
+});
 chrome.tabs.onRemoved.addListener(id => latest.delete(id));
 
 setInterval(() => ready && ws.readyState === 1 && ws.send('{"type":"ping"}'), 20000);   // keeps the worker awake

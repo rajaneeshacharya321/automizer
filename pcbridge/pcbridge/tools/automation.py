@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
-from .. import chats, wake_all
+from .. import chats, wake_all, watch
 
 
 def register(server, ctx):
@@ -24,7 +24,8 @@ def register(server, ctx):
             return "The message is empty."
         if runner.busy():
             return "A wake run is already going; see wake_status."
-        targets, skipped = wake_all.plan_wake(ctx.agents.roster(), ctx.limit_switch.excluded)
+        roster = ctx.agents.roster()
+        targets, skipped = wake_all.plan_wake(roster, ctx.limit_switch.excluded, watch.replying(ctx.cfg, roster))
         wanted = {a.casefold() for a in agents or []}
         chosen = [t for t in targets if t["username"].casefold() != me
                   and (t["username"].casefold() in wanted if wanted else t["checked"])]
@@ -46,6 +47,8 @@ def register(server, ctx):
     async def chats_status() -> str:
         """Who is working, cut off or idle: reads the open AI chats as text, so no screenshot is needed. Use this instead of taking screenshots to check on other agents."""
         try:
-            return await asyncio.to_thread(chats.look, ctx.agents.roster())
+            roster = ctx.agents.roster()
+            text = await asyncio.to_thread(chats.look, roster)
         except Exception as exc:
             return f"The chats could not be read: {type(exc).__name__}: {exc}"[:300]
+        return watch.with_live(text, ctx.cfg, roster)

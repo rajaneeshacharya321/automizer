@@ -321,7 +321,9 @@ async def serve(cfg, dry_run=False):
     hub = getattr(ctx, "scout", None)
     if hub is not None:                            # Manga Scout extension link: loopback only, its own port
         from .scout import scout_app
-        app = scout_app(hub, getattr(ctx, "review", None))        # Review Scout shares the port (path /review)
+        from .watch import WatchHub
+        watch = WatchHub(cfg, ctx.safety.audit, ctx.agents)
+        app = scout_app(hub, getattr(ctx, "review", None), watch)      # /review and /watch share the port
         servers.append(uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg.scout.port, log_level="warning")).serve())
     print(f"pcbridge up. MCP path: http://{cfg.server.host}:{cfg.server.port}/<secret>/mcp  "
           f"(overlay ws on 127.0.0.1:{cfg.server.overlay_port}"

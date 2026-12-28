@@ -1,4 +1,6 @@
 // Read-only: looks at the page and reports. It never clicks, types or navigates.
+// The block lets the script be injected again into a tab that already ran an older copy.
+{
 // Chat text must not look like a notice: messages, titles, links, lists and documents are all skipped.
 const SKIP = '[data-testid="user-message"], [data-message-author-role], .font-claude-response, .font-claude-message, ' +
   '[data-is-streaming], .sr-only, h1, h2, h3, a, button, pre, code, table, li, blockquote, nav, ' +
@@ -58,3 +60,4 @@ function send() {
   }
 }
 send();
+}

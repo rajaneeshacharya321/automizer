@@ -1574,6 +1574,11 @@ class AgentChatWindow(QDialog):
         top = QHBoxLayout(); top.addWidget(self.header, 1); top.addWidget(self.manage_toggle); left_lay.addLayout(top)
         left_lay.addWidget(self.roster, 2); left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
         left_lay.addWidget(self.wake_btn)
+        check_btn = QPushButton("Check status of agents")
+        keep_tabs = QCheckBox("Keep opened tabs open")
+        check_btn.clicked.connect(lambda: self.app.client.send(
+            {"type": "chat_send", "channel": self.channel, "message": "/check keep" if keep_tabs.isChecked() else "/check"}))
+        left_lay.addWidget(check_btn); left_lay.addWidget(keep_tabs)
         work = QWidget(); work_lay = QVBoxLayout(work); work_lay.addWidget(self.tasks, 1); work_lay.addWidget(self.task_btn)
         left.setObjectName("side"); work.setObjectName("side")
         tabs = QTabWidget(); tabs.addTab(left, "Agents"); tabs.addTab(work, "Tasks"); tabs.setMinimumWidth(270)

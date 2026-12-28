@@ -406,6 +406,13 @@ class WatchHub(ScoutHub):
                 m = json.loads(msg.get("text") or "")
             except ValueError:
                 continue
+            if isinstance(m, dict) and m.get("type") == "ping":   # a new version on disk is picked up without a restart
+                try:
+                    now = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8")).get("version", "")
+                except (OSError, ValueError):
+                    now = version
+                if now != version:
+                    await sock.send_text(json.dumps({"type": "version", "version": now}))
             if isinstance(m, dict) and m.get("type") == "report":
                 self.report(m)
 

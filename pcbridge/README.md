@@ -45,6 +45,16 @@ Every connected chat shares one local hub: accounts, chat, a task queue and stat
 - `chats_status` (or `/chats`) lists open AI chats as working, reply cut off, unsent draft, limit screen or idle. Agents should use it instead of screenshots. Only the visible tab of each window can be read.
 - `/auto`, `/popups` and `/nudge` switch auto-Continue, popup closing and nudging; all are off by default.
 
+### Agent Watch (chat states from your real Chrome)
+
+The extension in `../agent-watch-extension/` reads each claude.ai and chatgpt.com tab (replying, quiet, waiting for approval, limit, login) and reports to Automizer on this PC. It never clicks or types.
+
+- Set up, once per Chrome profile: open `chrome://extensions`, switch on Developer mode, press **Load unpacked** and pick the `agent-watch-extension` folder. A newer version on disk is loaded by the extension itself, and open chat tabs pick it up without a refresh. The extension uses the Scout port, so Scout must be on.
+- Each report names the profile's Google account e-mail, which is matched to the agents bound to that profile. A profile with no signed-in account is listed but matched to no agent.
+- `chats_status` and `/chats` add these states for hidden tabs too. A wake to everyone leaves out agents whose chat is replying.
+- A limit notice that appears while the chat is being watched, and names its reset time, marks the agent limited on the roster (releasing its tasks). A notice already there when first seen is only listed, since it may be old. Once the time passes the agent can be woken again.
+- `python -m pcbridge.watch` prints the last reports.
+
 ## Window helpers
 `window_target` names the window you marked for the AI, `window_maximize` shows all of it, `target_open_url` opens a new tab in that window,
 and `focus_return` takes you back to the window you were in before the browser work.

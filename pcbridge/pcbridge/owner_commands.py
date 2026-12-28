@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from . import automation, chats, wake_all
+from . import automation, chats, wake_all, watch
 
 DEFAULT_MESSAGE = "{agent}, log in to Automizer as {agent}, check your inbox and tasks, and carry on with your work."
 SWITCHES = {"/auto": ("continue", "Auto-Continue"), "/popups": ("popups", "Popup closing"), "/nudge": ("nudge", "Nudge")}
@@ -19,7 +19,8 @@ HELP = """/wake @name [message]  open a new chat for that agent and send it. @ev
 /nudge on|off  type "continue" into an agent chat that has stopped.
 /stop  end the wake run. /stop all also turns auto-Continue, popups and nudge off.
 /status  what is running and what is switched on.
-/chats  which agent chats are working, cut off or idle."""
+/chats  which agent chats are working, cut off or idle.
+/check [keep]  check status of agents: opens closed chats, reads them, closes them again (keep leaves them open)."""
 
 
 def is_command(text: str) -> bool:
@@ -77,7 +78,9 @@ def wake(word: str, rest: str, ctx, dm_agent: str = "", on_done=None) -> str:
     names, message = split_targets(rest)
     if word == "/send" and not message:
         return "Use /send @name your message, or /send @everyone your message."
-    targets, skipped = wake_all.plan_wake(ctx.agents.roster(), ctx.limit_switch.excluded)
+    roster = ctx.agents.roster()
+    targets, skipped = wake_all.plan_wake(roster, ctx.limit_switch.excluded,
+                                          watch.replying(getattr(ctx, "cfg", None), roster))
     ready = [t for t in targets if t["checked"]]
     if not names and dm_agent:
         names = [dm_agent]
@@ -112,7 +115,15 @@ def answer(text: str, ctx, dm_agent: str = "", on_done=None) -> str:
     if word == "/status":
         return status(ctx)
     if word == "/chats":
-        return chats.look(ctx.agents.roster())
+        roster = ctx.agents.roster()
+        return watch.with_live(chats.look(roster), getattr(ctx, "cfg", None), roster)
+    if word == "/check":
+        if ctx.safety.panicked:
+            return "Automizer is stopped by the panic hotkey. Reset it first."
+        if ctx.wake_runner.busy():
+            return "A wake run is going. Try /check after it."
+        return watch.start_check(ctx.cfg, ctx.agents.roster(), ctx.limit_switch.excluded, rest.strip().lower() == "keep",
+                                 lambda: ctx.safety.panicked, on_done or (lambda text: None))
     if word == "/stop":
         return stop(ctx, rest)
     if word in SWITCHES:
