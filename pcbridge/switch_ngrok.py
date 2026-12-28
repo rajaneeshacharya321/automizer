@@ -10,10 +10,13 @@ from pcbridge import admin, config
 
 HERE = Path(__file__).resolve().parent
 TOML = HERE / "pcbridge.toml"
-NGROK_DIR = Path(os.environ["LOCALAPPDATA"]) / "ngrok"
+NGROK_DIR = Path(os.environ.get("LOCALAPPDATA") or r"C:\Users\alexis\AppData\Local") / "ngrok"
 
-host = admin._checked_host(input("New ngrok domain (Domains page): ").strip())
-token = getpass.getpass("New authtoken (stays hidden; right-click to paste, then Enter): ").strip()
+import sys
+
+auto = len(sys.argv) == 3      # domain and token given as arguments: never print the secret address then
+host = admin._checked_host(sys.argv[1] if auto else input("New ngrok domain (Domains page): ").strip())
+token = sys.argv[2] if auto else getpass.getpass("New authtoken (stays hidden; right-click to paste, then Enter): ").strip()
 if not token or " " in token:
     raise SystemExit("That does not look like a token (paste only the token itself).")
 
@@ -29,4 +32,7 @@ TOML.write_text(text, encoding="utf-8")
 
 print("\nDone. Now restart Automizer from the tray, then add this address as the connector in Claude.")
 print("It is a password: do not paste it into a chat.\n")
-print(config.connector_url(config.load(TOML)))
+if auto:
+    print("To see the connector address, run on the PC: .venv\\Scripts\\python.exe -m pcbridge url")
+else:
+    print(config.connector_url(config.load(TOML)))
