@@ -1,0 +1,415 @@
+"""Agent Watch: live chat states from the read-only browser extension (agent-watch-extension/).
+
+Shares the Scout port (path /watch). Unlike Scout, many connections are kept: one per Chrome profile.
+Each report names its profile's e-mail, which is how it is matched to the agents bound to that profile.
+A limit notice that names its reset time is copied onto the roster, because a limited agent cannot report it.
+`python -m pcbridge.watch` prints what was last reported."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import re
+import secrets
+import sys
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from . import input_lock
+from .limit_switch import provider_key
+from .scout import HELLO_TIMEOUT_S, ScoutHub
+
+EXTENSION = Path(__file__).resolve().parents[2] / "agent-watch-extension"
+STATES = {"replying", "quiet", "approval", "limited", "login", "verification", "unknown"}
+SITES = {"https://claude.ai/": "claude", "https://chatgpt.com/": "chatgpt"}   # page -> provider_key()
+STALE_S = 90
+KEEP_S = 24 * 3600
+SETTLE_S = 20       # a chat watched this long without a notice: one that appears now is new, not left over
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+RESET = re.compile(r"(?:until|at|after|resets?)[\s,]+(?:on\s+)?(?:(today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*),?\s+(?:at\s+)?|at\s+)?"
+                   r"(?:(\d{1,2})(?::(\d\d))?\s*([ap])\.?m|([01]?\d|2[0-3]):([0-5]\d))", re.I)
+MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+LIVE = re.compile(r"usage returns at|out of (free |extra )?(messages|usage)", re.I)    # banners the site removes itself
+SESSION_S = 5.5 * 3600
+AGREE = timedelta(minutes=10)
+MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+DATE = re.compile(rf"\b{MONTH}\s+\d{{1,2}}\b|\b\d{{1,2}}(?:st|nd|rd|th)?\s+{MONTH}\b|\b\d{{1,2}}/\d{{1,2}}\b", re.I)
+RESET_IN = re.compile(r"(?:resets?|again|returns)\s+in\s+(?:(\d{1,3})\s*h(?:(?:ou)?rs?)?\b)?\s*"
+                      r"(?:(\d{1,3})\s*m(?:in(?:ute)?s?)?\b)?", re.I)
+
+
+def reset_time(notice: str, seen: datetime) -> str:
+    """The reset time a notice names, as a full local date and time; '' when it names none.
+    A time with no day is the nearest one within 12 hours, so an old notice left in a chat lands in the past."""
+    text = notice or ""
+    m = RESET_IN.search(text)
+    if m and (m[1] or m[2]):
+        return (seen + timedelta(hours=int(m[1] or 0), minutes=int(m[2] or 0))).isoformat(timespec="minutes")
+    base = seen.replace(second=0, microsecond=0)
+    date = None
+    d = DATE.search(text)
+    if d:
+        word = re.search(MONTH, d[0], re.I)
+        if not word:
+            return ""                               # 3/1 could be either order: no time is better than the wrong day
+        month = MONTHS.index(word[0][:3].lower()) + 1
+        day_of_month = int(re.search(r"\d+", d[0])[0])
+        text = text[:d.start()] + text[d.end():]    # leaves "resets at 5 PM"
+    m = RESET.search(text)
+    if not m:
+        return ""
+    day, hour, minute, half = (m[1] or "").lower(), int(m[2] or m[5]), int(m[3] or m[6] or 0), (m[4] or "").lower()
+    if minute > 59 or (half and not 1 <= hour <= 12) or hour > 23:
+        return ""
+    if half:
+        hour = hour % 12 + (12 if half == "p" else 0)
+    when = base.replace(hour=hour, minute=minute)
+    if d:
+        try:
+            date = when.replace(month=month, day=day_of_month)
+            if date < base - timedelta(days=180):
+                date = date.replace(year=date.year + 1)
+        except ValueError:
+            return ""
+        when = date
+    elif day == "tomorrow":
+        when += timedelta(days=1)
+    elif day[:3] in DAYS:
+        when += timedelta(days=(DAYS.index(day[:3]) - seen.weekday()) % 7)
+        if when <= seen:
+            when += timedelta(days=7)
+    elif not day:
+        ahead = (when - base) % timedelta(days=1)
+        when = base + ahead - timedelta(days=1 if ahead > timedelta(hours=12) else 0)
+    return when.isoformat(timespec="minutes")
+
+
+def exact_reset(hits, shown: str, now: float) -> str:
+    """The reset time from the site's own data (reset_hook.js: [field path, epoch ms] pairs), or ''.
+    With a time on screen, a hit must agree with its clock time. Without one, all chat-wide hits must agree."""
+    future = []
+    for hit in hits if isinstance(hits, list) else []:
+        try:
+            path, at = str(hit[0]), float(hit[1]) / 1000
+            if now < at <= now + 8 * 86400:
+                future.append((path, datetime.fromtimestamp(at)))
+        except (TypeError, ValueError, IndexError, KeyError, OverflowError, OSError):
+            continue
+    if shown:
+        clock = datetime.fromisoformat(shown)
+        day = timedelta(days=1)
+        match = [t for _, t in future if min((t - clock) % day, (clock - t) % day) <= AGREE]
+    else:
+        match = [t for p, t in future if not re.search(r"feature|limits_progress", p, re.I)]
+        if match and max(match) - min(match) > AGREE:
+            return ""
+    return min(match).isoformat(timespec="minutes") if match else ""
+
+
+def _shape(text: str) -> str:
+    """A notice without its numbers, to know a countdown when its figures move."""
+    return re.sub(r"\d+", "#", text)
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = path
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            self.chats = {k: c for k, c in loaded.items() if isinstance(c, dict) and "url" in c}
+        except (OSError, ValueError, AttributeError):
+            self.chats = {}
+
+    def report(self, m: dict, now: float | None = None) -> dict | None:
+        """Record one tab's report; return it when this chat's state or reset time changed."""
+        url = str(m.get("url", ""))[:300]
+        site = next((s for page, s in SITES.items() if url.startswith(page)), "")
+        if not site:
+            return None
+        now = time.time() if now is None else now
+        email = str(m.get("email", "")).strip().casefold()[:120]
+        state = m.get("state") if m.get("state") in STATES else "unknown"
+        notice = str(m.get("notice", ""))[:300]
+        key = f"{email} {url}"                      # every profile has its own /new page
+        old = self.chats.get(key, {})
+        watched = bool(old) and now - old["seen"] <= STALE_S                  # the reports kept coming
+        last, found, fresh = old.get("last_notice", ""), old.get("last_reset", ""), old.get("fresh", False)
+        clean_since = 0
+        if not notice:
+            clean_since = (watched and old.get("clean_since")) or now
+        elif notice != last and not (RESET_IN.search(notice) and _shape(notice) == _shape(last)):
+            # worked out once, when first seen: "tomorrow" and "in 2 hours" mean something else later
+            found = reset_time(notice, datetime.fromtimestamp(now))
+            # new only if it arrived on a chat watched without one; a notice already there may be old
+            fresh = bool(watched and old.get("clean_since") and now - old["clean_since"] >= SETTLE_S)
+        reset = found if notice else ""
+        exact = exact_reset(m.get("hits"), reset, now) if notice else ""
+        reset = exact or reset
+        # trusted enough to mark the agent: new, confirmed by the site's data, or a live banner within one session window
+        trusted = bool(reset) and (fresh or bool(exact) or bool(
+            LIVE.search(notice) and 0 < datetime.fromisoformat(reset).timestamp() - now <= SESSION_S))
+        if state == "limited" and reset and datetime.fromisoformat(reset).timestamp() <= now:
+            state = "quiet"                         # an old notice still on the page: that limit is over
+        chat = {"url": url, "email": email, "site": site, "state": state, "notice": notice, "reset_at": reset, "seen": now,
+                "last": str(m.get("last", ""))[-300:], "last_notice": notice or last, "last_reset": found, "fresh": fresh,
+                "trusted": trusted, "clean_since": clean_since}
+        self.chats = {k: c for k, c in self.chats.items() if now - c.get("seen", 0) <= KEEP_S}
+        self.chats[key] = chat
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self.chats, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+        return chat if (old.get("state"), old.get("reset_at"), old.get("trusted")) != (state, reset, trusted) else None
+
+    def live(self, now: float | None = None) -> list[dict]:
+        """Chats reported in the last STALE_S seconds."""
+        now = time.time() if now is None else now
+        return [c for _, c in sorted(self.chats.items()) if now - c["seen"] <= STALE_S]
+
+    def lines(self, now: float | None = None) -> list[str]:
+        now = time.time() if now is None else now
+        out = []
+        for _, c in sorted(self.chats.items()):
+            state = c["state"] if now - c["seen"] <= STALE_S else f"unknown (last: {c['state']})"
+            out.append(f"{state:<24} {c['url']}  {c['email']}" + (f"  resets {c['reset_at']}" if c["reset_at"] else ""))
+        return out
+
+
+def owners(chat: dict, agents) -> list[str]:
+    """Usernames of the agents bound to this chat's Chrome profile and AI."""
+    if not chat.get("email"):
+        return []
+    return [a["username"] for a in agents
+            if str(a.get("chrome_email") or "").casefold() == chat["email"]
+            and provider_key(a.get("provider") or "") == chat.get("site")]
+
+
+def replying(cfg, agents) -> set[str]:
+    """Agents whose chat is writing right now, in any tab."""
+    if cfg is None:
+        return set()
+    store = Store(Path(cfg.data_dir) / "watch.json")
+    return {name for c in store.live() if c["state"] == "replying" for name in owners(c, agents)}
+
+
+ORDER = ("replying", "approval", "limited", "login", "verification", "quiet", "unknown")
+HOME = {"claude": "https://claude.ai/new", "chatgpt": "https://chatgpt.com/"}
+CHECK_WAIT, SETTLE_PAGE_S = 45, 6
+
+
+def annotate(rows: list[dict], data_dir) -> list[dict]:
+    """Put each agent's live chat state in front of its activity, so the PC and phone lists show the same thing."""
+    live = Store(Path(data_dir) / "watch.json").live()
+    if not live:
+        return rows
+    states: dict[str, str] = {}
+    for c in sorted(live, key=lambda c: ORDER.index(c["state"])):
+        for name in owners(c, rows):
+            states.setdefault(name, c["state"])
+    for row in rows:
+        state = states.get(row.get("username"))
+        if state:
+            row["live_state"] = state
+            row["activity"] = f"[chat: {state}] {row.get('activity') or ''}".strip()
+    return rows
+
+
+def check_plan(store: Store, agents, excluded=(), now: float | None = None) -> list[dict]:
+    """One entry per profile and AI: its agents, the chat already reporting, or the address to open."""
+    skip = {str(d).casefold() for d in excluded or ()}
+    plan: dict[tuple, dict] = {}
+    for a in agents:
+        site = provider_key(a.get("provider") or "")
+        email = str(a.get("chrome_email") or "").casefold()
+        pdir = str(a.get("chrome_profile_dir") or "")
+        if not (site in HOME and email and pdir):
+            continue
+        if (pdir, site) in plan:
+            plan[pdir, site]["names"].append(a["username"])
+            continue
+        mine = [c for c in store.chats.values() if c["email"] == email and c["site"] == site]
+        live = [c for c in store.live(now) if c in mine]
+        saved = [c for c in mine if "/chat/" in c["url"] or "/c/" in c["url"]]
+        plan[pdir, site] = {
+            "names": [a["username"]], "email": email, "site": site, "profile_dir": pdir,
+            "url": max(saved, key=lambda c: c["seen"])["url"] if saved else HOME[site],
+            "chat": min(live, key=lambda c: ORDER.index(c["state"])) if live else None,
+            "skip": pdir.casefold() in skip}
+    return list(plan.values())
+
+
+def describe(entry: dict, chat: dict | None, note: str = "") -> str:
+    who = ", ".join(entry["names"])
+    if chat is None:
+        return f"{who}: unknown ({note})"
+    line = f"{who}: {chat['state']}"
+    if chat["state"] == "limited" and chat["reset_at"]:
+        line += f", resets {chat['reset_at']}"
+    if chat.get("last"):
+        line += f"\n    last reply: {chat['last']}"
+    return line + (f" ({note})" if note else "")
+
+
+def check(plan, store_path: Path, ops, keep=False, should_stop=lambda: False, clock=time.time, sleep=time.sleep) -> str:
+    """The "Check status of agents" run. `ops` has windows(), launch(profile_dir, url) and close(hwnd).
+    Only a window this run opened is ever closed, and only when it is the single new one."""
+    lines = []
+    for entry in plan:
+        if entry["chat"] or entry["skip"]:
+            lines.append(describe(entry, entry["chat"], "never-open list"))
+            continue
+        if should_stop():
+            lines.append(describe(entry, None, "stopped"))
+            continue
+        before, start = ops.windows(), clock()
+        try:
+            ops.launch(entry["profile_dir"], entry["url"])
+        except Exception as exc:
+            lines.append(describe(entry, None, f"could not open Chrome: {exc}"))
+            continue
+        chat = None
+        while clock() - start < CHECK_WAIT and not should_stop():
+            sleep(1)
+            found = [c for c in Store(store_path).chats.values() if c["email"] == entry["email"]
+                     and c["site"] == entry["site"] and c["seen"] >= start + SETTLE_PAGE_S]
+            if found:
+                chat = max(found, key=lambda c: c["seen"])
+                break
+        new = ops.windows() - before
+        note = "" if chat else "no report: is the extension installed in this profile?"
+        if len(new) == 1 and not keep and chat and chat["state"] in ("quiet", "limited"):
+            ops.close(next(iter(new)))
+        elif new:
+            note = note or "left open"
+        lines.append(describe(entry, chat, note))
+    return "\n".join(lines) or "No agent has a Chrome profile to check."
+
+
+class WindowOps:
+    def __init__(self):
+        from .backends import winapi
+        self._w = winapi
+
+    def windows(self):
+        return {i[0] for i in self._w.enum_windows() if i[2] == "Chrome_WidgetWin_1"}
+
+    def launch(self, profile_dir, url):
+        from . import limit_switch
+        exe = limit_switch.find_chrome()
+        if not exe:
+            raise RuntimeError("Chrome was not found")
+        limit_switch.launch_window(exe, profile_dir, url)
+
+    def close(self, hwnd):
+        import ctypes
+        ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)        # WM_CLOSE
+
+
+_checking = threading.Lock()
+
+
+def start_check(cfg, agents, excluded, keep, should_stop, on_done) -> str:
+    if not _checking.acquire(blocking=False):
+        return "A status check is already going."
+    path = Path(cfg.data_dir) / "watch.json"
+    plan = check_plan(Store(path), agents, excluded)
+
+    def work():
+        try:
+            with input_lock.held() as mine:
+                on_done(check(plan, path, WindowOps(), keep, should_stop) if mine else input_lock.BUSY)
+        except Exception as exc:
+            on_done(f"The check stopped: {type(exc).__name__}: {exc}"[:300])
+        finally:
+            _checking.release()
+
+    threading.Thread(target=work, daemon=True).start()
+    opening = sum(1 for e in plan if not (e["chat"] or e["skip"]))
+    return f"Checking agents. {opening} closed chat(s) will be opened" + (" and kept open." if keep else ".")
+
+
+def summary(cfg, agents) -> str:
+    """One line per live chat. Never its title or text."""
+    if cfg is None:
+        return ""
+    lines = set()
+    for c in Store(Path(cfg.data_dir) / "watch.json").live():
+        who = ", ".join(owners(c, agents)) or c["email"] or "unknown profile"
+        until = f", resets {c['reset_at']}" if c["state"] == "limited" and c["reset_at"] else ""
+        lines.add(f"{who}: {c['site']}, {c['state']}{until}")
+    return "\n".join(sorted(lines))
+
+
+def with_live(text: str, cfg, agents) -> str:
+    """A chat survey (visible tabs only) with what the extension sees in every tab added."""
+    live = summary(cfg, agents)
+    return f"{text}\nFrom Agent Watch (every tab):\n{live}" if live else text
+
+
+class WatchHub(ScoutHub):
+    title, kind, path, pin_setting = "Agent Watch", "watch", "/watch", "watch_extension_id"
+
+    def __init__(self, cfg, audit, agents=None):
+        self.cfg, self.audit, self.agents = cfg, audit, agents
+        self.store = Store(Path(cfg.data_dir) / "watch.json")
+        fixed = Path(cfg.data_dir) / "watch_token.txt"      # optional owner-chosen code (watch_install --token)
+        self.token = (fixed.read_text(encoding="utf-8-sig").strip() if fixed.is_file() else "") or secrets.token_urlsafe(24)      # new at every start; the extension re-reads it
+        if EXTENSION.is_dir():
+            (EXTENSION / "token.txt").write_text(f"{self.token}\n{cfg.scout.port}", encoding="utf-8")
+
+    def report(self, m: dict, now: float | None = None) -> None:
+        chat = self.store.report(m, now)
+        if chat:
+            try:
+                self.mark_limited(chat)
+            except Exception as exc:                # a roster problem must not drop the extension's link
+                self.audit("watch_mark_failed", error=type(exc).__name__)
+
+    def mark_limited(self, chat: dict) -> None:
+        """A limited agent cannot say so itself: copy the limit and its reset time onto the roster.
+        Only for a notice that arrived while the chat was watched, with no other tab of that account writing."""
+        if self.agents is None or chat["state"] != "limited" or not chat["reset_at"] or not chat["trusted"]:
+            return
+        account = (chat["email"], chat["site"])
+        if any(c["state"] == "replying" and (c["email"], c["site"]) == account for c in self.store.live(chat["seen"])):
+            return
+        rows = self.agents.roster()
+        names = owners(chat, rows)
+        for a in rows:
+            if a["username"] in names and not (a.get("status") == "limited" and a.get("reset_at") == chat["reset_at"]):
+                self.agents.owner_set_status(a["username"], "limited", chat["reset_at"],
+                                             "Read from its chat by Agent Watch", by="Agent Watch")
+
+    async def serve_socket(self, sock) -> None:
+        try:
+            hello = json.loads((await asyncio.wait_for(sock.receive(), HELLO_TIMEOUT_S)).get("text") or "")
+            token = str(hello.get("token", ""))
+        except (asyncio.TimeoutError, ValueError, TypeError, AttributeError):
+            token = ""
+        if not hmac.compare_digest(token.encode(), self.token.encode()):
+            self.audit("watch_ws_refused", reason="bad hello")
+            await sock.close(code=1008)
+            return
+        try:
+            version = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8")).get("version", "")
+        except (OSError, ValueError):
+            version = ""
+        await sock.send_text(json.dumps({"type": "ready", "version": version}))
+        while True:
+            msg = await sock.receive()
+            if msg.get("type") == "websocket.disconnect":
+                return
+            try:
+                m = json.loads(msg.get("text") or "")
+            except ValueError:
+                continue
+            if isinstance(m, dict) and m.get("type") == "report":
+                self.report(m)
+
+
+if __name__ == "__main__":
+    from .config import load
+    print("\n".join(Store(Path(load().data_dir) / "watch.json").lines()) or "No reports yet.", file=sys.stdout)

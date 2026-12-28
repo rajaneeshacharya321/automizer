@@ -1,0 +1,184 @@
+"""Agent Watch: reset times, stored chat states, matching to agents and the automatic limit mark."""
+import re
+from datetime import datetime
+from types import SimpleNamespace
+
+from pcbridge import wake_all, watch
+from pcbridge.watch import Store, WatchHub, owners, reset_time
+
+SEEN = datetime(2026, 12, 27, 23, 50)       # a Sunday
+URL = "https://claude.ai/chat/abc"
+NEW = "https://claude.ai/new"
+
+
+def agent(name, email, provider="anthropic", status="busy"):
+    return {"username": name, "chrome_email": email, "provider": provider, "status": status, "reset_at": None}
+
+
+def test_reset_time():
+    assert reset_time("out of free messages until tomorrow at 12:15 AM", SEEN) == "2026-12-28T00:15"
+    assert reset_time("usage returns at 11:55 PM", SEEN) == "2026-12-27T23:55"
+    assert reset_time("Paused: Your free usage returns at 1:25 PM. Continue then.",
+                      datetime(2026, 12, 28, 10, 20, 30)) == "2026-12-28T13:25"
+    assert reset_time("limit resets in 2 hr 15 min", SEEN) == "2026-12-28T02:05"
+    assert reset_time("Your limit resets Thursday at 3 PM", SEEN) == "2026-12-31T15:00"
+    assert reset_time("limit resets 3 AM", SEEN) == "2026-12-28T03:00"
+    assert reset_time("limit resets at 3 PM", SEEN) == "2026-12-27T15:00"      # more than 12 h ahead: already past
+    assert reset_time("you reached your usage limit", SEEN) == ""
+    monday = datetime(2026, 12, 28, 10, 0)
+    assert reset_time("You're out of extra usage, resets 3pm", monday) == "2026-12-28T15:00"
+    assert reset_time("Resets on Monday at 9 AM", monday) == "2027-01-04T09:00"
+    assert reset_time("Resets Jan 3 at 5 PM", monday) == "2027-01-03T17:00"
+    assert reset_time("limit resets 3 Jan, 17:00", monday) == "2027-01-03T17:00"
+    assert reset_time("resets at 21:40", monday) == "2026-12-28T21:40"
+    assert reset_time("resets 3/1 at 5 PM", monday) == ""
+
+
+def test_exact_reset_must_agree_with_the_screen():
+    now = datetime(2026, 12, 28, 18, 0)
+    ms = lambda *a: datetime(*a).timestamp() * 1000
+    hits = [["$.resetsAt", ms(2026, 12, 28, 20, 35)], ["$.limits_progress.0.reset_after", ms(2026, 12, 29, 9, 0)]]
+    assert watch.exact_reset(hits, "2026-12-28T20:35", now.timestamp()) == "2026-12-28T20:35"
+    assert watch.exact_reset(hits, "", now.timestamp()) == "2026-12-28T20:35"
+    assert watch.exact_reset(hits, "2026-12-28T23:00", now.timestamp()) == ""
+    assert watch.exact_reset("junk", "", now.timestamp()) == ""
+
+
+def test_live_banner_already_on_screen_marks_the_agent(tmp_path):
+    hub, calls = hub_for(tmp_path)
+    hub.report({**HIT, "notice": "Your free usage returns at 1:25 AM. Continue then."}, SEEN.timestamp())
+    assert calls == [("A-Claude", "limited", "Agent Watch")]
+
+
+def test_store_keeps_first_reset_time_and_marks_stale(tmp_path):
+    store = Store(tmp_path / "w.json")
+    report = {"url": URL, "state": "limited", "notice": "until tomorrow at 12:15 AM"}
+    assert store.report(report, SEEN.timestamp())["reset_at"] == "2026-12-28T00:15"
+    assert store.report(report, SEEN.timestamp() + 60) is None           # nothing changed
+    store.report(report, SEEN.timestamp() + 3600)        # after midnight: the date must not move
+    chat = next(iter(Store(tmp_path / "w.json").chats.values()))
+    assert chat["reset_at"] == "2026-12-28T00:15"
+    assert chat["state"] == "quiet"                      # the time has passed
+    assert store.lines(SEEN.timestamp() + 9999)[0].startswith("unknown (last: quiet)")
+
+
+def test_store_keeps_each_profile_apart_and_ignores_other_sites(tmp_path):
+    store = Store(tmp_path / "w.json")
+    store.report({"url": "https://example.com/", "state": "quiet"})
+    assert not store.chats
+    store.report({"url": NEW, "state": "quiet", "email": "a@x.com"})
+    store.report({"url": NEW, "state": "replying", "email": "B@x.com"})
+    assert sorted(c["state"] for c in store.live()) == ["quiet", "replying"]
+
+
+def test_owners_need_the_same_profile_and_provider():
+    rows = [agent("A-Claude", "a@x.com"), agent("A-ChatGPT", "A@x.com", "openai"), agent("B-Claude", "b@x.com")]
+    assert owners({"email": "a@x.com", "site": "claude"}, rows) == ["A-Claude"]
+    assert owners({"email": "a@x.com", "site": "chatgpt"}, rows) == ["A-ChatGPT"]
+    assert owners({"email": "", "site": "claude"}, rows) == []
+
+
+def test_replying_and_summary(tmp_path):
+    cfg = SimpleNamespace(data_dir=tmp_path)
+    Store(tmp_path / "watch.json").report({"url": URL, "state": "replying", "email": "a@x.com", "notice": ""})
+    rows = [agent("A-Claude", "a@x.com")]
+    assert watch.replying(cfg, rows) == {"A-Claude"}
+    assert watch.replying(None, rows) == set()
+    assert watch.summary(cfg, rows) == "A-Claude: claude, replying"
+
+
+def hub_for(tmp_path):
+    rows, calls = [agent("A-Claude", "a@x.com")], []
+
+    def mark(name, status, reset_at, note, by):
+        calls.append((name, status, by))
+        rows[0].update(status=status, reset_at=reset_at)
+
+    hub = WatchHub.__new__(WatchHub)
+    hub.store, hub.audit = Store(tmp_path / "w.json"), lambda *a, **k: None
+    hub.agents = SimpleNamespace(roster=lambda: rows, owner_set_status=mark)
+    return hub, calls
+
+
+CLEAN = {"url": URL, "state": "quiet", "email": "a@x.com", "notice": ""}
+HIT = {**CLEAN, "state": "limited", "notice": "usage limit resets in 2 hr 10 min"}
+
+
+def test_only_a_limit_that_arrives_while_watched_marks_the_agent_once(tmp_path):
+    hub, calls = hub_for(tmp_path)
+    t = SEEN.timestamp()
+    hub.report({**HIT, "url": NEW}, t)          # already there when first seen: may be old
+    assert calls == []
+    hub.report(CLEAN, t)
+    hub.report(CLEAN, t + 30)
+    for i in range(3):
+        hub.report(HIT, t + 35 + 5 * i)
+    assert calls == [("A-Claude", "limited", "Agent Watch")]
+
+
+def test_busy_sibling_tab_reload_and_countdown(tmp_path):
+    hub, calls = hub_for(tmp_path)
+    t = SEEN.timestamp()
+    hub.report(CLEAN, t)
+    hub.report(CLEAN, t + 30)
+    hub.report({**CLEAN, "url": NEW, "state": "replying"}, t + 30)
+    hub.report(HIT, t + 35)
+    assert calls == []                          # another tab of the account is still writing
+    key = f"a@x.com {URL}"
+    first = hub.store.chats[key]["reset_at"]
+    hub.report(CLEAN, t + 40)                   # a reload, then the countdown has moved on
+    hub.report({**HIT, "notice": "usage limit resets in 2 hr 9 min"}, t + 100)
+    assert hub.store.chats[key]["reset_at"] == first
+
+
+def test_wake_skips_replying_and_offers_limits_that_have_reset():
+    base = {"provider": "anthropic", "chrome_profile_dir": "Profile 1"}
+    rows = [{**base, "username": "busy"}, {**base, "username": "back", "limited": True, "limit_reset_passed": True},
+            {**base, "username": "out", "limited": True}]
+    targets, _ = wake_all.plan_wake(rows, working=["Busy"])
+    assert {t["username"]: t["checked"] for t in targets} == {"busy": False, "back": True, "out": False}
+
+
+def test_notice_patterns():
+    src = (watch.EXTENSION / "content.js").read_text(encoding="utf-8")
+    limit, warning = (re.compile(re.search(rf"const {n} = /(.*)/i;", src)[1], re.I) for n in ("LIMIT", "WARNING"))
+
+    def blocked(text):
+        return bool(limit.search(text)) and not warning.search(text)
+
+    assert blocked("5-hour limit reached \u2219 resets 3pm")
+    assert blocked("You've reached the Plus plan limit. Your limit resets after 3:00 PM.")
+    assert blocked("You're out of extra usage \u00b7 resets 3pm")
+    assert not blocked("You've used 90% of your limit. Your limit will reset at 3 PM")
+    assert not blocked("5 messages left until your limit resets at 3 PM")
+    assert not blocked("You've reached your file upload limit. Resets at 3 PM")
+
+
+def test_annotate_and_check(tmp_path):
+    path = tmp_path / "watch.json"
+    rows = [dict(agent("a", "a@x.com"), chrome_profile_dir="P1", activity="job")]
+    now = [1000.0]
+    closed = []
+
+    class Ops:
+        opened = set()
+
+        def windows(self):
+            return set(self.opened)
+
+        def launch(self, profile_dir, url):
+            self.opened = {7}
+
+        def close(self, hwnd):
+            closed.append(hwnd)
+
+    def sleep(seconds):
+        now[0] += 10
+        Store(path).report({"url": URL, "email": "a@x.com", "state": "quiet", "last": "done"}, now[0])
+
+    plan = watch.check_plan(Store(path), rows)
+    assert plan[0]["url"] == "https://claude.ai/new" and plan[0]["chat"] is None
+    text = watch.check(plan, path, Ops(), clock=lambda: now[0], sleep=sleep)
+    assert "a: quiet" in text and "last reply: done" in text and closed == [7]
+    Store(path).report({"url": URL, "email": "a@x.com", "state": "replying"})
+    assert watch.annotate(rows, tmp_path)[0]["activity"] == "[chat: replying] job"
