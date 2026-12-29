@@ -37,4 +37,4 @@
 - [x] Live ChatGPT test on Rajaneesh 1: first visible prompt and assistant response saved to the local history, then verified still present after a later heartbeat
 - [x] End-to-end ChatGPT test on a new conversation: initial prompt plus second and third user/assistant exchanges retained through repeat `agent_chat_context` reads (third-turn transcript persisted at 16,807 characters)
 - [x] Verify the refreshed Claude content-script path in Rajaneesh 1 Profile 1; stale loaded content.js syntax error cleared and the current Claude transcript was saved
-- [ ] Commit only the Agent Watch parts; README and pcbridge Agent Watch setup/handover docs updated
+- [x] Scoped Agent Watch commit `e204207` created with implementation, regression tests and README/pcbridge handover updates; no push performed
