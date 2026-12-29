@@ -1581,9 +1581,9 @@ class AgentChatWindow(QDialog):
         compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.send_btn)
         chat_lay.addLayout(compose_row)
         left_lay.setContentsMargins(8, 8, 8, 8)
-        self.agent_more = QPushButton("\u22ef")
+        self.agent_more = QPushButton("Actions \u25be")
         self.agent_more.setToolTip("Actions for the selected agent")
-        self.agent_more.setFixedWidth(44)
+        self.agent_more.setStyleSheet("QPushButton{background:#2457d6;color:white;border:none;border-radius:6px;padding:6px 12px;font-weight:600}QPushButton:hover{background:#1d47b3}")
         self.agent_none = QPushButton("Unselect")
         show_menu = lambda pos: manage_menu.exec(pos)
         self.agent_more.clicked.connect(lambda _=False: show_menu(self.agent_more.mapToGlobal(self.agent_more.rect().bottomLeft())))
@@ -1591,7 +1591,7 @@ class AgentChatWindow(QDialog):
 
         def _sync_agent_dots():
             chosen = bool(self.roster.selectedItems() or self.roster_off.selectedItems())
-            self.agent_more.setVisible(chosen); self.agent_none.setVisible(chosen)
+            self.agent_more.setVisible(chosen); self.agent_none.setVisible(chosen); self.manage_toggle.setVisible(not chosen)
         self._sync_agent_dots = _sync_agent_dots
         for listing in (self.roster, self.roster_off):
             listing.itemSelectionChanged.connect(_sync_agent_dots)

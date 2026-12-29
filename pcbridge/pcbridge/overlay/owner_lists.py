@@ -130,17 +130,17 @@ def confirm_delete(parent, text):
 
 
 class SelectionBar(QWidget):
-    """Above a list: how many are selected, Select all, Unselect all, and a three-dot menu of what can be done."""
+    """Above a list: how many are selected, Select all, Unselect all, and an Actions menu of what can be done."""
 
     def __init__(self, tree, menu):
         super().__init__()
         self.tree, self.menu = tree, menu
         self.count = QLabel(objectName="muted")
         self.all = QPushButton("Select all")
-        self.none = QPushButton("Unselect all")
-        self.more = QPushButton("\u22ef")
+        self.none = QPushButton("Unselect")
+        self.more = QPushButton("Actions \u25be")
         self.more.setToolTip("Actions for the selected tasks")
-        self.more.setFixedWidth(44)
+        self.more.setStyleSheet("QPushButton{background:#2457d6;color:white;border:none;border-radius:6px;padding:6px 12px;font-weight:600}QPushButton:hover{background:#1d47b3}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.count, 1)
