@@ -60,8 +60,11 @@ fun HomeScreen() {
                     }
                     Muted(if (data.automizer) "Automizer is running on the PC."
                         else "Automizer is not running: chat and new tasks will not work.")
-                    val by = data.agents.groupingBy { it.status }.eachCount()
-                    Muted("${by["busy"] ?: 0} working · ${by["available"] ?: 0} ready · ${by["limited"] ?: 0} at limit · " +
+                    val working = data.agents.count { agentState(it) == "Working" }
+                    val free = data.agents.count { agentState(it) == "Free" }
+                    val limited = data.agents.count { agentState(it) == "Limit reached" }
+                    val near = data.agents.count { agentState(it) == "Near limit" }
+                    Muted("$working working · $free free · $near near limit · $limited limit reached · " +
                         "${data.tasks.count { it.status != "done" }} queue tasks open")
                 }
             }
@@ -72,6 +75,11 @@ fun HomeScreen() {
                     FilledTonalButton(onClick = { AppState.push(Page.WakePage("")) }) { Text("Message all") }
                     FilledTonalButton(onClick = { newTask = true }) { Text("New task") }
                     FilledTonalButton(onClick = { AppState.go(Section.Screen) }) { Text("PC screen") }
+                    FilledTonalButton(onClick = { AppState.push(Page.FindPhonePage) }) { Text("Find phone") }
+                    FilledTonalButton(onClick = {
+                        AppState.change { Api.post("/api/chat", "channel" to AppState.channel, "message" to "/check") }
+                        AppState.go(Section.Agents)
+                    }) { Text("Check status") }
                 }
             }
             item { ModesPanel(data.modes) }
@@ -79,7 +87,8 @@ fun HomeScreen() {
             item {
                 Panel(onClick = { AppState.agentTab = 0; AppState.go(Section.Agents) }) {
                     if (data.agents.isEmpty()) Muted("No agents yet.")
-                    data.agents.sortedBy(::statusRank).take(4).forEach { AgentRow(it) }
+                    data.agents.sortedWith(compareBy<Agent>({ agentSortGroup(it) }, { agentSortNumber(it) },
+                        { agentSortProvider(it) }, { agentSortTitle(it) })).take(4).forEach { AgentRow(it) }
                 }
             }
             item { SectionTitle("Projects", "See all") { AppState.go(Section.Projects) } }
@@ -135,12 +144,13 @@ fun WakeProgress(wake: WakeRun) = Panel {
 
 @Composable
 fun AgentRow(agent: Agent) {
+    val state = agentState(agent)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Dot(statusColor(agent.status))
+        Dot(when (state) { "Working" -> Blue; "Limit reached" -> Red; "Near limit" -> Amber; else -> Green })
         Column(Modifier.weight(1f)) {
             Text(agent.name, fontWeight = FontWeight.Medium)
-            Text(listOf(statusWord(agent.status), agent.activity).filter { it.isNotBlank() }.joinToString(" · "),
+            Text(listOf(state, agentDetail(agent)).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

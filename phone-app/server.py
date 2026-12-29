@@ -1,4 +1,4 @@
-"""Automizer on the phone: the PC side of the Android app. Run: python server.py  (Ctrl+C stops it).
+﻿"""Automizer on the phone: the PC side of the Android app. Run: python server.py  (Ctrl+C stops it).
 
 Every call needs the pairing code over HTTPS, and the app pins this PC's certificate. Chat messages and queue tasks go
 through the running Automizer server (the same local socket the overlay uses), so nothing is written behind its back."""
@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import io
 import json
+import mimetypes
 import pathlib
 import secrets
 import shutil
@@ -29,8 +30,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 PCBRIDGE = HERE.parent / "pcbridge"
 sys.path[:0] = [str(HERE), str(PCBRIDGE)]
 
-from pcbridge import automation, wake_all          # noqa: E402
+from pcbridge import automation, wake_all, watch   # noqa: E402
 from pcbridge.agents import AgentHub               # noqa: E402
+
+import auralis_proxy                               # noqa: E402
 
 try:
     import project_edit
@@ -101,8 +104,13 @@ def roster() -> list[dict]:
     """Read-only view of the agents (writing goes through hub)."""
     accounts = read_json("accounts.json", {})
     rows = [AgentHub._presence(a) for a in accounts.values()]
+    watch.annotate(rows, data_dir())
+    for row in rows:
+        if not row.get("limited"):
+            row["limit_reset_passed"] = False      # free again: the installed app would still say "waiting for check-in"
     keys = ("username", "effective_status", "effective_note", "provider", "model", "plan", "activity", "limited",
-            "reset_at", "idle_seconds", "chrome_profile_dir", "chrome_profile_name", "chrome_email")
+            "reset_at", "limit_reset_passed", "limit_suspected", "idle_seconds", "chat_state", "open_chat",
+            "open_chat_count", "near_limit", "near_percent", "near_reset", "chrome_profile_dir", "chrome_profile_name", "chrome_email")
     return sorted(({k: r.get(k) for k in keys} for r in rows), key=lambda r: str(r["username"]).casefold())
 
 
@@ -271,6 +279,8 @@ def get(path: str, q: dict):
     if path == "/api/settings":
         return {"modes": automation.load_modes(), "pictures": templates(), "autostart": autostart(),
                 "log": automation.recent(30)}
+    if path == "/api/auralis/status":
+        return auralis_proxy.status(settings().get("auralis"), PCBRIDGE)
     raise KeyError(path)
 
 
@@ -292,14 +302,28 @@ def post(path: str, c: dict):
         hub({"type": "chat_add_task", "title": c["title"], "details": c.get("details", ""),
              "priority": c.get("priority", "normal")}, "chat_update")
     elif path == "/api/chat":
-        hub({"type": "chat_send", "channel": c.get("channel", "general"), "message": c["message"]}, "chat_sent")
+        hub({"type": "chat_send", "channel": c.get("channel", "general"), "message": c.get("message", ""),
+             "attachment": c.get("attachment", "")}, "chat_sent")
+    elif path == "/api/chat/channel":
+        hub({"type": "chat_create_channel", "name": c.get("name", "")}, "chat_update")
+    elif path == "/api/chat/upload":
+        filename = str(c.get("filename") or "shared-image.jpg")
+        data = str(c.get("data") or "")
+        if not data or len(data) > 11_200_000:
+            raise ValueError("Image must be smaller than 8 MB.")
+        reply = hub({"type": "chat_upload", "filename": filename, "data": data}, "chat_uploaded")
+        return {"filename": reply.get("filename", filename)}
     elif path == "/api/agent":
         hub({"type": "chat_set_agent_status", "username": c["username"], "status": c["status"]}, "chat_update")
     elif path == "/api/agent/add":
-        hub({"type": "chat_register_agent", "username": c["username"], "provider": c.get("provider", "claude")},
+        hub({"type": "chat_register_agent", "username": c["username"], "provider": c.get("provider", "claude"),
+             "model": c.get("model", ""), "plan": c.get("plan", "unknown")},
             "chat_agent_registered")
     elif path == "/api/agent/delete":
         hub({"type": "chat_delete_agent", "username": c["username"]}, "chat_agent_deleted")
+    elif path == "/api/agent/dm":
+        reply = hub({"type": "chat_open_dm", "username": c["username"]}, "chat_dm_opened")
+        return {"channel": reply.get("channel", "")}
     elif path == "/api/agent/bind":
         folder = str(c.get("profile_dir") or "")
         hub({"type": "chat_bind_chrome", "username": c["username"], "profile_dir": folder, "clear": not folder},
@@ -312,6 +336,10 @@ def post(path: str, c: dict):
         return {"modes": automation.save_modes(c)}
     elif path == "/api/autostart":
         set_autostart(bool(c["on"]))
+    elif path == "/api/auralis/command":
+        answer = auralis_proxy.command(settings().get("auralis"), PCBRIDGE, c["command"])
+        automation.note(f"auralis: {answer['command']} sent from the phone app")
+        return answer
     else:
         raise KeyError(path)
     return {}
@@ -337,16 +365,20 @@ class Handler(BaseHTTPRequestHandler):
         self.out(status, "application/json", json.dumps(data, default=str).encode())
 
     def allowed(self):
-        if bad_codes[0] >= 20:
-            return False                           # restart the server to unlock
-        ok = hmac.compare_digest(self.headers.get("X-Code", "").encode(), CODE.encode())
-        if not ok:
+        # No lockout: the server is reachable from the internet (Tailscale Funnel), where a stranger's wrong codes
+        # would lock the owner out. The 40-bit random code is what keeps others out.
+        code = self.headers.get("X-Code", "")
+        ok = hmac.compare_digest(code.encode(), CODE.encode())
+        if code and not ok:
             bad_codes[0] += 1
+            time.sleep(1)                          # slows this connection only
         return ok
 
     def answer(self, work):
         try:
             self.json(work())
+        except auralis_proxy.Problem as exc:
+            self.json({"error": str(exc)}, exc.status)
         except KeyError as exc:
             self.json({"error": f"Missing or unknown: {exc}. Is the app up to date?"}, 404)
         except ValueError as exc:
@@ -372,6 +404,19 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") == tag:
                 return self.out(304, headers=headers)
             return self.out(200, "image/jpeg", data, headers)
+        if url.path == "/api/attachment":
+            name = q.get("name", "")
+            if not name or pathlib.Path(name).name != name or name in (".", ".."):
+                return self.json({"error": "Invalid attachment name."}, 400)
+            path = data_dir() / "agents" / "attachments" / name
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                return self.json({"error": "Attachment not found."}, 404)
+            if len(raw) > 8 * 1024 * 1024:
+                return self.json({"error": "Attachment is too large."}, 413)
+            kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
+            return self.out(200, kind, raw, {"Cache-Control": "private, max-age=300"})
         if url.path == "/info":                    # the first app's page, until it has updated itself
             names = need_projects().summaries() if project_edit else []
             return self.json({"projects": {p["name"]: [] for p in names},
@@ -380,7 +425,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         size = int(self.headers.get("Content-Length") or 0)
-        if size > 100_000:
+        upload = urlsplit(self.path).path == "/api/chat/upload"
+        if size < 0 or size > (12_000_000 if upload else 100_000):
             self.close_connection = True
             return self.out(413)
         body = self.rfile.read(size)               # read it even when refusing, or the next request breaks

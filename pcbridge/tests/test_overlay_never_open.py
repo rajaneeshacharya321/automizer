@@ -20,17 +20,17 @@ def test_profile_label_shows_folder_name_and_email():
     assert profile_label({"dir": "Default", "name": "Rajaneesh 72"}) == "Default · Rajaneesh 72"
 
 
-def test_agent_flag_priorities_and_offline_rules():
+def test_only_a_confirmed_limit_triggers_a_status_alert():
     from pcbridge.overlay.app import agent_flag
     assert agent_flag({"limited": True, "stalled": True}) == "limited"
-    assert agent_flag({"stalled": True, "effective_status": "offline", "status": "busy"}) == "stalled"
-    assert agent_flag({"effective_status": "offline", "status": "available"}) == "offline"
-    assert agent_flag({"effective_status": "offline", "status": "offline"}) is None      # it said so itself
+    assert agent_flag({"stalled": True, "effective_status": "offline", "status": "busy"}) is None
+    assert agent_flag({"effective_status": "offline", "status": "available"}) is None
+    assert agent_flag({"effective_status": "offline", "status": "offline"}) is None
     assert agent_flag({"effective_status": "available", "status": "available"}) is None
 
 
-def test_flag_messages_name_the_agent_and_the_reason():
+def test_flag_messages_only_announce_limits():
     from pcbridge.overlay.app import flag_message
-    assert "Levi" in flag_message("Levi", "offline") and "offline" in flag_message("Levi", "offline")
-    assert "usage limit" in flag_message("Levi", "limited")
-    assert "stopped working" in flag_message("Levi", "stalled")
+    assert "Levi" in flag_message("Levi", "limited") and "usage limit" in flag_message("Levi", "limited")
+    assert flag_message("Levi", "offline") == ""
+    assert flag_message("Levi", "stalled") == ""

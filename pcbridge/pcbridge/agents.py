@@ -163,6 +163,11 @@ class AgentHub:
             self.audit("agent_registered", agent_id=aid, username=name)
             return aid
 
+    def exists(self, username: str) -> bool:
+        name = (username or "").strip().casefold()
+        with self._lock:
+            return any(a["username"].casefold() == name for a in self._accounts.values())
+
     def login(self, username: str, password: str = "") -> str:
         with self._lock:
             account = next((a for a in self._accounts.values() if a["username"].casefold() == (username or "").strip().casefold()), None)
@@ -384,18 +389,21 @@ class AgentHub:
         p["eligible_for_handoff"] = p["presence"] == "recent" and p["status"] == "available"
         p["stalled"] = p["status"] == "busy" and p["presence"] == "stale"
         p["idle_seconds"] = int(age)
-        # Limit awareness. A limited agent cannot wake itself, so once its reset time has passed
-        # the owner is told to ask it to check in. A stalled agent may well have hit a limit
+        # Limit awareness. A limited agent is free again as soon as its known reset time passes;
+        # without a time it stays limited. A stalled agent may well have hit a limit
         # without saying so; that is only a suspicion and is labelled as one.
         reset_ts = parse_reset_time(p.get("reset_at"))
-        p["limited"] = p["status"] == "limited"
-        p["limit_reset_passed"] = bool(p["limited"] and reset_ts is not None and reset_ts <= (now or time.time()))
+        p["limit_reset_passed"] = bool(p["status"] == "limited" and reset_ts is not None
+                                       and reset_ts <= (now or time.time()))
+        p["limited"] = p["status"] == "limited" and not p["limit_reset_passed"]
         p["limit_suspected"] = p["stalled"]
         # What the owner should see. An agent that says 'available' or 'busy' but has made no call for
         # 15+ minutes has stopped (closed chat, usage limit) and is shown as offline; the 'status' field
         # stays as the agent last declared it so nothing it said is lost.
         if p["limited"]:
             p["effective_status"] = "limited"
+        elif p["limit_reset_passed"]:
+            p["effective_status"] = "available"
         elif p["presence"] == "stale" and p["status"] in ("available", "busy", "unknown"):
             p["effective_status"] = "offline"
         else:

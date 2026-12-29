@@ -29,7 +29,7 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QCursor, QDesk
 from PySide6.QtWidgets import (QTabWidget, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                 QFrame, QPushButton, QScrollArea, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
-                                QTabWidget, QSlider, QColorDialog, QGroupBox, QGridLayout)
+                                QTabWidget, QTabBar, QSlider, QColorDialog, QGroupBox, QGridLayout)
 
 from .. import admin, config
 from . import fx
@@ -61,7 +61,8 @@ DEFAULTS = {"enabled": True, "glow": True, "ring": True, "dim": True, "toast": T
             "hud": True,          # status bar: agent name, current action, step count, elapsed time
             "agent_cursor": True,  # named pointer that glides to each target
             "dry_run": True,      # dry_run only matters when the overlay launches the server (--serve)
-            "browser": False}     # pass --browser to the server it launches (automation browser tools)
+            "browser": False,     # pass --browser to the server it launches (automation browser tools)
+            "allow_all": False}   # tray "Allow everything": kept across restarts until the owner or emergency stop turns it off
 MENU_ITEMS = [("enabled", "Overlay on"), ("glow", "Edge glow"), ("ring", "Target ring"),
               ("hud", "Status bar"), ("agent_cursor", "Agent cursor"),
               ("dim", "Dim while I type a prompt"), ("toast", "Action label")]
@@ -133,6 +134,7 @@ QListWidget { background: transparent; border: none; color: #111a2b; outline: 0;
 QListWidget::item { padding: 7px; border-radius: 8px; }
 QListWidget::item:hover { background: #e7ecf5; }
 QListWidget::item:selected { background: #dbe6ff; color: #111a2b; }
+QListWidget#agents::item { padding: 0; }
 QTextBrowser { background: #e4e9f2; border: none; border-top: 2px solid #c3cad6; color: #111a2b; font-size: 14px; padding: 16px 24px; }
 QComboBox { background: transparent; border: none; color: #111a2b; font-size: 22px; font-weight: 700; padding: 4px; }
 QComboBox::drop-down { border: none; width: 22px; }
@@ -147,6 +149,10 @@ QPushButton::menu-indicator { image: none; width: 0; }
 QTabWidget::pane { border: none; }
 QTabBar::tab { background: transparent; color: #5b6780; padding: 9px 16px; border-bottom: 2px solid transparent; font-weight: 600; }
 QTabBar::tab:selected { color: #111a2b; border-bottom: 2px solid #2457d6; }
+QTabBar#providerTabs { background: #f3f5f9; border-bottom: 1px solid #dbe2ec; qproperty-drawBase: 0; }
+QTabBar#providerTabs::tab { background: transparent; color: #5b6780; padding: 9px 10px; min-width: 64px; border: none; border-bottom: 2px solid transparent; }
+QTabBar#providerTabs::tab:selected { background: #ffffff; color: #173f9c; border-bottom: 2px solid #2457d6; }
+QTabBar#providerTabs::tab:hover:!selected { background: #e7eefc; color: #2457d6; }
 QMenu { background: #ffffff; color: #111a2b; border: 1px solid #dbe2ec; padding: 6px; }
 QMenu::item { padding: 8px 20px; border-radius: 6px; }
 QMenu::item:selected { background: #dbe6ff; }
@@ -262,7 +268,7 @@ class Canvas(QWidget):
         scr = QGuiApplication.primaryScreen()
         self.dpr = scr.devicePixelRatio()
         self.origin = (0, 0)                    # top-left of the controlled monitor, physical desktop pixels
-        self.setGeometry(scr.geometry())
+        self.setGeometry(scr.geometry().adjusted(0, 0, 0, -1))   # 1 px short: a full-screen topmost window hides the taskbar
         self.mode = "idle"                      # idle | panic
         self.glow_t0 = self.glow_until = 0.0
         self.rings: list[tuple[float, float, float]] = []
@@ -388,7 +394,7 @@ class Canvas(QWidget):
         was_visible = self.isVisible()
         if was_visible:
             self.hide()
-        self.setGeometry(scr.geometry())
+        self.setGeometry(scr.geometry().adjusted(0, 0, 0, -1))   # see __init__
         if was_visible:
             self.show()
 
@@ -845,7 +851,7 @@ def agent_icon(name: str, status_rgb, avatar: QPixmap | None = None, size: int =
         p.setFont(f)
         p.drawText(QRectF(0, 0, r, r), Qt.AlignCenter, (str(name)[:1] or "?").upper())
     p.setClipping(False)
-    p.setPen(QPen(QColor(20, 22, 28), 3))
+    p.setPen(QPen(QColor(255, 255, 255), 2))
     p.setBrush(QColor(*status_rgb))
     p.drawEllipse(QRectF(size - 15, size - 15, 12, 12))
     p.end()
@@ -874,38 +880,29 @@ def complete_mention(text, name, cursor=None):
 
 
 def agent_flag(a):
-    """'limited', 'stalled' or 'offline' when the owner should be warned about this agent, else None. Pure, no Qt."""
+    """Only a confirmed usage limit needs a status alert. Quiet/offline are not provider states."""
     if a.get("limited"):
         return "limited"
-    if a.get("stalled"):
-        return "stalled"
-    if a.get("effective_status") == "offline" and a.get("status") != "offline":
-        return "offline"          # said available/unknown, then went silent (the agent that says 'offline' itself needs no warning)
     return None
 
 
 def is_inactive(a):
-    """True for an account that is not online right now: limited, stalled, said or went offline, or silent for a long time. Pure, no Qt."""
-    return bool(a.get("limited") or a.get("stalled") or a.get("status") == "offline"
-                or a.get("effective_status") == "offline" or a.get("presence") == "stale")
+    """All accounts stay in one roster; Free is a usable state, not an inactive bucket."""
+    return False
 
 
 def split_roster(agents):
-    """(online, inactive) for the chat window. Online: busy first, then available, then the rest, by name. Inactive: by name.
-    Display only: the agent_roster tool and every other agent-facing call still return every account."""
-    rank = {"busy": 0, "available": 1}
-    online = sorted((a for a in agents if not is_inactive(a)),
-                    key=lambda a: (rank.get(str(a.get("status", "")).lower(), 2), str(a.get("username", "")).casefold()))
-    inactive = sorted((a for a in agents if is_inactive(a)), key=lambda a: str(a.get("username", "")).casefold())
-    return online, inactive
+    """One roster, ordered Working, Free, Near limit, Limit reached; never hide an account in an inactive section."""
+    from .roster_view import row_for
+    rank = {"working": 0, "free": 1, "near": 2, "limited": 3}
+    online = sorted(agents, key=lambda a: (rank[row_for(a)["state"]], str(a.get("username", "")).casefold()))
+    return online, []
 
 
 def flag_message(name, why):
     if why == "limited":
-        return f"{name} reported a usage limit; its tasks went back to the queue."
-    if why == "offline":
-        return f"{name} went offline (no activity for 15+ min). It may have hit its usage limit or closed its chat."
-    return f"{name} stopped working while marked busy (it may have hit its limit)."
+        return f"{name} reached its usage limit; its tasks went back to the queue."
+    return ""
 
 
 def chat_toast_text(ev, chat_visible):
@@ -917,6 +914,8 @@ def chat_toast_text(ev, chat_visible):
 
 
 from PySide6.QtWidgets import QCompleter  # noqa: E402
+
+from .roster_view import ROW_ROLE, STATES, AgentRowDelegate, account_sort_key, provider_for, row_for  # noqa: E402
 
 
 class MentionCompleter(QCompleter):
@@ -1449,7 +1448,13 @@ class AgentChatWindow(QDialog):
         self.roster.setWordWrap(False)
         self.roster.setIconSize(QSize(40, 40))
         self.roster.itemDoubleClicked.connect(self.open_dm)
-        # Inactive accounts (limited, stalled, offline, silent): own list under a toggle. Display only; AIs still see them through agent_roster.
+        self.provider_tabs = QTabBar()
+        self.provider_tabs.setObjectName("providerTabs")
+        self.provider_tabs.addTab("All")
+        self.provider_tabs.addTab("ChatGPT")
+        self.provider_tabs.addTab("Claude")
+        self.provider_tabs.currentChanged.connect(lambda _i: self._last and self.render(self._last))
+        # Compatibility widget retained internally; all accounts now appear in one roster.
         self.roster_off = QListWidget()
         self.roster_off.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.roster_off.setTextElideMode(Qt.ElideRight)
@@ -1463,6 +1468,11 @@ class AgentChatWindow(QDialog):
         self.off_toggle.setToolTip("Accounts that hit a limit, went offline or stopped working. Hidden from the main list; AIs can still see and message them.")
         self.off_toggle.toggled.connect(lambda on: (self.roster_off.setVisible(on), self._set_off_toggle_text()))
         self.roster_off.setVisible(False)
+        self.off_toggle.hide()
+        for listing in (self.roster, self.roster_off):
+            listing.setObjectName("agents")
+            listing.setItemDelegate(AgentRowDelegate(listing))
+            listing.setMouseTracking(True)
         self.tasks = QListWidget()
         self.tasks.setWordWrap(True); self.tasks.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.task_btn = QPushButton("Add task")
@@ -1572,17 +1582,18 @@ class AgentChatWindow(QDialog):
         chat_lay.addLayout(compose_row)
         left_lay.setContentsMargins(8, 8, 8, 8)
         top = QHBoxLayout(); top.addWidget(self.header, 1); top.addWidget(self.manage_toggle); left_lay.addLayout(top)
-        left_lay.addWidget(self.roster, 2); left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
-        left_lay.addWidget(self.wake_btn)
-        check_btn = QPushButton("Check status of agents")
-        keep_tabs = QCheckBox("Keep opened tabs open")
+        left_lay.addWidget(self.provider_tabs); left_lay.addWidget(self.roster, 2); left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
+        check_btn = QPushButton("Scan chats")
+        keep_tabs = manage_menu.addAction("Keep tabs open after a status check")
+        keep_tabs.setCheckable(True)
         check_btn.clicked.connect(lambda: self.app.client.send(
             {"type": "chat_send", "channel": self.channel, "message": "/check keep" if keep_tabs.isChecked() else "/check"}))
-        left_lay.addWidget(check_btn); left_lay.addWidget(keep_tabs)
+        self.wake_btn.setText("Wake all")
+        actions = QHBoxLayout(); actions.addWidget(self.wake_btn, 1); actions.addWidget(check_btn, 1); left_lay.addLayout(actions)
         work = QWidget(); work_lay = QVBoxLayout(work); work_lay.addWidget(self.tasks, 1); work_lay.addWidget(self.task_btn)
         left.setObjectName("side"); work.setObjectName("side")
-        tabs = QTabWidget(); tabs.addTab(left, "Agents"); tabs.addTab(work, "Tasks"); tabs.setMinimumWidth(270)
-        split = QSplitter(); split.addWidget(chat); split.addWidget(tabs); split.setStretchFactor(0, 1); split.setSizes([740, 290])
+        tabs = QTabWidget(); tabs.addTab(left, "Agents"); tabs.addTab(work, "Tasks"); tabs.setMinimumWidth(320)
+        split = QSplitter(); split.addWidget(chat); split.addWidget(tabs); split.setStretchFactor(0, 1); split.setSizes([760, 340])
         layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); layout.addWidget(split)
         self.timer = QTimer(self); self.timer.setInterval(3500); self.timer.timeout.connect(self.refresh)
         self.app.client.event.connect(self.on_event)
@@ -1680,7 +1691,17 @@ class AgentChatWindow(QDialog):
         agents = data.get("agents", [])
         self._last = data
         online, inactive = split_roster(agents)
-        self.header.setText(f"Agents: {len(online)} online of {len(agents)}")
+        ordered = sorted(online + inactive, key=account_sort_key)
+        counts = {"all": len(ordered), "chatgpt": 0, "claude": 0}
+        for agent in ordered:
+            provider = provider_for(agent)
+            if provider in counts:
+                counts[provider] += 1
+        for i, (key, label) in enumerate((("all", "All"), ("chatgpt", "ChatGPT"), ("claude", "Claude"))):
+            self.provider_tabs.setTabText(i, f"{label}  {counts[key]}")
+        selected_provider = ("all", "chatgpt", "claude")[self.provider_tabs.currentIndex()]
+        visible_agents = [a for a in ordered if selected_provider == "all" or provider_for(a) == selected_provider]
+        self.header.setText(f"Agents: {len(agents)}")
         if "auto_open" in data:
             was = self.auto_open.blockSignals(True)   # showing the saved choice must not send it back
             self.auto_open.setChecked(bool(data["auto_open"]))
@@ -1690,54 +1711,24 @@ class AgentChatWindow(QDialog):
         by_id = {a.get("id"): a for a in agents}
         self.agent_by_username = {a.get("username"): a for a in agents}
         self.mention_model.setStringList(["everyone"] + sorted((n for n in self.agent_by_username if n), key=str.casefold))
-        for agent in online + inactive:
-            status = agent.get("status", "unknown").upper()
-            hint = ""
-            if agent.get("limited"):
-                badge = "LIMITED until " + str(agent.get("reset_at")) if agent.get("reset_at") else "LIMITED (reset unknown)"
-                if agent.get("limit_reset_passed"):
-                    badge, hint = "LIMITED · reset passed", "Its limit reset time has passed; ask it to check in.\n"
-                presence = badge
-            elif agent.get("effective_status") == "offline" and agent.get("status") != "offline":
-                presence = "OFFLINE · no activity %d min" % (int(agent.get("idle_seconds", 0)) // 60)
-                hint = (agent.get("effective_note") or "Stopped working.") + "\n"
-                if agent.get("stalled"):
-                    hint += "It was marked busy, so it may have hit its usage limit; its tasks can be taken over.\n"
-            elif agent.get("stalled"):
-                presence, hint = "STALLED", "Stopped working while marked busy; it may have hit its limit.\n"
-            else:
-                presence = status + (" · stale" if agent.get("presence") == "stale" else "")
-            model = " · ".join(x for x in (agent.get("provider", ""), agent.get("model", ""), agent.get("plan", "")) if x)
-            # Show the profile's display name (what the owner sees in Chrome, e.g. "Rajaneesh 13"), not the folder ("Profile 12").
+        for agent in visible_agents:
+            row = row_for(agent)
             pdir = agent.get("chrome_profile_dir") or ""
-            pname = agent.get("chrome_profile_name") or pdir
-            model += "  |  " + (pname if pdir else "no Chrome profile")
-            who = agent.get("chrome_email") or ""
-            hint += (f"Chrome profile: {pname}" + (f" ({pdir})" if pdir and pdir != pname else "") + (f" · {who}" if who else "") + "\n" if pdir else "Chrome profile not set.\n")
-            if agent.get("limited"):
-                dot_rgb = (240, 80, 80)
-            elif agent.get("stalled"):
-                dot_rgb = (245, 160, 50)
-            elif agent.get("presence") != "stale" and status in ("AVAILABLE", "BUSY"):
-                dot_rgb = (70, 210, 120)
-            else:
-                dot_rgb = (130, 136, 150)
-            doing = agent.get("activity") or (pname if pdir else "no Chrome profile")
-            if doing.startswith("Registered by the owner"):
-                doing = "not logged in yet"
-            state = presence.split(" \u00b7 no activity")[0].capitalize()
-            if doing == "not logged in yet":
-                state, doing = "Never", "logged in"
-            item = QListWidgetItem(f"{agent.get('username')}\n" + (f"{state} {doing}" if state == "Never" else f"{state} \u00b7 {doing}"))
-            hint += (presence + "\n" + model + "\n")
+            pname = agent.get("chrome_profile_name") or pdir       # "Rajaneesh 13", not the folder "Profile 12"
+            item = QListWidgetItem(f"{agent.get('username')}\n{STATES[row['state']][0]} \u00b7 {row['detail']}")
             item.setData(Qt.UserRole, agent.get("username"))
-            item.setToolTip(hint + (agent.get("bio") or "No bio") + "\n" + str(agent.get("default_limit_policy", "")))
+            item.setData(ROW_ROLE, row)
+            tip = [f"{agent.get('username')}: {STATES[row['state']][0]}", row["detail"],
+                   " \u00b7 ".join(x for x in (agent.get("model", ""), agent.get("plan", "")) if x and x != "unknown"),
+                   "Chrome profile: " + (pname if pdir else "not set"), agent.get("chrome_email") or "",
+                   agent.get("bio") or ""]
+            item.setToolTip("\n".join(x for x in tip if x))
             pm = None
             avatar = agent.get("avatar")
             if avatar:
                 pm = QPixmap(str(self.app.cfg.data_dir / "agents" / "attachments" / avatar))
-            item.setIcon(agent_icon(agent.get("username", "?"), dot_rgb, pm))
-            (self.roster_off if is_inactive(agent) else self.roster).addItem(item)
+            item.setIcon(agent_icon(row["title"], STATES[row["state"]][3], pm))
+            self.roster.addItem(item)
         if selected_username:
             for widget in (self.roster, self.roster_off):
                 for i in range(widget.count()):
@@ -1748,8 +1739,8 @@ class AgentChatWindow(QDialog):
                         break
         self.roster.blockSignals(roster_signals)
         self.roster_off.blockSignals(inactive_signals)
-        self._set_off_toggle_text(len(inactive))
-        self.roster.setVisible(bool(online) or not inactive)
+        self._set_off_toggle_text(0)
+        self.roster.setVisible(True)
         if inactive and not online and not getattr(self, "_auto_shown", False):
             self._auto_shown = True
             self.off_toggle.setChecked(True)
@@ -2123,7 +2114,8 @@ class App(QObject):
         self.real_act.setChecked(not self.settings["dry_run"])
         self.real_act.triggered.connect(self.on_real_toggled)
         self.allow_all_act = menu.addAction("Allow everything (no approval prompts)")
-        self.allow_all_act.setCheckable(True)           # not saved: always off when the overlay starts
+        self.allow_all_act.setCheckable(True)
+        self.allow_all_act.setChecked(self.settings["allow_all"])   # sent to the server on connect (on_status)
         self.allow_all_act.triggered.connect(self.on_allow_all_toggled)
         self.browser_act = menu.addAction("Automation browser (separate Chromium)")
         self.browser_act.setCheckable(True)
@@ -2248,6 +2240,7 @@ class App(QObject):
             if box.exec() != QMessageBox.Yes:
                 self.allow_all_act.setChecked(False)
                 return
+        self.settings.set("allow_all", bool(on))
         self.client.send({"type": "allow_all", "on": bool(on)})
 
     def on_browser_toggled(self, on):
@@ -2288,7 +2281,8 @@ class App(QObject):
                 ttxt, tlabel = "Tunnel: stopped", "Start tunnel"
             self.tunnel_item.setText(ttxt)
             self.tunnel_toggle.setText(tlabel)
-        self.tray.setToolTip(f"pcbridge overlay: {mode}" + ("" if s.running else " (server off)"))
+        self.tray.setToolTip(f"pcbridge overlay: {mode}" + ("" if s.running else " (server off)")
+                             + (" - ALLOW EVERYTHING ON" if self.allow_all_act.isChecked() else ""))
 
     def shutdown(self):
         self.poll.stop()
@@ -2483,6 +2477,7 @@ class App(QObject):
             c.show_toast(("Blocked: " if t == "blocked" else "Error: ") + msg, 4.0)
         elif t == "panic":
             self.allow_all_act.setChecked(False)
+            self.settings.set("allow_all", False)
             c.set_mode("panic")
         elif t == "reset":
             c.set_mode("idle")
@@ -2550,6 +2545,16 @@ def main(argv=None):
         print("No system tray available; the overlay still works but has no menu.")
     ui = App(cfg, serve=args.serve)
     app.aboutToQuit.connect(ui.shutdown)
+
+    def why(reason):                    # exit.log otherwise only says "closed normally"
+        with open(ROOT / "exit.log", "a", encoding="utf-8") as f:
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), os.getpid(), reason, file=f)
+
+    app.commitDataRequest.connect(lambda *_: why("Windows asked it to close (shutdown or sign-out)"))
+    for action in ui.tray.contextMenu().actions():
+        if action.text().startswith("Quit"):
+            action.triggered.connect(lambda *_: why("Quit picked in the tray menu"))
+    app.aboutToQuit.connect(lambda: why("Qt is quitting"))
     flag = Path(QDir.temp().filePath("automizer_open"))
     flag.unlink(missing_ok=True)
     opener = QTimer()

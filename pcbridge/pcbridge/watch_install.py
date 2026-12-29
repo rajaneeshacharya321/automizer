@@ -95,7 +95,15 @@ class Installer:
             return "the extensions page was not readable"
         result = "installed"
         if self.named(hwnd, "Agent Watch"):
-            result = "already installed"
+            # Update makes Chrome read unpacked extensions from disk again, so an old copy picks up the new version
+            if not self.named(hwnd, "Update"):
+                self.click(self.named(hwnd, "Developer mode"))       # Update only shows in developer mode
+            button = self.wait(lambda: self.named(hwnd, "Update"), 6)
+            if not button:
+                return "already installed, but no 'Update' button to reload it"
+            self.click(button)
+            self.pause(3)
+            result = "already installed, pressed Update"
         else:
             if not self.named(hwnd, "Load unpacked"):
                 self.click(self.named(hwnd, "Developer mode"))       # Load unpacked only shows in developer mode

@@ -1,9 +1,11 @@
 """Home page: state, permissions, effects and projects at a glance. Switches press the same actions as the tray."""
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+                               QVBoxLayout, QWidget)
 
+from .. import reconnect
 from .projects_view import StackBar
 from .smooth import Smooth
 
@@ -54,6 +56,26 @@ class HomePage(QScrollArea):
             chips.addWidget(chip, i // 4, i % 4)
             self.switches.append((chip, action, None))
         col.addLayout(chips)
+
+        col.addWidget(QLabel("Agent connectors", objectName="section"))
+        frame, box = card()
+        about = QLabel("Paste the new connector address to replace it in every agent's Claude and ChatGPT. "
+                       "Leave the mouse and keyboard alone while it runs.")
+        about.setWordWrap(True)
+        row = QHBoxLayout()
+        self.reconnector = reconnect.Runner()
+        self.url = QLineEdit()
+        self.url.setPlaceholderText("https://…/mcp")
+        self.reconnect_btn = button("Reconnect all agents", self.reconnect_agents, "primary")
+        row.addWidget(self.url, 1)
+        row.addWidget(self.reconnect_btn)
+        self.reconnect_note = QLabel(objectName="muted")
+        self.reconnect_note.setWordWrap(True)
+        self.reconnect_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.addWidget(about)
+        box.addLayout(row)
+        box.addWidget(self.reconnect_note)
+        col.addWidget(frame)
 
         col.addWidget(QLabel("Projects", objectName="section"))
         self.grid = QGridLayout()
@@ -114,8 +136,19 @@ class HomePage(QScrollArea):
             box.addWidget(QLabel(note, objectName="muted"))
             self.grid.addWidget(frame, i // 2, i % 2)
 
+    def reconnect_agents(self):
+        if self.reconnector.busy():
+            self.reconnector.stop()           # the agent in progress finishes first
+        elif not self.url.text().strip():
+            self.reconnect_note.setText("Paste the new address first.")
+        else:
+            self.reconnector.start(self.url.text().strip(), reconnect.pick())
+
     def refresh(self):
         o = self.owner
+        self.reconnect_btn.setText("Stop" if self.reconnector.busy() else "Reconnect all agents")
+        if self.reconnector.total:
+            self.reconnect_note.setText(self.reconnector.report())
         self.server.setText(f"{o.server_item.text()}\n{o.status_item.text()}")
         self.tunnel.setText(o.tunnel_item.text())
         for press, action in ((self.server_btn, o.server_toggle), (self.tunnel_btn, o.tunnel_toggle)):

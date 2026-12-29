@@ -3,6 +3,12 @@
 package com.rajaneesh.automizer
 
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,8 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -22,6 +30,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 
 @Composable
 fun AgentsScreen() {
@@ -48,13 +58,28 @@ fun AgentsScreen() {
 private fun AgentList() {
     val data = AppState.overview
     var adding by remember { mutableStateOf(false) }
+    var providerFilter by remember { mutableStateOf("all") }
     PageList {
         item {
             Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Add agent") }
         }
         if (data == null) item { Loading() }
-        else if (data.agents.isEmpty()) item { Muted("No agents have registered yet.") }
-        else items(data.agents.sortedBy(::statusRank), key = { it.name }) { AgentCard(it) }
+        else {
+            val all = data.agents.sortedWith(compareBy<Agent>({ agentSortGroup(it) }, { agentSortNumber(it) },
+                { agentSortProvider(it) }, { agentSortTitle(it) }))
+            val chatgpt = all.count { agentProvider(it) == "chatgpt" }
+            val claude = all.count { agentProvider(it) == "claude" }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(providerFilter == "all", { providerFilter = "all" }, label = { Text("All ${all.size}") })
+                    FilterChip(providerFilter == "chatgpt", { providerFilter = "chatgpt" }, label = { Text("ChatGPT $chatgpt") })
+                    FilterChip(providerFilter == "claude", { providerFilter = "claude" }, label = { Text("Claude $claude") })
+                }
+            }
+            val visible = all.filter { providerFilter == "all" || agentProvider(it) == providerFilter }
+            if (visible.isEmpty()) item { Muted("No agents in this provider.") }
+            else items(visible, key = { it.name }) { AgentCard(it) }
+        }
     }
     if (adding) AddAgent { adding = false }
 }
@@ -63,21 +88,33 @@ private fun AgentList() {
 private fun AddAgent(close: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf("claude") }
+    var model by remember { mutableStateOf("") }
+    var plan by remember { mutableStateOf("unknown") }
     AlertDialog(onDismissRequest = close, title = { Text("Add agent") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it.trim().take(32) }, label = { Text("Name, like Rajaneesh2-Claude") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(model, { model = it.take(80) }, label = { Text("Model (optional)") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("claude" to "Claude", "chatgpt" to "ChatGPT").forEach { (key, word) ->
                         FilterChip(provider == key, { provider = key }, label = { Text(word) })
                     }
                 }
+                Text("Plan", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Free", "Plus", "Pro", "Business", "unknown").forEach { value ->
+                        FilterChip(plan == value, { plan = value }, label = { Text(value) })
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(enabled = name.length >= 3, onClick = {
-                AppState.change("Agent added") { Api.post("/api/agent/add", "username" to name, "provider" to provider) }
+                AppState.change("Agent added") {
+                    Api.post("/api/agent/add", "username" to name, "provider" to provider, "model" to model, "plan" to plan)
+                }
                 close()
             }) { Text("Add") }
         },
@@ -119,14 +156,18 @@ private fun AgentCard(agent: Agent) = Panel {
     var picking by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     AgentRow(agent)
+    val modelPlan = listOf(agent.model, agent.plan).filter { it.isNotBlank() && !it.equals("unknown", true) }
+    if (modelPlan.isNotEmpty()) Muted(modelPlan.joinToString(" · "))
     val where = listOf(agent.provider, agent.profile).filter { it.isNotBlank() }.joinToString(" · ")
     if (where.isNotEmpty()) Muted(where)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalButton(onClick = { AppState.push(Page.WakePage(WAKE_MESSAGE, only = setOf(agent.name))) }) { Text("Wake") }
         OutlinedButton(onClick = {
-            AppState.channel = "general"
-            AppState.draft = "@${agent.name} "
-            AppState.agentTab = 2
+            AppState.change("Opened DM with ${agent.name}") {
+                val room = Api.post("/api/agent/dm", "username" to agent.name)
+                AppState.channel = room.text("channel")
+                AppState.agentTab = 2
+            }
         }) { Text("Message") }
         Box {
             TextButton(onClick = { menu = true }) { Text("Manage") }
@@ -189,6 +230,37 @@ private fun Chat() {
     var channels by remember { mutableStateOf(listOf("general" to "general")) }
     var failed by remember { mutableStateOf<String?>(null) }
     var sent by remember { mutableStateOf(0) }
+    var creatingChannel by remember { mutableStateOf(false) }
+    var pendingAttachment by remember { mutableStateOf("") }
+    var uploading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) AppState.scope.launch {
+            uploading = true
+            try {
+                val source = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                    ?: throw IllegalArgumentException("That image could not be opened.")
+                val scale = minOf(1f, 1800f / maxOf(source.width, source.height))
+                val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source,
+                    (source.width * scale).toInt(), (source.height * scale).toInt(), true) else source
+                val output = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)
+                if (output.size() > 8 * 1024 * 1024) {
+                    output.reset()
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 62, output)
+                }
+                if (output.size() > 8 * 1024 * 1024) throw IllegalArgumentException("Image is still larger than 8 MB.")
+                val encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+                pendingAttachment = Api.post("/api/chat/upload", "filename" to "shared-image.jpg", "data" to encoded)
+                    .text("filename")
+                AppState.notice = "Image attached. Send it with your message."
+            } catch (e: Exception) {
+                AppState.notice = e.message ?: "Image upload failed."
+            } finally {
+                uploading = false
+            }
+        }
+    }
     val list = rememberLazyListState()
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(AppState.channel, sent) {
@@ -209,11 +281,14 @@ private fun Chat() {
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.scrollToItem(messages.lastIndex) }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            channels.forEach { (id, name) ->
-                FilterChip(id == AppState.channel, { AppState.channel = id }, label = { Text(name) })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                channels.forEach { (id, name) ->
+                    FilterChip(id == AppState.channel, { AppState.channel = id }, label = { Text(name) })
+                }
             }
+            TextButton(onClick = { creatingChannel = true }) { Text("+ New channel") }
         }
         failed?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp),
@@ -226,25 +301,45 @@ private fun Chat() {
                             if (!m.mine) Text(m.from, style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary)
                             Text(m.body, style = MaterialTheme.typography.bodyMedium)
+                            if (m.attachment.isNotBlank()) {
+                                val bitmap by produceState<Bitmap?>(null, m.attachment) {
+                                    value = runCatching { Api.attachment(m.attachment) }.getOrNull()
+                                }
+                                bitmap?.let { Image(it.asImageBitmap(), "Shared image", Modifier.fillMaxWidth().heightIn(max = 240.dp)) }
+                            }
                         }
                     }
                 }
             }
         }
+        if (pendingAttachment.isNotBlank())
+            Text("Image ready to send: $pendingAttachment", Modifier.padding(horizontal = 12.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(AppState.draft, { AppState.draft = it }, modifier = Modifier.weight(1f), maxLines = 4,
                 placeholder = { Text("Message, @everyone or /wake") })
+            TextButton(enabled = !uploading, onClick = { imagePicker.launch("image/*") }) {
+                Text(if (uploading) "Uploading…" else "Image")
+            }
             IconButton(onClick = {
                 val text = AppState.draft.trim()
-                if (text.startsWith("/wake")) {
+                if (text.startsWith("/wake") && pendingAttachment.isBlank()) {
                     AppState.draft = ""
                     AppState.push(Page.WakePage(text.removePrefix("/wake").trim().ifEmpty { WAKE_MESSAGE }))
-                } else if (text.isNotEmpty()) AppState.change {
-                    Api.post("/api/chat", "channel" to AppState.channel, "message" to text)
+                } else if (text.isNotEmpty() || pendingAttachment.isNotBlank()) AppState.change {
+                    Api.post("/api/chat", "channel" to AppState.channel, "message" to text, "attachment" to pendingAttachment)
                     AppState.draft = ""
+                    pendingAttachment = ""
                     sent++
                 }
-            }) { Icon(Glyphs.Send, "Send") }
+            }, enabled = !uploading && (AppState.draft.isNotBlank() || pendingAttachment.isNotBlank())) { Icon(Glyphs.Send, "Send") }
         }
+    }
+    if (creatingChannel) TextDialog("New channel", "Channel name", "Create", { creatingChannel = false }) { name ->
+        AppState.change("Channel created") {
+            Api.post("/api/chat/channel", "name" to name)
+            sent++
+        }
+        creatingChannel = false
     }
 }

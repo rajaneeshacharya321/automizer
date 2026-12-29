@@ -50,6 +50,16 @@ def test_live_banner_already_on_screen_marks_the_agent(tmp_path):
     assert calls == [("A-Claude", "limited", "Agent Watch")]
 
 
+def test_new_limit_without_reset_time_still_marks_the_agent(tmp_path):
+    hub, calls = hub_for(tmp_path)
+    t = SEEN.timestamp()
+    no_time = {**CLEAN, "state": "limited", "notice": "Your usage limit has been reached."}
+    hub.report(CLEAN, t)
+    hub.report(CLEAN, t + 30)
+    hub.report(no_time, t + 35)
+    assert calls == [("A-Claude", "limited", "Agent Watch")]
+
+
 def test_store_keeps_first_reset_time_and_marks_stale(tmp_path):
     store = Store(tmp_path / "w.json")
     report = {"url": URL, "state": "limited", "notice": "until tomorrow at 12:15 AM"}
@@ -148,10 +158,48 @@ def test_notice_patterns():
 
     assert blocked("5-hour limit reached \u2219 resets 3pm")
     assert blocked("You've reached the Plus plan limit. Your limit resets after 3:00 PM.")
+    assert blocked("Your usage limit has been reached. Try again after 3:00 PM.")
+    assert blocked("You've run out of free messages. Messages return at 3 PM.")
     assert blocked("You're out of extra usage \u00b7 resets 3pm")
     assert not blocked("You've used 90% of your limit. Your limit will reset at 3 PM")
     assert not blocked("5 messages left until your limit resets at 3 PM")
     assert not blocked("You've reached your file upload limit. Resets at 3 PM")
+    assert '[data-message-author-role="user"]' in src
+    assert '[data-message-author-role]' not in src
+
+
+def test_chatgpt_specific_limit_parser_patterns_and_scope():
+    src = (watch.EXTENSION / "content.js").read_text(encoding="utf-8")
+    pattern = re.search(r"const CHATGPT_LIMIT = /(.*)/i;", src)[1]
+    limit = re.compile(pattern, re.I)
+    warning_pattern = re.search(r"const WARNING = /(.*)/i;", src)[1]
+    warning = re.compile(warning_pattern, re.I)
+    for notice in (
+        "You've reached the GPT-5.6 limit",
+        "You’ve reached the GPT-5.6 limit. Try again after 3:00 PM.",
+        "You've reached the free plan limit. Your limit resets at 3 PM.",
+        "Your GPT-5.6 usage limit has been reached",
+        "You've run out of messages. Try again after 3:00 PM.",
+        "You have reached your message limit",
+    ):
+        assert limit.search(notice) and not warning.search(notice), notice
+    for non_limit in (
+        "You've used 90% of your GPT-5.6 limit",
+        "You have 5 messages left",
+        "You've reached your file upload limit",
+        "You've reached the daily image generation limit",
+    ):
+        assert not limit.search(non_limit) or warning.search(non_limit), non_limit
+    assert "[role=\"alert\"]" in src and "[role=\"dialog\"]" in src
+    assert "location.hostname === \"chatgpt.com\"" in src
+    assert '[data-message-author-role="assistant"]' in src
+    assert '[data-message-author-role="user"]' in src
+
+
+def test_chatgpt_reset_hook_recognizes_model_named_limit_notice():
+    src = (watch.EXTENSION / "reset_hook.js").read_text(encoding="utf-8")
+    notice = re.search(r"const NOTICE = /(.*)/i;", src)[1]
+    assert re.search(notice, "You've reached the GPT-5.6 limit. Resets at 3 PM", re.I)
 
 
 def test_annotate_and_check(tmp_path):
@@ -181,4 +229,15 @@ def test_annotate_and_check(tmp_path):
     text = watch.check(plan, path, Ops(), clock=lambda: now[0], sleep=sleep)
     assert "a: quiet" in text and "last reply: done" in text and closed == [7]
     Store(path).report({"url": URL, "email": "a@x.com", "state": "replying"})
-    assert watch.annotate(rows, tmp_path)[0]["activity"] == "[chat: replying] job"
+    annotated = watch.annotate(rows, tmp_path)[0]
+    assert annotated["activity"] == "job"
+    assert annotated["open_chat"] and annotated["chat_state"] == "replying"
+
+
+def test_annotate_ignores_plugin_tabs_as_open_chats(tmp_path):
+    path = tmp_path / "watch.json"
+    Store(path).report({"url": "https://claude.ai/plugins", "email": "a@x.com", "state": "quiet"})
+    rows = [agent("A-Claude", "a@x.com")]
+    annotated = watch.annotate(rows, tmp_path)[0]
+    assert annotated["open_chat"] is False
+    assert annotated["chat_state"] == ""

@@ -78,7 +78,7 @@ def test_limit_roster_shows_which_profile_the_limited_ai_was_in(tmp_path):
     hub.register("AgentAlpha", "a-strong-password-123", "Claude")
     alpha = hub.login("AgentAlpha", "a-strong-password-123")
     hub.bind_chrome_profile(alpha, {"dir": "Profile 13", "name": "Rajaneesh", "email": "r@example.com"})
-    hub.set_status(alpha, "limited", "Usage limit", "2026-12-19T19:15")
+    hub.set_status(alpha, "limited", "Usage limit", "2099-12-19T19:15")
     row = hub.roster()[0]
     assert row["limited"] is True and row["chrome_profile_dir"] == "Profile 13"
 

@@ -43,6 +43,9 @@ IDs are never reused. Add new tasks at the end of their part. Short headings for
 | T-031 | review | Phone app: fix the update popup that came back every time (release labelled 83 held 82) | S | - | a newer published release installs from the app and does not ask again |
 | T-032 | review | phone.ps1: mobile data and location from the PC over wireless debugging (only status tried) | S | - | on and off work on the real phone |
 | T-033 | todo | Phone app: control link without wireless debugging, with a visible notification and a stop button | L | T-030 | the PC can tap, type and take a screenshot through the app, and the owner can stop it |
+| T-034 | done | Phone app: Agent Watch parity (live ChatGPT/Claude states, reset times, provider filters and account order) | M | T-025 | API carries watcher fields, phone UI displays Working/Free/Limit reached, 48 phone-side tests pass and signed APK builds |
+| T-035 | done | Phone app: verify final Agent Watch build and live PC connection on the real handset | S | T-034 | latest APK is installed and live watcher states/reset times are confirmed on the handset |
+| T-036 | done | Phone app: parity for PC chat/agent management (channels, DMs, image attachments, model and plan) | M | T-025 | phone can create channels, open DMs, upload/view images and register model/plan metadata; tests pass |
 
 ## Checks and bug hunts (queue t16, t124, t137, t150)
 | ID | Status | Task | Size | Needs | Done when |

@@ -3,7 +3,7 @@
   if (window.__agentWatchHook) return;
   window.__agentWatchHook = true;
   const KEY = /^resets?_?(at|after|after_?seconds|in_?seconds)$/i;
-  const NOTICE = /(out of (free|extra)|usage returns at|limit (will )?resets?|(reached|hit) your .{0,30}limit)/i;
+  const NOTICE = /(out of (free|extra)|usage returns at|limit (will )?resets?|(?:reached|hit|exceeded) (?:the )?[\w.-]+(?: [\w.-]+){0,2} limit|(?:your|the) .{0,40}limit (?:has been )?(?:reached|exceeded))/i;
   const SKIP = '[data-testid="user-message"], [data-message-author-role], .font-claude-response, .font-claude-message';
   const found = new Map();   // path -> time in ms
 
@@ -76,8 +76,6 @@
   }
 
   setInterval(() => {
-  if (window.__agentWatchHook) return;
-  window.__agentWatchHook = true;
     try { if (document.body) scanNotice(); } catch {}
     for (const [path, at] of found) if (at <= Date.now()) found.delete(path);
     if (found.size) window.postMessage({ agentWatchHits: [...found].slice(-20) }, location.origin);

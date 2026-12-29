@@ -12,6 +12,7 @@ When the user says **the phone app**, they mean `phone-app/` (Android). Read `ph
 | Folder | What it is |
 |---|---|
 | `pcbridge/` | The MCP server: screen, mouse, keyboard and window tools, file, git and command tools for folders you approve, and a tray overlay with approval prompts and an emergency stop. See [setup and details](pcbridge/README.md). |
+| `phone-app/` | Native Android companion: Home, Projects, Agents, task queue, channel chat with image attachments, wake/status checks, Agent Watch limits and reset times, PC screen/keyboard/mouse, popup teaching and automation settings. See [phone app plan](phone-app/PLAN.md). |
 | `scout-extension/` | Manga Scout, a Chrome extension. It records a manga site, explores it by itself, and hands the recording to pcbridge on `127.0.0.1`. See [details](scout-extension/README.md). |
 | `scout_sites/` | Helper scripts for the scouting work. |
 
@@ -26,6 +27,7 @@ A chat assistant can tell you how to do something on your computer, but it canno
 - Tray overlay with approval prompts, an audit log and an emergency-stop hotkey
 - Starts in dry-run mode, so nothing real happens until you switch it on
 - Manga Scout, a Chrome extension that records how a manga site works
+- Android companion for the PC's owner-facing workflows; its Screen section provides direct remote access to the Windows desktop
 
 ## Install
 

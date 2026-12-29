@@ -43,6 +43,7 @@ enum class Section(val label: String) { Home("Home"), Projects("Projects"), Agen
 sealed interface Page {
     data class ProjectPage(val name: String) : Page
     data class WakePage(val message: String, val only: Set<String> = emptySet(), val pickNone: Boolean = false) : Page
+    data object FindPhonePage : Page
 }
 
 object AppState {

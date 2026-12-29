@@ -178,7 +178,8 @@ def test_limited_agent_releases_its_tasks_and_reset_time_is_tracked(tmp_path):
     assert task["status"] == "open" and task["assignee"] == ""            # went back to the queue at once
     assert "Released back to the queue" in task["notes"][-1]["note"]
     row = next(r for r in hub.roster() if r["username"] == "AgentAlpha")
-    assert row["limited"] is True and row["limit_reset_passed"] is True and row["eligible_for_handoff"] is False
+    assert row["limited"] is False and row["limit_reset_passed"] is True and row["effective_status"] == "available"
+    assert row["eligible_for_handoff"] is False                           # not until it calls in again
     future = (datetime.now() + timedelta(hours=3)).isoformat(timespec="minutes")
     hub.set_status(alpha, "limited", "usage limit reached", reset_at=future)
     assert next(r for r in hub.roster() if r["username"] == "AgentAlpha")["limit_reset_passed"] is False
@@ -195,8 +196,8 @@ def test_owner_can_mark_limited_without_waking_the_agent(tmp_path):
     alpha_acc = next(a for a in hub._accounts.values() if a["username"] == "AgentAlpha")
     alpha_acc["updated_at"] = time.time() - 600
     before = alpha_acc["updated_at"]
-    row = hub.owner_set_status("agentalpha", "limited", "2026-12-19T19:15", "saw the provider screen")
-    assert row["limited"] is True and row["reset_at"] == "2026-12-19T19:15"
+    row = hub.owner_set_status("agentalpha", "limited", "2099-12-19T19:15", "saw the provider screen")
+    assert row["limited"] is True and row["reset_at"] == "2099-12-19T19:15"
     assert hub.list_tasks(beta)[0]["status"] == "open"
     assert alpha_acc["updated_at"] == before          # the owner touching a profile is not the agent being alive
     with pytest.raises(AgentError, match="Agent not found"):
@@ -340,7 +341,8 @@ async def test_task_queue_tools_work_end_to_end_through_mcp(ws_env):
     ctx.cfg.safety.max_actions_per_sec = 1000
     names = {t.name for t in await server.list_tools()}
     assert {"agent_task_add", "agent_tasks", "agent_task_claim", "agent_task_update"} <= names
-    await call(server, "agent_register", username="ToolAgent", password="a-strong-password-123")
+    ctx.agents.register("ToolAgent", "")
+    assert "AGENT_NAMES.md" in text(await call(server, "agent_login", username="Nobody"))
     token = text(await call(server, "agent_login", username="ToolAgent", password="a-strong-password-123")).rsplit(": ", 1)[1].strip()
     assert "No open tasks" in text(await call(server, "agent_task_claim", token=token))
     added = text(await call(server, "agent_task_add", token=token, title="Verify tunnel reconnect", details="after restart", priority="high"))

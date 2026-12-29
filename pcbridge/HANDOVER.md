@@ -263,3 +263,8 @@ The owner's rule: once an agent starts working in this workflow it never stops u
 - Chat left column rebuilt: Manage in the header, + buttons for channel and task, one Wake button, accounts auto-expand when nobody is online.
 - Chat page redesigned: light theme, conversation first with channel title and search on top, Agents/Tasks tabs on the right, flat messages.
 - Chat: scroll position kept (redraw only on change; list scrollbars restored), messages shown as cards, channel filter hidden. 462 passed. Activity status limit: an agent is only as live as its last agent_* call (stale after 15 min).
+
+## Reconnect connectors macro (2026-12-28)
+- reconnect_connectors.py removes connectors named Automizer* and adds the new one (no sign-in) for each Claude/ChatGPT agent in accounts.json. Options: profile names, --claude, --chatgpt, --list. Press Enter at the prompt to use this PC's configured address.
+- Logic lives in pcbridge/reconnect.py, also used by the reconnect_connectors / reconnect_status tools (always asks the owner) and the Home page "Agent connectors" box (paste address, one click). Tool and box need an Automizer restart.
+- 2026-12-28: passed on Rajaneesh 013 and Rajaneesh 4 (Claude); full 27-login run started. Report: reconnect_report.txt. Do not restart Automizer while a run is going.

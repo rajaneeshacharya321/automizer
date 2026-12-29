@@ -7,6 +7,7 @@ never does, so no AI can run these. A command and its answer are stored for the 
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 from . import automation, chats, wake_all, watch
 
@@ -19,6 +20,7 @@ HELP = """/wake @name [message]  open a new chat for that agent and send it. @ev
 /nudge on|off  type "continue" into an agent chat that has stopped.
 /stop  end the wake run. /stop all also turns auto-Continue, popups and nudge off.
 /status  what is running and what is switched on.
+/limit <agent> <time>  mark a limit hit on your phone (11:45 PM, or 3h 20m). /free <agent> clears it.
 /chats  which agent chats are working, cut off or idle.
 /check [keep]  check status of agents: opens closed chats, reads them, closes them again (keep leaves them open)."""
 
@@ -106,6 +108,25 @@ def wake(word: str, rest: str, ctx, dm_agent: str = "", on_done=None) -> str:
     return "\n".join(lines)
 
 
+def mark(ctx, word: str, rest: str) -> str:
+    """A limit hit on the phone is invisible to Agent Watch: the owner records it, or clears it."""
+    name, _, when = rest.strip().partition(" ")
+    name, when = name.lstrip("@"), when.strip()
+    agent = next((a["username"] for a in ctx.agents.roster() if a["username"].casefold() == name.casefold()), "")
+    if not agent:
+        return "No such agent. Use: /limit <agent> <time>, or /free <agent>."
+    if word == "/free":
+        ctx.agents.owner_set_status(agent, "available")
+        return f"{agent} is marked available."
+    lead = "resets in" if re.match(r"\d+\s*[hm]", when, re.I) else "resets at"
+    reset = watch.reset_time(f"{lead} {when}", datetime.now()) if when else ""
+    if not reset:
+        return "I could not read that time. Try: /limit <agent> 11:45 PM, or /limit <agent> 3h 20m."
+    ctx.agents.owner_set_status(agent, "limited", reset, "Marked by the owner")
+    return f"{agent} is marked limited until {reset}."
+
+
+
 def answer(text: str, ctx, dm_agent: str = "", on_done=None) -> str:
     """Run one command and return what to tell the owner."""
     parts = text.strip().split(maxsplit=1)
@@ -114,6 +135,8 @@ def answer(text: str, ctx, dm_agent: str = "", on_done=None) -> str:
         return HELP
     if word == "/status":
         return status(ctx)
+    if word in ("/limit", "/free"):
+        return mark(ctx, word, rest)
     if word == "/chats":
         roster = ctx.agents.roster()
         return watch.with_live(chats.look(roster), getattr(ctx, "cfg", None), roster)
@@ -122,8 +145,15 @@ def answer(text: str, ctx, dm_agent: str = "", on_done=None) -> str:
             return "Automizer is stopped by the panic hotkey. Reset it first."
         if ctx.wake_runner.busy():
             return "A wake run is going. Try /check after it."
+        def checked(result: str) -> None:
+            # The per-agent result now lives in the roster, not as a wall of text in the channel.
+            if on_done:
+                if result.startswith("The check stopped:"):
+                    on_done(result)
+                else:
+                    on_done("Status scan finished. See the Agents list for Working, Free and Limit reached, including reset times.")
         return watch.start_check(ctx.cfg, ctx.agents.roster(), ctx.limit_switch.excluded, rest.strip().lower() == "keep",
-                                 lambda: ctx.safety.panicked, on_done or (lambda text: None))
+                                 lambda: ctx.safety.panicked, checked)
     if word == "/stop":
         return stop(ctx, rest)
     if word in SWITCHES:

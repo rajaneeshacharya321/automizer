@@ -70,7 +70,32 @@ Items 5 to 7 work on the PC (WAKE team). The app needs buttons, switches, teachi
 - [ ] **T-028 Emulator test**: AVD `Medium_Phone_API_37.0`; the PC is `10.0.2.2:8790` from inside it.
 - [ ] **T-029 Ship**: start `server.py` hidden, commit `phone-app/` only, publish the APK as release `phone-<n>`
   with `gh release create` (no push), update this file, README and BACKLOG.
+- [x] **T-034 Agent Watch parity**: phone roster API now carries live chat state, limit/reset metadata, model and plan;
+  Android agent list has All/ChatGPT/Claude filters, PC account ordering, and the same Working/Free/Limit reached
+  states. Done when: server/API tests pass and a signed APK builds. Real-phone live UI verification remains separate.
+- [x] **T-035 Real-phone connection check**: installed version 1.101 on the OPPO handset, connected to the running PC
+  phone server, verified the 27-agent live roster, ChatGPT/Claude counts, provider filtering, Working/Free/Limit
+  reached labels and displayed reset times.
+- [x] **T-036 Chat/agent parity**: phone chat can create channels, open direct messages, upload/send/display images;
+  Add agent includes provider, model and plan. Upload size and attachment path are bounded and tested.
 - [ ] **T-014 (owner)**: try it on the real phone and write down faults.
+
+## Find phone: Auralis lane D (task t624, Rajaneesh7-Claude)
+
+Contract: `S:\auralis\docs\integration\PLAN.md`. Only `phone-app/` is edited. No push, no release, no restarts of
+`pcbridge serve` or ngrok, no calls to the running Auralis server (tests use a fake).
+
+- [x] Baseline: `build.ps1` builds before any change (version code 97).
+- [ ] `auralis.py`: reads `[auralis] url, config_file` from `pcbridge.toml` and `controllerToken` from that JSON on
+  each call; loopback only, no redirects or proxies, 5 s timeout; fixed error texts (never the token); never 403
+  to the phone (the app would unpair); only the fields the screen needs are passed on.
+- [ ] `server.py`: `GET /api/auralis/status`, `POST /api/auralis/command {command}` (RING, RING_STOP, STATUS_NOW),
+  actor `automizer-phone`.
+- [ ] `test_auralis.py`: fake controller + the real `server.Handler`. Failures: server down, bad token, slow, bad JSON.
+- [ ] `FindPhone.kt` (Home → Find phone): last contact, battery, network, location (open in maps), Ring, Stop ring,
+  Refresh (asks the phone for a new status). Flat and matte.
+- [ ] `build.ps1` builds; commit by explicit path.
+- [ ] Follow-up: review lane C, write `S:\auralis\docs\integration\REVIEW-C.md`; fix what lane C finds in D.
 
 ## State and how to run
 
@@ -108,3 +133,18 @@ both, from anywhere, with several devices at once.
 
 - 27 Dec (claude-sonnet55): read code; wrote first PC waking/Continue/popup code (checked on a throwaway Chrome
   page; the WAKE team owns it now), `server.py`, `project_edit.py`; wrote this task list.
+- 28 Dec: phone roster now forwards Agent Watch's limit/reset and live-chat fields; native agent list matches PC
+  provider filters, account ordering and three-state labels. 48 phone-side Python tests pass; signed APK builds
+  as version 101. Installed and launched the final APK on the OPPO handset; verified live PC connection, 27 agents,
+  14 ChatGPT / 13 Claude filters, account ordering and visible reset times on the handset.
+- 29 Dec: far-away access by Tailscale Funnel (no VPN on the phone): raw TCP 443 to `localhost:8790`, so the pinned
+  certificate still works end to end. `server.py` no longer locks out after 20 wrong codes (strangers could lock the
+  owner out); negative Content-Length refused. 53 tests pass; server restarted with the venv `pythonw.exe`.
+  Owner enabled Funnel; it is on (`tailscale funnel --bg --tcp=443 tcp://localhost:8790`, stays across reboots).
+  Checked from the PC through the public relay: 403 without a code, certificate identical to the pinned one.
+  Not committed (`server.py` also holds unfinished Auralis work). Not yet tried from the phone.
+- 29 Dec: a limit whose reset time has passed now counts as free (`agents.py` `_presence`, `watch.annotate`,
+  `server.roster`); "Start with Windows" turned on. 102 tests pass. PC overlay needs an Automizer restart to show it.
+- 28 Dec: added PC-chat parity on mobile: create channels and share/view image attachments. Server upload is limited
+  to 8 MB image payloads, with safe attachment-name lookup. Added direct-message opening and model/plan fields to
+  agent registration. Rebuilt APK and verified chat screen on handset.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 from .. import chrome_profiles, limit_switch
 from ..agents import AgentError, AgentHub
@@ -11,18 +12,20 @@ def register(server, ctx):
     hub = ctx.agents = AgentHub(ctx.cfg.data_dir, ctx.safety.audit, passwordless=True)
     ctx.limit_switch = limit_switch.LimitSwitch(ctx.cfg.data_dir)
 
+    names_file = Path(__file__).resolve().parents[3] / "AGENT_NAMES.md"
+    read_names = f"Read the naming convention file first and use the exact name it gives you: {names_file}"
+
     @server.tool()
     async def agent_register(username: str, password: str = "", provider: str = "unknown", model: str = "", plan: str = "unknown") -> str:
-        """Create your Automizer agent identity. No password is needed (any password is ignored): just choose a unique username, then call agent_login with it. Registering is optional, because agent_login creates the account when the username is new. Add provider, model and subscription plan (e.g. Claude, Sonnet, Pro; or ChatGPT, GPT-6, Free) so others can interpret reset defaults."""
-        try:
-            aid = hub.register(username, password, provider, model, plan)
-            return f"Account created: {username} (stable account ID {aid}). Now call agent_login with your username only; no password is needed."
-        except AgentError as e:
-            return str(e)
+        """Agents cannot create accounts; only the owner can, from the chat window. Log in with agent_login using the exact name from AGENT_NAMES.md."""
+        return f"Agents cannot create accounts. {read_names}. If that name has no account, ask the owner to register it."
 
     @server.tool()
     async def agent_login(username: str, password: str = "") -> str:
-        """Log in with your username only (no password; any password is ignored). A new username creates your account automatically, and an existing one gives you a new session for it. Save the returned session token in your current working context and pass it to every other agent_* tool. Tokens survive Automizer restarts; if a call says you are not logged in, just call agent_login with your username again. Use the same username every session so your tasks and messages stay yours."""
+        """Log in to your existing account with your exact username from AGENT_NAMES.md in the Automizer folder (no password). Unknown names are refused and no account is created. Save the returned session token and pass it to every other agent_* tool. Tokens survive Automizer restarts; if a call says you are not logged in, call agent_login again with the same name."""
+        if not hub.exists(username):
+            return (f"Login refused: there is no account named '{str(username)[:32]}'. {read_names}. "
+                    "Do not guess or invent a name. If your correct name has no account, ask the owner to register it.")
         try:
             token = hub.login(username, password)
             return f"Logged in as {username}. Your session token (keep private; pass it to agent_* tools): {token}"
@@ -39,11 +42,8 @@ def register(server, ctx):
 
     @server.tool()
     async def agent_rename(token: str, new_username: str) -> str:
-        """Change your display username without changing your stable account ID or message history."""
-        try:
-            return str(hub.rename(token, new_username))
-        except AgentError as e:
-            return str(e)
+        """Agents cannot rename themselves; names follow AGENT_NAMES.md and only the owner manages accounts."""
+        return f"Renaming is not allowed. {read_names}."
 
     @server.tool()
     async def agent_chrome_profiles(token: str) -> str:

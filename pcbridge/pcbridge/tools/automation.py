@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 
-from .. import chats, wake_all, watch
+from .. import chats, reconnect, wake_all, watch
 
 
 def register(server, ctx):
@@ -42,6 +42,28 @@ def register(server, ctx):
     async def wake_status() -> str:
         """How the last wake_agents run went."""
         return runner.report()
+
+    reconnector = reconnect.Runner()
+
+    @server.tool()
+    async def reconnect_connectors(url: str = "", agents: list[str] | None = None, sites: list[str] | None = None) -> str:
+        """Replace the Automizer connector for every Claude and ChatGPT agent: in each bound Chrome profile it removes the old one and adds `url` with no sign-in, using the pages' own buttons (keyboard and mouse are busy meanwhile). url: the new https://.../mcp address (default: this PC's configured one). agents: profile names or usernames (default all). sites: claude and/or chatgpt. The owner approves first. Returns at once: see reconnect_status."""
+        if reconnector.busy() or runner.busy():
+            return "A run is already going; see reconnect_status."
+        address = url.strip() or reconnect.configured_url()
+        todo = reconnect.pick(agents or (), sites or ())
+        if not todo:
+            return "No matching agents."
+        async with ctx.action("reconnect_connectors", detail={"logins": len(todo)},
+                              approval=f"Remove the Automizer connector and add this one in {len(todo)} agent logins:\n{address}"):
+            if not reconnector.start(address, todo, stopped=lambda: ctx.safety.panicked):
+                return "A run is already going; see reconnect_status."
+        return f"Reconnecting {len(todo)} logins. Leave the mouse and keyboard alone; call reconnect_status for progress."
+
+    @server.tool()
+    async def reconnect_status() -> str:
+        """Progress of the last reconnect_connectors run."""
+        return reconnector.report()
 
     @server.tool()
     async def chats_status() -> str:

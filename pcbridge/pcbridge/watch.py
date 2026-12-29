@@ -28,10 +28,10 @@ STALE_S = 90
 KEEP_S = 24 * 3600
 SETTLE_S = 20       # a chat watched this long without a notice: one that appears now is new, not left over
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-RESET = re.compile(r"(?:until|at|after|resets?)[\s,]+(?:on\s+)?(?:(today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*),?\s+(?:at\s+)?|at\s+)?"
+RESET = re.compile(r"(?:until|at|after|resets?|returns?)[\s,]+(?:on\s+)?(?:(today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*),?\s+(?:at\s+)?|at\s+)?"
                    r"(?:(\d{1,2})(?::(\d\d))?\s*([ap])\.?m|([01]?\d|2[0-3]):([0-5]\d))", re.I)
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
-LIVE = re.compile(r"usage returns at|out of (free |extra )?(messages|usage)", re.I)    # banners the site removes itself
+LIVE = re.compile(r"usage returns at|messages return\b|out of (free |extra )?(messages|usage)", re.I)    # banners the site removes itself
 SESSION_S = 5.5 * 3600
 AGREE = timedelta(minutes=10)
 MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
@@ -147,14 +147,18 @@ class Store:
         reset = found if notice else ""
         exact = exact_reset(m.get("hits"), reset, now) if notice else ""
         reset = exact or reset
-        # trusted enough to mark the agent: new, confirmed by the site's data, or a live banner within one session window
-        trusted = bool(reset) and (fresh or bool(exact) or bool(
-            LIVE.search(notice) and 0 < datetime.fromisoformat(reset).timestamp() - now <= SESSION_S))
+        # A newly appeared, strong limit notice is enough to mark the state even if the site
+        # does not expose a reset time. A known time is retained when available.
+        trusted = bool(notice) and (fresh or bool(exact) or bool(
+            reset and LIVE.search(notice) and 0 < datetime.fromisoformat(reset).timestamp() - now <= SESSION_S))
         if state == "limited" and reset and datetime.fromisoformat(reset).timestamp() <= now:
             state = "quiet"                         # an old notice still on the page: that limit is over
         chat = {"url": url, "email": email, "site": site, "state": state, "notice": notice, "reset_at": reset, "seen": now,
                 "last": str(m.get("last", ""))[-300:], "last_notice": notice or last, "last_reset": found, "fresh": fresh,
-                "trusted": trusted, "clean_since": clean_since}
+                "trusted": trusted, "clean_since": clean_since,
+                # a heads-up such as "90% used": shown with its reset time, never treated as a limit
+                "near": str(m.get("near", ""))[:300],
+                "near_reset": reset_time(str(m.get("near", ""))[:300], datetime.fromtimestamp(now))}
         self.chats = {k: c for k, c in self.chats.items() if now - c.get("seen", 0) <= KEEP_S}
         self.chats[key] = chat
         try:
@@ -174,7 +178,8 @@ class Store:
         out = []
         for _, c in sorted(self.chats.items()):
             state = c["state"] if now - c["seen"] <= STALE_S else f"unknown (last: {c['state']})"
-            out.append(f"{state:<24} {c['url']}  {c['email']}" + (f"  resets {c['reset_at']}" if c["reset_at"] else ""))
+            out.append(f"{state:<24} {c['url']}  {c['email']}" + (f"  resets {c['reset_at']}" if c["reset_at"] else "")
+                       + (f"  near limit, resets {c['near_reset']}" if c.get("near_reset") else ""))
         return out
 
 
@@ -195,26 +200,60 @@ def replying(cfg, agents) -> set[str]:
     return {name for c in store.live() if c["state"] == "replying" for name in owners(c, agents)}
 
 
-ORDER = ("replying", "approval", "limited", "login", "verification", "quiet", "unknown")
+ORDER = ("replying", "limited", "approval", "quiet", "login", "verification", "unknown")
 HOME = {"claude": "https://claude.ai/new", "chatgpt": "https://chatgpt.com/"}
 CHECK_WAIT, SETTLE_PAGE_S = 45, 6
 
 
 def annotate(rows: list[dict], data_dir) -> list[dict]:
-    """Put each agent's live chat state in front of its activity, so the PC and phone lists show the same thing."""
-    live = Store(Path(data_dir) / "watch.json").live()
-    if not live:
-        return rows
-    states: dict[str, str] = {}
-    for c in sorted(live, key=lambda c: ORDER.index(c["state"])):
+    """Attach live chat context without overwriting the agent's own task/activity text."""
+    store = Store(Path(data_dir) / "watch.json")
+    live = [c for c in store.live() if is_chat(c["url"])]
+    states: dict[str, list[str]] = {}
+    for c in live:
+        state = c["state"]
+        if state == "limited" and c.get("reset_at") and datetime.fromisoformat(c["reset_at"]).timestamp() <= time.time():
+            state = "quiet"                         # reported before the reset time, which has now passed
         for name in owners(c, rows):
-            states.setdefault(name, c["state"])
+            states.setdefault(name, []).append(state)
     for row in rows:
-        state = states.get(row.get("username"))
-        if state:
-            row["live_state"] = state
-            row["activity"] = f"[chat: {state}] {row.get('activity') or ''}".strip()
+        found = states.get(row.get("username"), [])
+        if found:
+            state = "replying" if "replying" in found else "limited" if "limited" in found else next(
+                (s for s in ORDER if s in found), "unknown")
+            row["open_chat"] = True
+            row["chat_state"] = state
+            row["open_chat_count"] = len(found)
+            if state == "replying" and row.get("limited"):     # a chat that is writing is not limited
+                row.update(limited=False, effective_status="available", effective_note="")
+        else:
+            row["open_chat"] = False
+            row["chat_state"] = ""
+            row["open_chat_count"] = 0
+        if found and state == "limited" and not row.get("reset_at"):
+            row["reset_at"] = next((c.get("reset_at") for c in live
+                                    if c["state"] == "limited" and c.get("reset_at") and owners(c, [row])), "")
+        _mark_near(row, store)
     return rows
+
+
+def _mark_near(row: dict, store: Store) -> None:
+    """A "90% used" heads-up belongs to the account: keep it until its reset time, even if that tab is closed."""
+    now = time.time()
+    notes = [c for c in store.chats.values() if c.get("near") and owners(c, [row])
+             and (datetime.fromisoformat(c["near_reset"]).timestamp() > now if c.get("near_reset")
+                  else now - c.get("seen", 0) <= STALE_S)]
+    newest = max(notes, key=lambda c: c.get("seen", 0), default=None)
+    percent = re.search(r"(\d{1,3})\s*%", newest["near"]) if newest else None
+    row["near_limit"] = bool(newest)
+    row["near_percent"] = int(percent[1]) if percent else 0
+    row["near_reset"] = (newest.get("near_reset") or "") if newest else ""
+
+
+def is_chat(url: str) -> bool:
+    """A page that can hold a chat or its limit notice; settings and plugin pages cannot."""
+    path = "/" + url.split("://", 1)[-1].partition("/")[2].split("?")[0].split("#")[0]
+    return path in ("/", "/new") or path.startswith(("/chat/", "/c/"))
 
 
 def check_plan(store: Store, agents, excluded=(), now: float | None = None) -> list[dict]:
@@ -231,7 +270,7 @@ def check_plan(store: Store, agents, excluded=(), now: float | None = None) -> l
             plan[pdir, site]["names"].append(a["username"])
             continue
         mine = [c for c in store.chats.values() if c["email"] == email and c["site"] == site]
-        live = [c for c in store.live(now) if c in mine]
+        live = [c for c in store.live(now) if c in mine and is_chat(c["url"])]
         saved = [c for c in mine if "/chat/" in c["url"] or "/c/" in c["url"]]
         plan[pdir, site] = {
             "names": [a["username"]], "email": email, "site": site, "profile_dir": pdir,
@@ -365,13 +404,24 @@ class WatchHub(ScoutHub):
         if chat:
             try:
                 self.mark_limited(chat)
+                self.mark_free(chat)
             except Exception as exc:                # a roster problem must not drop the extension's link
                 self.audit("watch_mark_failed", error=type(exc).__name__)
+
+    def mark_free(self, chat: dict) -> None:
+        """A chat that is writing proves its account is not limited: drop an old limit from the roster."""
+        if self.agents is None or chat["state"] != "replying":
+            return
+        rows = self.agents.roster()
+        names = owners(chat, rows)
+        for a in rows:
+            if a["username"] in names and a.get("status") == "limited":
+                self.agents.owner_set_status(a["username"], "available", "", "Writing in its chat again", by="Agent Watch")
 
     def mark_limited(self, chat: dict) -> None:
         """A limited agent cannot say so itself: copy the limit and its reset time onto the roster.
         Only for a notice that arrived while the chat was watched, with no other tab of that account writing."""
-        if self.agents is None or chat["state"] != "limited" or not chat["reset_at"] or not chat["trusted"]:
+        if self.agents is None or chat["state"] != "limited" or not chat["trusted"]:
             return
         account = (chat["email"], chat["site"])
         if any(c["state"] == "replying" and (c["email"], c["site"]) == account for c in self.store.live(chat["seen"])):
@@ -379,9 +429,10 @@ class WatchHub(ScoutHub):
         rows = self.agents.roster()
         names = owners(chat, rows)
         for a in rows:
-            if a["username"] in names and not (a.get("status") == "limited" and a.get("reset_at") == chat["reset_at"]):
+            if a["username"] in names and not (a.get("status") == "limited" and a.get("reset_at") == (chat["reset_at"] or None)):
                 self.agents.owner_set_status(a["username"], "limited", chat["reset_at"],
-                                             "Read from its chat by Agent Watch", by="Agent Watch")
+                                             "Reset time not shown by provider" if not chat["reset_at"] else "Read from its chat by Agent Watch",
+                                             by="Agent Watch")
 
     async def serve_socket(self, sock) -> None:
         try:

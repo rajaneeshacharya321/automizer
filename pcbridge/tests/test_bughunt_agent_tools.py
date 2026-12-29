@@ -29,5 +29,6 @@ async def test_profile_listing_keeps_brackets_in_a_profile_name(tmp_path, monkey
                                 window_accessible_name=lambda h: "Chat - Google Chrome - Work (old)"))
     server = Server()
     agent_tools.register(server, ctx)
+    ctx.agents.register("tester", "")
     token = (await server.tools["agent_login"]("tester")).rsplit(" ", 1)[1]
     assert "profile: Work (old)" in await server.tools["agent_chrome_profiles"](token)
