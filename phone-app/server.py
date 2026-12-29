@@ -494,5 +494,6 @@ if __name__ == "__main__":
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     probe.connect(("10.255.255.255", 1))
     print(f"Phone address: {probe.getsockname()[0]}:{PORT}   Pairing code: {CODE}", flush=True)
-    automation.start_watcher()
+    # The desktop pcbridge server owns the watcher and mirrors pause/panic to watcher.hold.
+    # This companion only reads and changes the modes; starting another watcher here races it.
     server.serve_forever()
