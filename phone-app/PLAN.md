@@ -86,15 +86,15 @@ Contract: `S:\auralis\docs\integration\PLAN.md`. Only `phone-app/` is edited. No
 `pcbridge serve` or ngrok, no calls to the running Auralis server (tests use a fake).
 
 - [x] Baseline: `build.ps1` builds before any change (version code 97).
-- [ ] `auralis.py`: reads `[auralis] url, config_file` from `pcbridge.toml` and `controllerToken` from that JSON on
+- [x] `auralis_proxy.py`: reads `[auralis] url, config_file` from `pcbridge.toml` and `controllerToken` from that JSON on
   each call; loopback only, no redirects or proxies, 5 s timeout; fixed error texts (never the token); never 403
   to the phone (the app would unpair); only the fields the screen needs are passed on.
-- [ ] `server.py`: `GET /api/auralis/status`, `POST /api/auralis/command {command}` (RING, RING_STOP, STATUS_NOW),
+- [x] `server.py`: `GET /api/auralis/status`, `POST /api/auralis/command {command}` (RING, RING_STOP, STATUS_NOW),
   actor `automizer-phone`.
-- [ ] `test_auralis.py`: fake controller + the real `server.Handler`. Failures: server down, bad token, slow, bad JSON.
-- [ ] `FindPhone.kt` (Home → Find phone): last contact, battery, network, location (open in maps), Ring, Stop ring,
+- [x] `test_auralis_proxy.py`: fake controller + the real `server.Handler`. Failures: server down, bad token, slow, bad JSON.
+- [x] `FindPhone.kt` (Home → Find phone): last contact, battery, network, location (open in maps), Ring, Stop ring,
   Refresh (asks the phone for a new status). Flat and matte.
-- [ ] `build.ps1` builds; commit by explicit path.
+- [x] `build.ps1` builds (29 Dec: 49 proxy tests pass, version code 106). Code landed in commit `539b8d0`.
 - [ ] Follow-up: review lane C, write `S:\auralis\docs\integration\REVIEW-C.md`; fix what lane C finds in D.
 
 ## State and how to run
