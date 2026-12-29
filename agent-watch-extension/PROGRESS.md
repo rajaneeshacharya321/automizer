@@ -41,3 +41,4 @@
 - [x] Scoped Agent Watch commit `e204207` created with implementation, regression tests and README/pcbridge handover updates; no push performed
 - [x] Agent Watch 0.3.13 archive change: 100 sidebar links per report; 100 chat archive entries per profile/provider; searchable date/title/URL/transcript index and explicit multi-URL transcript retrieval
 - [x] Archive tests cover 100-record retention, oldest-record eviction, date/content search, offset paging, selected transcript fetch ordering and sidebar-only links becoming dated after first observation
+- [ ] Activate 0.3.13: restart PC Bridge to register `agent_chat_history` and reload the unpacked extension in agent Chrome profiles. Deferred while Rajaneesh1/4/5 have active chats to avoid interrupting them.
