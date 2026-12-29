@@ -16,7 +16,7 @@ data class Agent(
 data class QueueTask(val id: String, val title: String, val details: String, val priority: String, val status: String, val assignee: String, val createdBy: String = "", val pinned: Boolean = false)
 data class Project(val name: String, val tasks: Int, val counts: Map<String, Int>, val steps: Int, val stepsDone: Int)
 data class Step(val done: Boolean, val label: String)
-data class ProjectTask(val id: String, val title: String, val about: String, val group: String, val file: String, val why: String, val steps: List<Step>)
+data class ProjectTask(val id: String, val title: String, val about: String, val group: String, val file: String, val why: String, val steps: List<Step>, val wait: String = "")
 data class Modes(val autoContinue: Boolean, val popups: Boolean, val nudge: Boolean, val nudgeMinutes: Int, val nudgeMax: Int, val nudgeText: String)
 data class WakeRun(val running: Boolean, val total: Int, val results: List<Pair<String, String>>)
 data class WakeTarget(val name: String, val profile: String, val checked: Boolean, val note: String)
@@ -111,7 +111,7 @@ fun parseProject(j: JSONObject): Project {
 }
 
 fun parseProjectTask(j: JSONObject) = ProjectTask(j.text("id"), j.text("title"), j.text("about"), j.text("group"),
-    j.text("file"), j.text("why"), j.optJSONArray("steps").arrays().map { Step(it.getBoolean(0), it.getString(1)) })
+    j.text("file"), j.text("why"), j.optJSONArray("steps").arrays().map { Step(it.getBoolean(0), it.getString(1)) }, j.text("wait"))
 
 fun parseModes(j: JSONObject) = Modes(j.optBoolean("continue"), j.optBoolean("popups"), j.optBoolean("nudge"),
     j.optInt("nudge_minutes", 3), j.optInt("nudge_max", 3), j.text("nudge_text"))

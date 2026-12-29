@@ -82,3 +82,20 @@ def test_selected_row_leaves_the_indent_plain():
     base = queue.tree.palette().base().color().name()
     assert rect.left() > 2
     assert {image.pixelColor(x, rect.center().y()).name() for x in range(rect.left() - 1)} == {base}
+
+
+def test_task_opens_and_stays_open():
+    a = app()
+    queue = TaskQueue(lambda _: None)
+    queue.set_tasks([queue_task(1, "high")])
+    queue.resize(360, 300)
+    queue.show()
+    a.processEvents()
+    queue.tree.toggle(queue.tree.topLevelItem(0).child(0))
+    queue.set_tasks([queue_task(1, "high"), queue_task(2, "low")])       # a refresh keeps it open
+    row = queue.tree.topLevelItem(0).child(0)
+    assert row.isExpanded() and row.childCount() == 1
+    assert [t["id"] for t in queue.tree.picked()] == []
+    queue.tree.selectAll()
+    assert len(queue.tree.picked()) == 2
+    queue.tree.viewport().grab()

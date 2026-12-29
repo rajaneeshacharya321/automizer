@@ -6,6 +6,7 @@ import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -203,45 +204,95 @@ private fun TaskQueue() {
     var showDone by remember { mutableStateOf(false) }
     var mineOnly by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<QueueTask?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    val selected = remember { mutableStateListOf<String>() }
     val tasks = AppState.overview?.tasks
-    PageList {
-        item {
-            Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("New task") }
+    val todo = tasks.orEmpty().filter { it.status != "done" }
+    val done = tasks.orEmpty().filter { it.status == "done" }
+    val shown = (if (showDone) done else todo).filter { !mineOnly || it.createdBy == "You" }
+    val byId = shown.associateBy { it.id }
+    val picked = selected.mapNotNull { byId[it] }
+    fun toggle(id: String) {
+        if (id in selected) selected.remove(id) else selected.add(id)
+    }
+    fun change(said: String, op: String, ids: List<String>, vararg fields: Pair<String, Any>) {
+        AppState.change(said) { Api.post("/api/task", "op" to op, "ids" to ids, *fields) }
+        selected.clear()
+    }
+    BackHandler(enabled = selected.isNotEmpty()) { selected.clear() }
+
+    val levels = if (showDone) listOf("done" to "Recently finished")
+        else listOf("high" to "High priority", "normal" to "Normal", "low" to "Low")
+    val groups = levels.map { (level, title) ->
+        val rows = shown.filter { showDone || it.priority == level }.map { it.id }
+        DragGroup(level, rows, rows, !showDone) { SectionTitle("$title · ${rows.size}") }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        if (picked.isNotEmpty()) SelectionBar(picked.size, { selected.clear() }) {
+            val ids = picked.map { it.id }
+            if (picked.size == 1) TextButton(onClick = { editing = picked.first() }) { Text("Edit") }
+            if (showDone) TextButton(onClick = { change("Reopened", "edit", ids, "status" to "open") }) { Text("Reopen") }
+            else {
+                MenuButton("Priority", listOf("high" to "High", "normal" to "Normal", "low" to "Low")) {
+                    change("Priority saved", "edit", ids, "priority" to it)
+                }
+                MenuButton("Status", listOf("open" to "Open", "blocked" to "Stuck", "done" to "Finished")) {
+                    change("Status saved", "edit", ids, "status" to it)
+                }
+            }
+            TextButton(onClick = { deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
-        if (tasks == null) item { Loading() }
-        else {
-            val todo = tasks.filter { it.status != "done" }
-            val done = tasks.filter { it.status == "done" }
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!showDone, { showDone = false }, label = { Text("To do ${todo.size}") })
-                    FilterChip(showDone, { showDone = true }, label = { Text("Finished ${done.size}") })
-                    FilterChip(mineOnly, { mineOnly = !mineOnly }, label = { Text("Added by me") })
+        DragList(
+            groups, label = { byId[it]?.title.orEmpty() }, canDrag = !showDone, onHold = ::toggle,
+            onDrop = { drop -> change("Moved", "place", listOf(drop.key), "priority" to drop.group, "before" to drop.before) },
+            top = {
+                item {
+                    Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("New task") }
                 }
-            }
-            val shown = (if (showDone) done else todo).filter { !mineOnly || it.createdBy == "You" }
-            if (shown.isEmpty()) item { Muted("No tasks here.") }
-            val levels = if (showDone) listOf("" to "Recently finished")
-                else listOf("high" to "High priority", "normal" to "Normal", "low" to "Low")
-            levels.forEach { (level, title) ->
-                val rows = shown.filter { showDone || it.priority == level }
-                if (rows.isNotEmpty()) {
-                    item { SectionTitle("$title · ${rows.size}") }
-                    items(rows) { t -> QueueCard(t, open == t.id) { open = if (open == t.id) null else t.id } }
+                if (tasks == null) item { Loading() }
+                else {
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!showDone, { showDone = false; selected.clear() }, label = { Text("To do ${todo.size}") })
+                            FilterChip(showDone, { showDone = true; selected.clear() }, label = { Text("Finished ${done.size}") })
+                            FilterChip(mineOnly, { mineOnly = !mineOnly; selected.clear() }, label = { Text("Added by me") })
+                        }
+                    }
+                    item {
+                        Muted(if (showDone) "Hold a task to select it."
+                            else "Hold a task to select it. Hold and move to drag it up, down or into another priority.")
+                    }
+                    if (shown.isEmpty()) item { Muted("No tasks here.") }
                 }
-            }
+            },
+        ) { id ->
+            val t = byId[id] ?: return@DragList
+            QueueCard(t, open == id, id in selected,
+                toggle = { if (selected.isNotEmpty()) toggle(id) else open = if (open == id) null else id },
+                edit = { editing = t }, delete = { selected.clear(); selected.add(id); deleting = true })
         }
     }
     if (adding) NewQueueTask { adding = false }
+    editing?.let { t ->
+        EditDialog("Title", t.title, "Details", t.details, { editing = null }) { title, details ->
+            change("Saved", "edit", listOf(t.id), "title" to title, "details" to details)
+        }
+    }
+    if (deleting && picked.isNotEmpty()) ConfirmDelete(
+        (if (picked.size == 1) "“${picked.first().title}” is removed from the queue." else "${picked.size} tasks are removed from the queue.") +
+            " A copy is kept on the PC.", { deleting = false }) { change("Deleted", "delete", picked.map { it.id }) }
 }
 
 @Composable
-private fun QueueCard(t: QueueTask, expanded: Boolean, toggle: () -> Unit) = StripeCard(priorityColor(t), onClick = toggle) {
+private fun QueueCard(
+    t: QueueTask, expanded: Boolean, selected: Boolean, toggle: () -> Unit, edit: () -> Unit, delete: () -> Unit,
+) = StripeCard(priorityColor(t), onClick = toggle, selected = selected) {
     fun rank(field: String, value: String) = AppState.change("Ranking saved") {
         Api.post("/api/task", "id" to t.id, field to value)
     }
-    Text(t.title, fontWeight = FontWeight.Medium,
-        maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+    ExpandTitle(t.title, expanded)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Pill(statusWord(t.status).replaceFirstChar { it.uppercase() },
             when (t.status) { "done" -> Green; "in_progress" -> Blue; "blocked" -> Red; else -> Grey })
@@ -252,17 +303,16 @@ private fun QueueCard(t: QueueTask, expanded: Boolean, toggle: () -> Unit) = Str
         .filter { it.isNotBlank() }.joinToString(" \u00b7 "))
     if (!expanded) return@StripeCard
     if (t.details.isNotBlank()) Text(t.details, style = MaterialTheme.typography.bodySmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = edit) { Text("Edit") }
+        TextButton(onClick = delete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+    }
     if (t.status == "done") return@StripeCard
     HorizontalDivider()
     Muted("Priority")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("high" to "High", "normal" to "Normal", "low" to "Low").forEach { (level, word) ->
             FilterChip(t.priority == level, { rank("priority", level) }, label = { Text(word) })
-        }
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("top" to "Do first", "up" to "Move up", "down" to "Move down").forEach { (move, word) ->
-            OutlinedButton(onClick = { rank("move", move) }) { Text(word) }
         }
     }
 }

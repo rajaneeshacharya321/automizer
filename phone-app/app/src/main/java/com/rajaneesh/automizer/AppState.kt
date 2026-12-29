@@ -35,6 +35,9 @@ object Store {
     var oldCodeChecked: Boolean
         get() = prefs.getBoolean("oldCodeChecked", false)
         set(value) = prefs.edit().putBoolean("oldCodeChecked", value).apply()
+    var barProgress: Boolean
+        get() = prefs.getBoolean("barProgress", false)
+        set(value) = prefs.edit().putBoolean("barProgress", value).apply()
 }
 
 enum class Section(val label: String) { Home("Home"), Projects("Projects"), Agents("Agents"), Screen("Screen"), Settings("Settings") }
@@ -57,12 +60,14 @@ object AppState {
     var agentTab by mutableStateOf(0)
     var channel by mutableStateOf("general")
     var draft by mutableStateOf("")
+    var barProgress by mutableStateOf(false)
     val pages = mutableStateListOf<Page>()
     private var started = false
 
     fun start(context: Context) {
         if (started) return
         started = true
+        barProgress = Store.barProgress
         paired = Store.code.isNotEmpty() && Store.host.isNotEmpty()
         if (!paired && Store.host.isNotEmpty() && !Store.oldCodeChecked) {
             checkingOldPairing = true

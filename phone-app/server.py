@@ -297,10 +297,19 @@ def post(path: str, c: dict):
     elif path == "/api/project/step":
         need_projects().set_step(c["project"], c["file"], int(c["index"]), c["label"], bool(c["done"]))
     elif path == "/api/project/status":
-        need_projects().set_status(c["project"], c["file"], c.get("id", ""), c["group"])
+        need_projects().set_status(c["project"], c["file"], c.get("id", ""), c["group"], c.get("wait", ""))
     elif path == "/api/project/task":
         return {"added": need_projects().add_task(c["project"], c["title"])}
+    elif path == "/api/project/edit":
+        need_projects().edit(c["project"], c)
     elif path == "/api/task":
+        if c.get("op"):                          # edit, delete or drag one or more tasks
+            try:
+                hub({"type": "chat_task_edit", **{k: c[k] for k in ("op", "ids", "title", "details", "priority",
+                                                                    "status", "before") if k in c}}, "chat_update")
+            except TimeoutError:
+                raise ValueError("Restart Automizer on the PC to use this.") from None
+            return {}
         if c.get("id"):                          # re-rank an existing task
             hub({"type": "chat_rank_task", "id": c["id"], "priority": c.get("priority", ""),
                  "move": c.get("move", "")}, "chat_update")
