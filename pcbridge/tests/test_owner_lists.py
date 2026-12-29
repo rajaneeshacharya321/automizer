@@ -67,3 +67,18 @@ def test_selection_bar():
     queue.tree.topLevelItem(0).setExpanded(False)       # folded tasks are not selected
     bar.all.click()
     assert [t["id"] for t in queue.tree.picked()] == ["t1"]
+
+def test_selected_row_leaves_the_indent_plain():
+    a = app()
+    queue = TaskQueue(lambda _: None)
+    queue.set_tasks([queue_task(1, "high")])
+    queue.resize(360, 300)
+    row = queue.tree.topLevelItem(0).child(0)
+    row.setSelected(True)
+    queue.show()
+    a.processEvents()
+    rect = queue.tree.visualItemRect(row)
+    image = queue.tree.viewport().grab().toImage()
+    base = queue.tree.palette().base().color().name()
+    assert rect.left() > 2
+    assert {image.pixelColor(x, rect.center().y()).name() for x in range(rect.left() - 1)} == {base}

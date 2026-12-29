@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QTreeWidget,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QStyleFactory, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 ITEM = Qt.UserRole          # a task row's dict
@@ -165,7 +165,18 @@ class SelectionBar(QWidget):
 
 
 class _QueueTree(DragDrop, QTreeWidget):
-    pass
+    def __init__(self):
+        super().__init__()
+        self.fusion = QStyleFactory.create("Fusion")    # no Windows 11 mark beside a selected row
+        self.setStyle(self.fusion)
+        self.setStyleSheet("QTreeWidget{show-decoration-selected:0}")
+
+    def drawRow(self, painter, option, index):
+        option.showDecorationSelected = False
+        super().drawRow(painter, option, index)
+
+    def drawBranches(self, painter, rect, index):
+        painter.fillRect(rect, self.palette().base())    # the indent stays, never highlighted
 
 
 class TaskQueue(QWidget):
