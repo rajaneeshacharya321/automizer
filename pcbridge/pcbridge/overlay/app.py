@@ -25,11 +25,11 @@ from pathlib import Path
 import websockets
 from PySide6.QtCore import QDir, QLockFile, QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
-                           QPainter, QPainterPath, QPen, QPixmap)
+                           QPainter, QPainterPath, QPalette, QPen, QPixmap)
 from PySide6.QtWidgets import (QTabWidget, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
                                 QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                 QFrame, QPushButton, QScrollArea, QSplitter, QSystemTrayIcon, QTextBrowser, QVBoxLayout, QWidget,
-                                QTabWidget, QTabBar, QSlider, QColorDialog, QGroupBox, QGridLayout)
+                                QTabWidget, QTabBar, QSlider, QColorDialog, QGroupBox, QGridLayout, QStyle, QStyleOptionButton)
 
 from .. import admin, config
 from .owner_lists import TaskQueue, TextDialog
@@ -126,44 +126,40 @@ PRESET_DESCRIPTIONS = {
     "Paper Focus": "Minimal rails · restrained labels · subtle ripple",
 }
 
-from .theme import SHARED_QSS
+from .theme import BLUE, BLUE_DARK, BORDER, HOVER, INK, LINE, MUTED, PAGE, PICKED, SHARED_QSS, WHITE
 
-CHAT_QSS = """
-QDialog { background: #ffffff; color: #111a2b; font-family: "Segoe UI"; font-size: 13px; }
-QLabel { color: #5b6780; font-size: 12px; }
-QLabel#count { color: #111a2b; font-size: 15px; font-weight: 700; }
-QWidget#side { background: #ffffff; border-left: 2px solid #c3cad6; }
-QListWidget { background: transparent; border: none; color: #111a2b; outline: 0; }
-QListWidget::item { padding: 7px; border-radius: 8px; }
-QListWidget::item:hover { background: #e7ecf5; }
-QListWidget::item:selected { background: #dbe6ff; color: #111a2b; }
-QListWidget#agents::item { padding: 0; }
-QTextBrowser { background: #e4e9f2; border: none; border-top: 2px solid #c3cad6; color: #111a2b; font-size: 14px; padding: 16px 24px; }
-QComboBox { background: transparent; border: none; color: #111a2b; font-size: 22px; font-weight: 700; padding: 4px; }
-QComboBox::drop-down { border: none; width: 22px; }
-QComboBox QAbstractItemView { background: #ffffff; color: #111a2b; font-size: 14px; selection-background-color: #dbe6ff; selection-color: #111a2b; }
-QLineEdit { background: #f3f5f9; border: 1px solid #dbe2ec; border-radius: 8px; padding: 9px 12px; color: #111a2b; font-size: 14px; }
-QLineEdit:focus { border: 1px solid #2457d6; }
-QPushButton { background: transparent; border: none; border-radius: 8px; padding: 8px 12px; color: #2457d6; font-weight: 600; }
-QPushButton:hover { background: #e7eefc; }
-QPushButton#send { background: #2457d6; color: #ffffff; }
-QPushButton#send:hover { background: #1d47b3; }
-QPushButton::menu-indicator { image: none; width: 0; }
-QTabWidget::pane { border: none; }
-QTabBar::tab { background: transparent; color: #5b6780; padding: 9px 16px; border-bottom: 2px solid transparent; font-weight: 600; }
-QTabBar::tab:selected { color: #111a2b; border-bottom: 2px solid #2457d6; }
-QTabBar#providerTabs { background: #f3f5f9; border-bottom: 1px solid #dbe2ec; qproperty-drawBase: 0; }
-QTabBar#providerTabs::tab { background: transparent; color: #5b6780; padding: 9px 10px; min-width: 64px; border: none; border-bottom: 2px solid transparent; }
-QTabBar#providerTabs::tab:selected { background: #ffffff; color: #173f9c; border-bottom: 2px solid #2457d6; }
-QTabBar#providerTabs::tab:hover:!selected { background: #e7eefc; color: #2457d6; }
-QMenu { background: #ffffff; color: #111a2b; border: 1px solid #dbe2ec; padding: 6px; }
-QMenu::item { padding: 8px 20px; border-radius: 6px; }
-QMenu::item:selected { background: #dbe6ff; }
-QCheckBox { color: #111a2b; }
-QSplitter::handle { background: #e3e8f0; width: 1px; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
-QScrollBar::handle:vertical { background: #c3cad6; border-radius: 3px; min-height: 30px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+# Colours come from theme.py. SHARED_QSS is added last, so it wins for the controls it names.
+CHAT_QSS = f"""
+QDialog {{ background: {WHITE}; color: {INK}; font-family: "Segoe UI"; font-size: 13px; }}
+QLabel {{ color: {MUTED}; font-size: 12px; }}
+QLabel#count {{ color: {INK}; font-size: 15px; font-weight: 700; }}
+QWidget#side {{ background: {WHITE}; border-left: 1px solid {LINE}; }}
+QWidget#chatHead, QWidget#composer {{ background: {WHITE}; }}
+QListWidget {{ background: {WHITE}; border: none; color: {INK}; outline: 0; }}
+QListWidget::item {{ padding: 7px; border-bottom: 1px solid {LINE}; }}
+QListWidget#agents::item {{ padding: 0; border: none; }}
+QListWidget#picker {{ border: 1px solid {BORDER}; border-radius: 8px; padding: 4px; }}
+QTextBrowser {{ border: none; border-top: 1px solid {LINE}; border-bottom: 1px solid {LINE}; color: {INK}; font-size: 14px; padding: 16px 24px; }}
+QPlainTextEdit {{ font-size: 13px; }}
+QComboBox {{ background: {WHITE}; border: 1px solid {BORDER}; border-radius: 8px; color: {INK}; padding: 6px 10px; }}
+QComboBox:hover, QComboBox:focus {{ border: 1px solid {BLUE}; }}
+QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox#channelTitle {{ background: transparent; border: 1px solid transparent; font-size: 22px; font-weight: 700; padding: 4px; }}
+QComboBox#channelTitle:hover, QComboBox#channelTitle:focus {{ border: 1px solid {BORDER}; }}
+QComboBox QAbstractItemView {{ background: {WHITE}; color: {INK}; font-size: 14px; selection-background-color: {PICKED}; selection-color: {INK}; }}
+QLineEdit {{ font-size: 14px; }}
+QPushButton::menu-indicator {{ image: none; width: 0; }}
+QPushButton#primary:disabled {{ background:{PAGE}; border-color:{BORDER}; color:{MUTED}; }}
+QInputDialog QPushButton:default, QMessageBox QPushButton:default {{ background: {BLUE}; border-color: {BLUE}; color: {WHITE}; }}
+QInputDialog QPushButton:default:hover, QMessageBox QPushButton:default:hover {{ background: {BLUE_DARK}; }}
+QTabWidget::pane {{ border: none; }}
+QTabBar {{ qproperty-drawBase: 0; }}
+QTabBar::tab {{ background: transparent; color: {MUTED}; padding: 9px 16px; border: none; border-bottom: 2px solid transparent; font-weight: 600; }}
+QTabBar::tab:selected {{ color: {INK}; border-bottom: 2px solid {BLUE}; }}
+QTabBar::tab:hover:!selected {{ background: {HOVER}; color: {BLUE}; }}
+QTabBar#providerTabs::tab {{ padding: 9px 10px; min-width: 64px; }}
+QCheckBox {{ color: {INK}; }}
+QSplitter::handle {{ background: {LINE}; width: 1px; }}
 """ + SHARED_QSS
 
 class Settings:
@@ -921,6 +917,15 @@ from PySide6.QtWidgets import QCompleter  # noqa: E402
 from .roster_view import ROW_ROLE, STATES, AgentRowDelegate, account_sort_key, provider_for, row_for  # noqa: E402
 
 
+class ChatAgentDelegate(AgentRowDelegate):
+    """The shared agent row plus the 1px line between rows."""
+
+    def paint(self, p, option, index):
+        super().paint(p, option, index)
+        r = option.rect
+        p.fillRect(r.left() + 8, r.bottom(), r.width() - 16, 1, QColor(LINE))
+
+
 class MentionCompleter(QCompleter):
     """Completes only the @word at the end of a QLineEdit and leaves the rest of the message alone."""
 
@@ -944,16 +949,18 @@ class LogViewer(QDialog):
         super().__init__()
         self.path = path
         self.setWindowTitle("pcbridge: action log")
+        self.setStyleSheet(CHAT_QSS)
         self.resize(900, 460)
         self.view = QPlainTextEdit()
         self.view.setReadOnly(True)
         self.view.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.view.setFont(QFont("Consolas", 10))
         btn = QPushButton("Refresh")
+        btn.setObjectName("primary")
         btn.clicked.connect(self.reload)
         lay = QVBoxLayout(self)
         lay.addWidget(self.view)
-        lay.addWidget(btn)
+        lay.addWidget(btn, 0, Qt.AlignRight)
 
     def reload(self):
         rows = admin.read_audit(self.path, 300)
@@ -970,7 +977,9 @@ class PresetPreviewCard(QFrame):
         self.setCursor(Qt.PointingHandCursor)
         self.setMinimumSize(190, 142)
         self.setToolTip(PRESET_DESCRIPTIONS.get(name, "Apply this complete overlay look"))
-        self.setStyleSheet("QFrame#presetCard { background:#171e2a; border:1px solid #303b50; border-radius:12px; } QFrame#presetCard:hover { background:#202b3c; border:1px solid #7185b8; }")
+        self.setStyleSheet(f"QFrame#presetCard {{ background:{WHITE}; border:1px solid {LINE}; border-radius:10px; }} "
+                           f"QFrame#presetCard:hover {{ background:{HOVER}; border:1px solid {BLUE}; }} "
+                           f"QFrame#presetCard[picked=\"true\"] {{ background:{PICKED}; border:1px solid {BLUE}; }}")
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -986,13 +995,10 @@ class PresetPreviewCard(QFrame):
         c = QColor(*rgb)
         # Miniature desktop stage
         stage = QRectF(r.left(), r.top(), r.width(), 88)
-        p.setPen(QPen(QColor(55, 67, 88), 1))
-        p.setBrush(QColor(9, 14, 23))
+        p.setPen(Qt.NoPen)                      # the stage stays dark so white and pale glows can be seen
+        p.setBrush(QColor(INK))
         p.drawRoundedRect(stage, 8, 8)
         inner = stage.adjusted(5, 5, -5, -5)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(22, 31, 45))
-        p.drawRoundedRect(inner, 5, 5)
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(c.red(), c.green(), c.blue(), 170), 2.2))
         pattern = self.look.get("glow_pattern", "frame")
@@ -1043,12 +1049,39 @@ class PresetPreviewCard(QFrame):
         p.setBrush(QColor(c.red(), c.green(), c.blue(), 38))
         toast = QRectF(inner.left()+inner.width()*0.57, inner.bottom()-18, inner.width()*0.34, 10)
         p.drawRoundedRect(toast, 3, 3)
-        p.setPen(QColor(235, 240, 250))
+        p.setPen(QColor(INK))
         p.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
         p.drawText(QRectF(r.left()+2, stage.bottom()+6, r.width()-4, 17), Qt.AlignLeft | Qt.AlignVCenter, self.name)
-        p.setPen(QColor(139, 153, 177))
+        p.setPen(QColor(MUTED))
         p.setFont(QFont("Segoe UI", 7))
         p.drawText(QRectF(r.left()+2, stage.bottom()+23, r.width()-4, 22), Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, PRESET_DESCRIPTIONS.get(self.name, ""))
+
+
+class TickBox(QCheckBox):
+    """A check box whose box is painted in theme colours. The Windows style draws it dark in dark mode,
+    and a style sheet on the parent overrides both the palette and a per-widget style."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        box = QRectF(self.style().subElementRect(QStyle.SE_CheckBoxIndicator, opt, self))
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(box, QColor(WHITE))                      # hide the native box
+        on = self.isChecked()
+        inner = box.adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(QColor(BLUE if on or self.hasFocus() else MUTED), 1))
+        p.setBrush(QColor(BLUE if on else WHITE))
+        p.drawRoundedRect(inner, 4, 4)
+        if on:
+            w, h = inner.width(), inner.height()
+            tick = QPainterPath(QPointF(inner.left() + w * .22, inner.top() + h * .52))
+            tick.lineTo(inner.left() + w * .43, inner.top() + h * .72)
+            tick.lineTo(inner.left() + w * .78, inner.top() + h * .30)
+            p.setPen(QPen(QColor(WHITE), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(tick)
 
 
 class OverlaySettingsDialog(QDialog):
@@ -1058,34 +1091,34 @@ class OverlaySettingsDialog(QDialog):
         self.app = app
         self.setWindowTitle("Automizer — Overlay settings")
         self.setObjectName("overlayStudio")
+        pal = self.palette()                          # ticks and sliders in our blue, not the Windows accent
+        for role in (QPalette.Accent, QPalette.Highlight):
+            pal.setColor(role, QColor(BLUE))
+        self.setPalette(pal)
         self.setStyleSheet(CHAT_QSS + """
-        QDialog#overlayStudio { background: #10131b; }
-        QDialog#overlayStudio QLabel { color: #9aa5bd; font-size: 11px; letter-spacing: 0; padding-top: 2px; }
-        QDialog#overlayStudio QLabel#studioTitle { color: #f2f5ff; font-size: 21px; font-weight: 700; }
-        QDialog#overlayStudio QLabel#studioSub { color: #8792aa; font-size: 12px; }
-        QDialog#overlayStudio QTabWidget::pane { border: 1px solid #293247; border-radius: 12px; background: #151a25; top: -1px; }
-        QDialog#overlayStudio QTabBar::tab { background: #171d2a; color: #8995ad; padding: 10px 16px; margin-right: 4px; border-top-left-radius: 8px; border-top-right-radius: 8px; }
-        QDialog#overlayStudio QTabBar::tab:selected { background: #29334a; color: #f1f4ff; }
-        QDialog#overlayStudio QComboBox { min-height: 28px; padding: 5px 10px; background: #1c2433; border: 1px solid #303b52; border-radius: 8px; }
-        QDialog#overlayStudio QPushButton { min-height: 28px; }
-        QDialog#overlayStudio QPushButton#testEffects { background: #6269ef; border: 0; color: white; font-weight: 650; padding: 8px 16px; }
-        QDialog#overlayStudio QCheckBox { padding: 5px 8px; background: #1a2231; border: 1px solid #2c374d; border-radius: 8px; }
-        QDialog#overlayStudio QCheckBox::indicator { width: 15px; height: 15px; }
+        QDialog#overlayStudio QScrollArea, QDialog#overlayStudio QScrollArea > QWidget > QWidget { background: transparent; }
+        QDialog#overlayStudio QTabBar::tab { padding: 9px 10px; }
+        QDialog#overlayStudio QComboBox { min-height: 22px; }
+        QDialog#overlayStudio QCheckBox { padding: 5px 2px; }
+        """ + f"""
+        QSlider::groove:horizontal {{ height:4px; border-radius:2px; background:{LINE}; }}
+        QSlider::sub-page:horizontal {{ border-radius:2px; background:{BLUE}; }}
+        QSlider::handle:horizontal {{ width:14px; margin:-6px 0; border-radius:8px; border:1px solid {BLUE}; background:{WHITE}; }}
         """)
         self.resize(720, 760)
         self.setMinimumSize(620, 650)
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 18, 22, 20)
         root.setSpacing(12)
-        heading = QLabel("OVERLAY STUDIO")
-        heading.setObjectName("studioTitle")
+        heading = QLabel("Overlay studio")
+        heading.setObjectName("title")
         subtitle = QLabel("Shape the way Automizer appears on your desktop. Changes preview as you make them.")
-        subtitle.setObjectName("studioSub")
+        subtitle.setObjectName("muted")
         root.addWidget(heading)
         root.addWidget(subtitle)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("THEME PRESET"))
+        top.addWidget(QLabel("Theme preset"))
         self.preset = QComboBox()
         self.preset.addItem("Custom")
         self.preset.addItems(list(PRESETS))
@@ -1097,7 +1130,7 @@ class OverlaySettingsDialog(QDialog):
         top.addWidget(save_btn)
         top.addStretch(1)
         test = QPushButton("Preview on desktop")
-        test.setObjectName("testEffects")
+        test.setObjectName("primary")
         test.clicked.connect(self.app.test_effects)
         top.addWidget(test)
         root.addLayout(top)
@@ -1109,7 +1142,7 @@ class OverlaySettingsDialog(QDialog):
         switches.setSpacing(7)
         self.checks = {}
         for i, (key, label) in enumerate(MENU_ITEMS):
-            cb = QCheckBox(label)
+            cb = TickBox(label)
             cb.toggled.connect(lambda on, k=key: self.toggled(k, on))
             self.checks[key] = cb
             switches.addWidget(cb, i // 4, i % 4)
@@ -1127,7 +1160,7 @@ class OverlaySettingsDialog(QDialog):
         self._add_tab("Screen dim", ["dim_level"])
         self._add_fine_tab()
         saved_row = QHBoxLayout()
-        saved_row.addWidget(QLabel("YOUR SAVED LOOKS"))
+        saved_row.addWidget(QLabel("Your saved looks"))
         self.saved = QComboBox()
         self.saved.setMinimumWidth(190)
         saved_row.addWidget(self.saved)
@@ -1146,7 +1179,7 @@ class OverlaySettingsDialog(QDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
-        intro = QLabel("SIX DISTINCT LOOKS · select a preview to apply the full effect setup.")
+        intro = QLabel("Select a preview to apply the full effect setup.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         scroll = QScrollArea()
@@ -1317,6 +1350,9 @@ class OverlaySettingsDialog(QDialog):
             cb.blockSignals(False)
         match = next((n for n in PRESETS if all(s[k] == v for k, v in self.app.resolve_preset(n).items())), "Custom")
         self.preset.setCurrentIndex(max(0, self.preset.findText(match)))
+        for card in self.findChildren(PresetPreviewCard):
+            card.setProperty("picked", "true" if card.name == match else "false")
+            card.style().unpolish(card); card.style().polish(card)
         for key, (slider, label) in getattr(self, "sliders", {}).items():
             slider.blockSignals(True)
             slider.setValue(self.app.settings[key])
@@ -1357,14 +1393,14 @@ class OverlayPreview(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = self.rect().adjusted(1, 1, -1, -1)
-        p.setPen(QPen(QColor(48, 60, 82), 1))
-        p.setBrush(QColor(9, 14, 23))
-        p.drawRoundedRect(r, 12, 12)
+        p.setPen(QPen(QColor(LINE), 1))
+        p.setBrush(QColor(WHITE))
+        p.drawRoundedRect(r, 10, 10)
         inner = r.adjusted(12, 12, -12, -12)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(22, 31, 45))
-        p.drawRoundedRect(inner, 7, 7)
-        p.setPen(QColor(105, 120, 145))
+        p.setBrush(QColor(INK))
+        p.drawRoundedRect(inner, 8, 8)
+        p.setPen(QColor(BORDER))
         p.setFont(QFont("Segoe UI", 8))
         p.drawText(inner.adjusted(10, 7, -8, -5), Qt.AlignTop | Qt.AlignLeft, "AUTOMIZER  /  LIVE PREVIEW")
         if self.settings["enabled"]:
@@ -1418,10 +1454,10 @@ class OverlayPreview(QWidget):
             if self.settings["toast"]:
                 label = QRectF(inner.center().x()-82, inner.bottom()-39, 164, 24)
                 style = self.settings["toast_style"]
-                bg = QColor(25, 29, 39, 235) if style in ("dark", "hud") else QColor(238, 241, 248, 235) if style == "light" else QColor(color)
-                fg = QColor(242, 245, 255) if style in ("dark", "hud") or style == "accent" and color.lightness() < 145 else QColor(20, 24, 34)
+                bg = QColor(INK) if style in ("dark", "hud") else QColor(PAGE) if style == "light" else QColor(color)
+                fg = QColor(WHITE) if style in ("dark", "hud") or style == "accent" and color.lightness() < 145 else QColor(INK)
                 p.setBrush(bg)
-                p.setPen(QPen(color, 1) if style == "hud" else Qt.NoPen)
+                p.setPen(QPen(color, 1) if style == "hud" else QPen(QColor(MUTED), 1) if style == "dark" else Qt.NoPen)
                 radius = 3 if self.settings["toast_shape"] == "square" else 7 if self.settings["toast_shape"] == "rounded" else 12
                 p.drawRoundedRect(label, radius, radius)
                 p.setPen(fg)
@@ -1474,7 +1510,7 @@ class AgentChatWindow(QDialog):
         self.off_toggle.hide()
         for listing in (self.roster, self.roster_off):
             listing.setObjectName("agents")
-            listing.setItemDelegate(AgentRowDelegate(listing))
+            listing.setItemDelegate(ChatAgentDelegate(listing))
             listing.setMouseTracking(True)
         self.tasks = TaskQueue(lambda message: self.app.client.send(message))
         self.task_btn = QPushButton("Add task")
@@ -1484,7 +1520,7 @@ class AgentChatWindow(QDialog):
         self.chrome_btn = QPushButton("Set Chrome profile for selected…")
         self.chrome_btn.clicked.connect(self.pick_chrome_profile)
         self._chrome_for = ""
-        self.auto_open = QCheckBox("Open a new Chrome window when an AI hits its limit")
+        self.auto_open = TickBox("Open a new Chrome window when an AI hits its limit")
         self.auto_open.setToolTip("Opens a fresh window in a signed-in Chrome profile that no AI uses yet.\nAutomizer never closes any window: your other work and tabs stay as they are.")
         self.auto_open.setChecked(True)
         self.auto_open.toggled.connect(lambda on: self.app.client.send({"type": "chat_set_auto_open", "on": bool(on)}))
@@ -1525,11 +1561,10 @@ class AgentChatWindow(QDialog):
         self.profile_btn = QPushButton("Edit selected profile")
         self.profile_btn.clicked.connect(self.edit_profile)
         left = QWidget(); left.setObjectName("leftpane"); left_lay = QVBoxLayout(left)
-        self.header = QLabel("AGENTS"); self.header.setStyleSheet("font-size:14px;color:#e6e8ee;font-weight:700;letter-spacing:0;")
+        self.header = QLabel("AGENTS")
         self.manage_toggle = QPushButton("Manage")
         self.wake_btn = QPushButton("Wake all agents")
-        self.wake_btn.setObjectName("send")
-        self.header.setStyleSheet(""); self.header.setObjectName("count")
+        self.header.setObjectName("count")
         self.channel_filter = QLineEdit(); self.channel_filter.setPlaceholderText("Filter channels\u2026"); self.channel_filter.setClearButtonEnabled(True)
         self.channel_filter.textChanged.connect(lambda _t: self._last and self.render(self._last))
         self.roster.setToolTip("Double-click an agent to message it")
@@ -1573,19 +1608,22 @@ class AgentChatWindow(QDialog):
         self.search.textChanged.connect(lambda _t: self._last and self.render(self._last))
         self._last = None
         self.channels.setMinimumWidth(260); self.channels.setSizeAdjustPolicy(QComboBox.AdjustToContents)
-        chat = QWidget(); chat_lay = QVBoxLayout(chat); chat_lay.setContentsMargins(0, 8, 0, 12)
-        head = QHBoxLayout(); head.setContentsMargins(20, 0, 16, 0)
+        self.channels.setObjectName("channelTitle")
+        # White header and composer bars around the grey message page. Send is the only filled button on this view.
+        chat = QWidget(); chat_lay = QVBoxLayout(chat); chat_lay.setContentsMargins(0, 0, 0, 0); chat_lay.setSpacing(0)
+        head_bar = QWidget(objectName="chatHead"); head_bar.setAttribute(Qt.WA_StyledBackground)
+        head = QHBoxLayout(head_bar); head.setContentsMargins(20, 10, 16, 10); head.setSpacing(8)
         self.channel_filter.setFixedWidth(160)
         for w in (self.channels, self.channel_btn): head.addWidget(w)
         head.addStretch(); head.addWidget(self.channel_filter); head.addWidget(self.search)
-        chat_lay.addLayout(head); chat_lay.addWidget(self.messages, 1)
-        compose_row = QHBoxLayout(); compose_row.setContentsMargins(20, 0, 16, 0)
+        chat_lay.addWidget(head_bar); chat_lay.addWidget(self.messages, 1)
+        composer = QWidget(objectName="composer"); composer.setAttribute(Qt.WA_StyledBackground)
+        compose_row = QHBoxLayout(composer); compose_row.setContentsMargins(20, 12, 16, 12); compose_row.setSpacing(8)
         compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.send_btn)
-        chat_lay.addLayout(compose_row)
+        chat_lay.addWidget(composer)
         left_lay.setContentsMargins(8, 8, 8, 8)
         self.agent_more = QPushButton("Actions \u25be")
         self.agent_more.setToolTip("Actions for the selected agent")
-        self.agent_more.setStyleSheet("QPushButton{background:#2457d6;color:white;border:none;border-radius:6px;padding:6px 12px;font-weight:600}QPushButton:hover{background:#1d47b3}")
         self.agent_none = QPushButton("Unselect")
         show_menu = lambda pos: manage_menu.exec(pos)
         self.agent_more.clicked.connect(lambda _=False: show_menu(self.agent_more.mapToGlobal(self.agent_more.rect().bottomLeft())))
@@ -1784,12 +1822,12 @@ class AgentChatWindow(QDialog):
                 continue
             sender = html.escape(str(m.get("from", "Agent")))
             body = html.escape(str(m.get("body", ""))).replace("\n", "<br>")
-            body = re.sub(r"(@[A-Za-z0-9_.-]+)", r'<span style="color:#2457d6;font-weight:600;">\1</span>', body)   # @mentions stand out
+            body = re.sub(r"(@[A-Za-z0-9_.-]+)", rf'<span style="color:{BLUE};font-weight:600;">\1</span>', body)   # @mentions stand out
             ts = time.localtime(float(m.get("timestamp", 0)))
             day = time.strftime("%A, %d %B %Y", ts)
             if day != last_day:
                 last_day = day
-                lines.append(f'<p align="center" style="color:#9aa2bb;font-size:13px;margin:14px 0;">— {day} —</p>')
+                lines.append(f'<p align="center" style="color:{MUTED};font-size:12px;margin:14px 0;">{day}</p>')
             stamp = time.strftime("%H:%M", ts)
             owner = m.get("from_id") == "owner"
             targets = max(1, len(m.get("to_ids", [])))
@@ -1797,19 +1835,15 @@ class AgentChatWindow(QDialog):
             receipt = ""
             if owner:
                 tick = "✓✓" if seen >= targets else "✓"
-                receipt = f'<br><span style="color:#9aa2bb;font-size:12px;">{tick} Delivered {delivered}/{targets} · Seen {seen}/{targets}</span>'
-            hue = sum(ord(c) for c in str(m.get("from", ""))) * 47 % 360
-            name_col = "#b3b9ff" if owner else QColor.fromHsl(hue, 200, 190).name()
-            chip_bg = "#5b61e6" if owner else QColor.fromHsl(hue, 150, 90).name()
+                receipt = f'<br><span style="color:{MUTED};font-size:12px;">{tick} Delivered {delivered}/{targets} · Seen {seen}/{targets}</span>'
             who = str(m.get("from", "Agent"))
             body = re.sub(r"^" + re.escape(html.escape(who)) + r"(\s*\([^)<]*\))?:\s*", "", body)
-            name_col = "#2457d6" if owner else QColor.fromHsl(hue, 170, 85).name()
-            card = "#dbe6ff" if owner else "#ffffff"
-            lines.append(f'<table width="100%" cellspacing="0" cellpadding="0"><tr><td width="6" bgcolor="{name_col}"></td>'
-                         f'<td bgcolor="{card}"><table cellpadding="12"><tr><td>'
+            name_col = BLUE if owner else INK
+            card = PICKED if owner else WHITE
+            lines.append(f'<table width="100%" cellspacing="0" cellpadding="12"><tr><td bgcolor="{card}">'
                          f'<span style="color:{name_col};font-weight:700;font-size:15px;">{sender}</span>'
-                         f'<span style="color:#6b7690;font-size:12px;">&nbsp;&nbsp;{stamp}</span><br>'
-                         f'<span style="line-height:140%;">{body}</span>{receipt}</td></tr></table></td></tr></table>'
+                         f'<span style="color:{MUTED};font-size:12px;">&nbsp;&nbsp;{stamp}</span><br>'
+                         f'<span style="line-height:140%;">{body}</span>{receipt}</td></tr></table>'
                          '<p style="margin:0;font-size:10px;">&nbsp;</p>')
             attachment = m.get("attachment")
             if attachment:
@@ -1817,7 +1851,7 @@ class AgentChatWindow(QDialog):
                 if path.is_file():
                     lines.append(f'<p><img src="{path.as_uri()}" width="260"></p>')
         if not lines:
-            lines.append('<p align="center" style="color:#93a0ba;margin-top:120px;">' + ("No messages match your search." if term else "No messages here yet. Type below to start.") + "</p>")
+            lines.append(f'<p align="center" style="color:{MUTED};margin-top:120px;">' + ("No messages match your search." if term else "No messages here yet. Type below to start.") + "</p>")
         page = "".join(lines)
         shown = getattr(self, "_shown", None)
         if shown != (self.channel, page):    # redrawing an unchanged page would move the reader
@@ -1896,6 +1930,7 @@ class AgentChatWindow(QDialog):
         lay.addWidget(prompt_box, 1)
         lay.addWidget(QLabel("Agents to wake (a new Chrome window opens in each one's profile; nothing is closed):"))
         lst = QListWidget()
+        lst.setObjectName("picker")
         for t in targets:
             label = f"{t['username']}  ·  {t['provider']}  ·  {t['profile_name']}" + (f"   ({t['note']})" if t["note"] else "")
             row = QListWidgetItem(label)
@@ -1915,6 +1950,7 @@ class AgentChatWindow(QDialog):
             buttons.button(QDialogButtonBox.Ok).setEnabled(bool(n and prompt_box.toPlainText().strip()))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Give task" if pick_none else "Wake selected")
+        buttons.button(QDialogButtonBox.Ok).setObjectName("primary")
         buttons.accepted.connect(dlg.accept); buttons.rejected.connect(dlg.reject)
         lay.addWidget(buttons)
         # A click on an agent's name ticks it too, not only a click on the small box.
@@ -1946,7 +1982,7 @@ class AgentChatWindow(QDialog):
         status.setWindowFlag(Qt.WindowStaysOnTopHint, True)
         slay = QVBoxLayout(status)
         label = QLabel(f"Waking {len(chosen)} agent(s)… keep hands off the keyboard and mouse."); slay.addWidget(label)
-        stop_btn = QPushButton("Stop"); slay.addWidget(stop_btn)
+        stop_btn = QPushButton("Stop"); stop_btn.setObjectName("primary"); slay.addWidget(stop_btn, 0, Qt.AlignRight)
         stop_btn.clicked.connect(lambda: (state.__setitem__("stop", True), stop_btn.setEnabled(False)))
         status.show()
 
@@ -1981,6 +2017,7 @@ class AgentChatWindow(QDialog):
         lay = QVBoxLayout(dlg)
         lay.addWidget(QLabel("When an AI hits its limit, Automizer opens a fresh window in an unused profile.\nTick the profiles it must never use. It never closes any window."))
         lst = QListWidget()
+        lst.setObjectName("picker")
         for p in profiles:
             row = QListWidgetItem(profile_label(p))
             row.setData(Qt.UserRole, p.get("dir"))
@@ -1989,6 +2026,7 @@ class AgentChatWindow(QDialog):
             lst.addItem(row)
         lay.addWidget(lst, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setObjectName("primary")
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
         lay.addWidget(buttons)
