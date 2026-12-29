@@ -2207,6 +2207,7 @@ class App(QObject):
         self.target_menu.aboutToShow.connect(self.fill_target_menu)
         self.fill_target_menu()
         menu.addAction("Open chat window...").triggered.connect(self.show_chat)
+        menu.addAction("Agent Watch recent window...").triggered.connect(self.edit_watch_archive_window)
         menu.addAction("Action log...").triggered.connect(self.show_log)
         menu.addSeparator()
         self.checks: dict[str, QAction] = {}
@@ -2511,6 +2512,31 @@ class App(QObject):
     def show_chat(self):
         self.show_main()
         self.main_win.nav.setCurrentRow(self.main_win.CHAT)
+
+    def edit_watch_archive_window(self):
+        from .. import watch
+        current = watch.archive_settings(self.cfg.data_dir)["default_recent_window"]
+        self.show_main()
+        value, ok = QInputDialog.getInt(
+            self.main_win,
+            "Agent Watch recent window",
+            "Default number of recent chats shown per profile/provider (older chats are kept in the archive):",
+            current,
+            watch.MIN_RECENT_WINDOW,
+            watch.MAX_RECENT_WINDOW,
+            10,
+        )
+        if not ok:
+            return
+        settings = watch.set_archive_window(self.cfg.data_dir, value)
+        QMessageBox.information(
+            self.main_win,
+            "Agent Watch recent window",
+            f"Default recent window set to {settings['default_recent_window']} chats per profile/provider.\\n\\n"
+            "This changes the default recent-history page size only. All older conversations remain in "
+            "watch_archive.sqlite3 and stay searchable/fetchable; reducing this number never deletes them. "
+            "Agents can set a different value for their own profile with agent_chat_archive_settings.",
+        )
 
     def test_effects(self):
         g = self.canvas.geometry()

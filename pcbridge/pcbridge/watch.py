@@ -11,9 +11,11 @@ import hmac
 import json
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import time
+from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -28,7 +30,11 @@ SITES = {"https://claude.ai/": "claude", "https://chatgpt.com/": "chatgpt"}   # 
 STALE_S = 90
 KEEP_S = 24 * 3600
 SETTLE_S = 20       # a chat watched this long without a notice: one that appears now is new, not left over
-MAX_HISTORY_PER_PROFILE = 100
+MAX_SIDEBAR_LINKS_PER_REPORT = 100
+MAX_HISTORY_PAGE_SIZE = 500
+DEFAULT_RECENT_WINDOW = 100
+MIN_RECENT_WINDOW = 10
+MAX_RECENT_WINDOW = MAX_HISTORY_PAGE_SIZE
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 RESET = re.compile(r"(?:until|at|after|resets?|returns?)[\s,]+(?:on\s+)?(?:(today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*),?\s+(?:at\s+)?|at\s+)?"
                    r"(?:(\d{1,2})(?::(\d\d))?\s*([ap])\.?m|([01]?\d|2[0-3]):([0-5]\d))", re.I)
@@ -115,20 +121,184 @@ def _shape(text: str) -> str:
     return re.sub(r"\d+", "#", text)
 
 
+def _archive_profile_key(agent: dict) -> str:
+    site = provider_key(agent.get("provider") or "")
+    email = str(agent.get("chrome_email") or "").casefold()
+    return f"{email} {site}" if site and email else ""
+
+
+def _load_archive_settings(data_dir) -> dict:
+    path = Path(data_dir) / "watch_archive_settings.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(value, dict):
+            return value
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def archive_settings(data_dir, agent: dict | None = None) -> dict:
+    saved = _load_archive_settings(data_dir)
+    default = max(MIN_RECENT_WINDOW, min(int(saved.get("default_recent_window", DEFAULT_RECENT_WINDOW)), MAX_RECENT_WINDOW))
+    key = _archive_profile_key(agent or {})
+    overrides = saved.get("profile_recent_windows") if isinstance(saved.get("profile_recent_windows"), dict) else {}
+    override = overrides.get(key) if key else None
+    if override is not None:
+        try:
+            override = max(MIN_RECENT_WINDOW, min(int(override), MAX_RECENT_WINDOW))
+        except (TypeError, ValueError):
+            override = None
+    return {
+        "default_recent_window": default,
+        "profile_override": override,
+        "effective_recent_window": override if override is not None else default,
+        "min_recent_window": MIN_RECENT_WINDOW,
+        "max_recent_window": MAX_RECENT_WINDOW,
+        "archive_unbounded": True,
+    }
+
+
+def set_archive_window(data_dir, recent_window: int, agent: dict | None = None) -> dict:
+    try:
+        value = int(recent_window)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Recent-window size must be a whole number.") from exc
+    if not MIN_RECENT_WINDOW <= value <= MAX_RECENT_WINDOW:
+        raise ValueError(f"Choose a recent-window size from {MIN_RECENT_WINDOW} to {MAX_RECENT_WINDOW}.")
+    path = Path(data_dir) / "watch_archive_settings.json"
+    saved = _load_archive_settings(data_dir)
+    saved.setdefault("default_recent_window", DEFAULT_RECENT_WINDOW)
+    saved.setdefault("profile_recent_windows", {})
+    if agent is None:
+        saved["default_recent_window"] = value
+    else:
+        key = _archive_profile_key(agent)
+        if not key:
+            raise ValueError("This agent has no bound Chrome profile/provider, so its archive window cannot be set.")
+        saved["profile_recent_windows"][key] = value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+    return archive_settings(data_dir, agent)
+
+
+def _recent_window_for_key(data_dir, profile_key: str) -> int:
+    saved = _load_archive_settings(data_dir)
+    default = saved.get("default_recent_window", DEFAULT_RECENT_WINDOW)
+    overrides = saved.get("profile_recent_windows") if isinstance(saved.get("profile_recent_windows"), dict) else {}
+    try:
+        value = int(overrides.get(profile_key, default))
+    except (TypeError, ValueError):
+        value = DEFAULT_RECENT_WINDOW
+    return max(MIN_RECENT_WINDOW, min(value, MAX_RECENT_WINDOW))
+
+
 class Store:
     def __init__(self, path: Path):
         self.path = path
-        self.history_path = path.with_name("watch_history.json")
-        try:
-            saved = json.loads(self.history_path.read_text(encoding="utf-8"))
-            self.history = saved if isinstance(saved, dict) else {}
-        except (OSError, ValueError, AttributeError):
-            self.history = {}
+        self.history_path = path.with_name("watch_history.json")  # one-time legacy JSON import
+        self.archive_db_path = path.with_name("watch_archive.sqlite3")  # authoritative, unbounded local archive
+        self._ensure_archive()
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
             self.chats = {k: c for k, c in loaded.items() if isinstance(c, dict) and "url" in c}
         except (OSError, ValueError, AttributeError):
             self.chats = {}
+
+    def _connect_archive(self):
+        self.archive_db_path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.archive_db_path, timeout=10)
+        db.execute("PRAGMA busy_timeout=10000")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS chat_archive ("
+            "profile_key TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', "
+            "started_at REAL NOT NULL DEFAULT 0, seen REAL NOT NULL DEFAULT 0, "
+            "context TEXT NOT NULL DEFAULT '', sidebar_rank INTEGER, "
+            "PRIMARY KEY(profile_key, url))"
+        )
+        db.execute("CREATE INDEX IF NOT EXISTS idx_chat_archive_started ON chat_archive(profile_key, started_at DESC)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_chat_archive_sidebar ON chat_archive(profile_key, sidebar_rank, started_at DESC)")
+        db.execute("CREATE TABLE IF NOT EXISTS archive_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        return db
+
+    @staticmethod
+    def _normalise_history_item(item: dict) -> dict | None:
+        if not isinstance(item, dict) or not item.get("url"):
+            return None
+        result = {
+            "url": str(item.get("url", ""))[:300],
+            "title": str(item.get("title", ""))[:180],
+            "started_at": float(item.get("started_at") or 0),
+            "seen": float(item.get("seen") or 0),
+            "context": str(item.get("context") or "")[-100000:],
+        }
+        if item.get("sidebar_rank") is not None:
+            try:
+                result["sidebar_rank"] = int(item["sidebar_rank"])
+            except (TypeError, ValueError):
+                pass
+        return result
+
+    def _ensure_archive(self) -> None:
+        # Merge the former JSON-only archive whenever that file changes. The old
+        # bridge may still be running during an upgrade and can append newer reports;
+        # a later startup imports those by timestamp without ever pruning SQLite rows.
+        try:
+            legacy_mtime = str(self.history_path.stat().st_mtime_ns)
+        except OSError:
+            legacy_mtime = "missing"
+        with closing(self._connect_archive()) as db:
+            with db:
+                migrated = db.execute(
+                    "SELECT value FROM archive_meta WHERE key='legacy_json_mtime'"
+                ).fetchone()
+                if migrated and migrated[0] == legacy_mtime:
+                    return
+                try:
+                    legacy = json.loads(self.history_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    legacy = {}
+                if isinstance(legacy, dict):
+                    for profile_key, items in legacy.items():
+                        if not isinstance(items, list):
+                            continue
+                        for raw in items:
+                            item = self._normalise_history_item(raw)
+                            if not item:
+                                continue
+                            db.execute(
+                                "INSERT INTO chat_archive(profile_key, url, title, started_at, seen, context, sidebar_rank) "
+                                "VALUES(?, ?, ?, ?, ?, ?, ?) "
+                                "ON CONFLICT(profile_key, url) DO UPDATE SET "
+                                "title=excluded.title, started_at=excluded.started_at, seen=excluded.seen, "
+                                "context=excluded.context, sidebar_rank=excluded.sidebar_rank "
+                                "WHERE excluded.seen > chat_archive.seen",
+                                (profile_key, item["url"], item["title"], item["started_at"],
+                                 item["seen"], item["context"], item.get("sidebar_rank")),
+                            )
+                db.execute(
+                    "INSERT OR REPLACE INTO archive_meta(key, value) VALUES('legacy_json_mtime', ?)",
+                    (legacy_mtime,),
+                )
+
+    @property
+    def history(self) -> dict[str, list[dict]]:
+        """Compatibility/debug view. Normal runtime queries use targeted SQLite reads."""
+        result: dict[str, list[dict]] = {}
+        with closing(self._connect_archive()) as db:
+            for row in db.execute(
+                "SELECT profile_key, url, title, started_at, seen, context, sidebar_rank FROM chat_archive"
+            ):
+                profile_key, url, title, started_at, seen, context, sidebar_rank = row
+                item = self._normalise_history_item({
+                    "url": url, "title": title, "started_at": started_at, "seen": seen,
+                    "context": context, "sidebar_rank": sidebar_rank,
+                })
+                if item:
+                    result.setdefault(profile_key, []).append(item)
+        return result
 
     def report(self, m: dict, now: float | None = None) -> dict | None:
         """Record one tab's report; return it when this chat's state or reset time changed."""
@@ -186,52 +356,47 @@ class Store:
         self.chats[key] = chat
         if m.get("chat_page") and ("/chat/" in url or "/c/" in url):
             profile_key = f"{email} {site}"
-            history = self.history.setdefault(profile_key, [])
-            previous = next((item for item in history if item.get("url") == url), None)
-            previous_started = float(previous.get("started_at", 0)) if previous else 0
-            started = previous_started if previous_started > 0 else now
-            # The content script sends context="" on unchanged reports to avoid
-            # retransmitting a large transcript every few seconds. Preserve the
-            # last non-empty transcript instead of replacing it with that blank.
-            context = str(m.get("context", ""))[-100000:]
-            if not context and previous:
-                context = str(previous.get("context", ""))[-100000:]
-            item = {"url": url, "title": str(m.get("title", ""))[:180], "started_at": started,
-                    "seen": now, "context": context}
-            history[:] = [h for h in history if h.get("url") != url]
-            history.append(item)
-            # The provider's sidebar is ordered newest-first. It lets us recognise
-            # an old conversation opened later without promoting it to latest.
-            links = m.get("chat_links") if isinstance(m.get("chat_links"), list) else []
-            for saved_link in history:
-                saved_link.pop("sidebar_rank", None)
-            for rank, link in enumerate(links[:MAX_HISTORY_PER_PROFILE]):
-                if not isinstance(link, dict):
-                    continue
-                link_url = str(link.get("url", ""))[:300]
-                if not ("/chat/" in link_url or "/c/" in link_url):
-                    continue
-                found_link = next((h for h in history if h.get("url") == link_url), None)
-                if found_link:
-                    found_link["sidebar_rank"] = rank
-                    if link.get("title"):
-                        found_link["title"] = str(link["title"])[:180]
-                else:
-                    history.append({"url": link_url, "title": str(link.get("title", ""))[:180],
-                                    "started_at": 0, "seen": 0, "context": "", "sidebar_rank": rank})
-            latest_url = str(links[0].get("url", ""))[:300] if links and isinstance(links[0], dict) else url
-            # Keep the transcript for every conversation we actually observe, not only
-            # the sidebar's newest item. Sidebar rank still decides which conversation
-            # is returned as latest; opening an older chat must not promote it.
-            history.sort(key=lambda h: (0 if h.get("context") else 1,
-                                         h.get("sidebar_rank", 999),
-                                         -float(h.get("started_at", 0))))
-            del history[MAX_HISTORY_PER_PROFILE:]
-            try:
-                self.history_path.parent.mkdir(parents=True, exist_ok=True)
-                self.history_path.write_text(json.dumps(self.history, ensure_ascii=False, indent=1), encoding="utf-8")
-            except OSError:
-                pass
+            # Read just this conversation, preserving a stable first-observed date
+            # and the previous full transcript when unchanged heartbeats send "".
+            with closing(self._connect_archive()) as db:
+                with db:
+                    previous = db.execute(
+                        "SELECT title, started_at, context FROM chat_archive WHERE profile_key=? AND url=?",
+                        (profile_key, url),
+                    ).fetchone()
+                    previous_title, previous_started, previous_context = previous or ("", 0, "")
+                    started = float(previous_started or 0) or now
+                    context = str(m.get("context", ""))[-100000:]
+                    if not context:
+                        context = str(previous_context or "")[-100000:]
+                    title = str(m.get("title") or previous_title or "")[:180]
+                    db.execute(
+                        "INSERT INTO chat_archive(profile_key, url, title, started_at, seen, context, sidebar_rank) "
+                        "VALUES(?, ?, ?, ?, ?, ?, NULL) "
+                        "ON CONFLICT(profile_key, url) DO UPDATE SET "
+                        "title=excluded.title, started_at=excluded.started_at, seen=excluded.seen, context=excluded.context",
+                        (profile_key, url, title, started, now, context),
+                    )
+
+                    # The provider sidebar is newest-first. Refresh only its visible
+                    # rank metadata; conversations outside the current 100-link slice
+                    # remain in SQLite and are never removed.
+                    links = m.get("chat_links") if isinstance(m.get("chat_links"), list) else []
+                    db.execute("UPDATE chat_archive SET sidebar_rank=NULL WHERE profile_key=?", (profile_key,))
+                    for rank, link in enumerate(links[:MAX_SIDEBAR_LINKS_PER_REPORT]):
+                        if not isinstance(link, dict):
+                            continue
+                        link_url = str(link.get("url", ""))[:300]
+                        if not ("/chat/" in link_url or "/c/" in link_url):
+                            continue
+                        db.execute(
+                            "INSERT INTO chat_archive(profile_key, url, title, started_at, seen, context, sidebar_rank) "
+                            "VALUES(?, ?, ?, 0, 0, '', ?) "
+                            "ON CONFLICT(profile_key, url) DO UPDATE SET "
+                            "title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE chat_archive.title END, "
+                            "sidebar_rank=excluded.sidebar_rank",
+                            (profile_key, link_url, str(link.get("title", ""))[:180], rank),
+                        )
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.chats, indent=1), encoding="utf-8")
@@ -320,101 +485,119 @@ def annotate(rows: list[dict], data_dir) -> list[dict]:
 
 
 def latest_context(data_dir, agent: dict) -> dict | None:
-    """Most recently started tracked conversation for this provider/profile, plus its history."""
-    site = provider_key(agent.get("provider") or "")
-    email = str(agent.get("chrome_email") or "").casefold()
-    if not site or not email:
+    """Most recently ranked tracked conversation for this provider/profile."""
+    profile_key = _archive_profile_key(agent)
+    if not profile_key:
         return None
     store = Store(Path(data_dir) / "watch.json")
-    history = store.history.get(f"{email} {site}", [])
-    candidates = sorted(history, key=lambda h: (h.get("sidebar_rank", 999), -float(h.get("started_at", 0))))
-    if not candidates:
-        return None
-    latest = dict(candidates[0])
+    order = "CASE WHEN sidebar_rank IS NULL THEN 1 ELSE 0 END, sidebar_rank, started_at DESC"
+    with closing(store._connect_archive()) as db:
+        row = db.execute(
+            f"SELECT url, title, started_at, seen, context, sidebar_rank FROM chat_archive "
+            f"WHERE profile_key=? ORDER BY {order} LIMIT 1",
+            (profile_key,),
+        ).fetchone()
+        if not row:
+            return None
+        links = db.execute(
+            f"SELECT url, title, started_at FROM chat_archive WHERE profile_key=? "
+            f"ORDER BY {order} LIMIT 15",
+            (profile_key,),
+        ).fetchall()
+    latest = {
+        "url": row[0], "title": row[1], "started_at": row[2],
+        "seen": row[3], "context": row[4], "sidebar_rank": row[5],
+    }
     latest["recent_links"] = [
-        {"url": item.get("url", ""), "title": item.get("title", ""),
-         "started_at": item.get("started_at", 0)}
-        for item in candidates[:15]
+        {"url": item[0], "title": item[1], "started_at": item[2]} for item in links
     ]
     return latest
 
 
 def history_index(data_dir, agent: dict, query: str = "", from_date: str = "",
-                  to_date: str = "", limit: int = MAX_HISTORY_PER_PROFILE,
+                  to_date: str = "", limit: int | None = None,
                   offset: int = 0) -> dict:
-    """List archived chat metadata (without transcripts), newest provider-sidebar chats first.
+    """List archived chat metadata without loading unrelated transcript bodies.
 
-    started_at means first observed by Agent Watch, not a provider-authored creation date.
-    A zero timestamp means the URL was discovered in the provider sidebar but its page
-    has not yet been opened and captured.
+    started_at is when Agent Watch first observed a chat, not a provider-authored
+    creation date. A zero timestamp denotes a sidebar-discovered link not yet opened.
     """
-    site = provider_key(agent.get("provider") or "")
-    email = str(agent.get("chrome_email") or "").casefold()
-    if not site or not email:
+    profile_key = _archive_profile_key(agent)
+    if not profile_key:
         return {"total": 0, "offset": 0, "limit": 0, "entries": []}
+    clauses = ["profile_key=?"]
+    params: list = [profile_key]
     if from_date:
-        date.fromisoformat(from_date)
+        start_date = date.fromisoformat(from_date)
+        clauses.append("started_at >= ?")
+        params.append(datetime.combine(start_date, datetime.min.time()).timestamp())
     if to_date:
-        date.fromisoformat(to_date)
+        end_date = date.fromisoformat(to_date) + timedelta(days=1)
+        clauses.append("started_at < ?")
+        params.append(datetime.combine(end_date, datetime.min.time()).timestamp())
+    needle = (query or "").strip()
+    if needle:
+        clauses.append("(instr(lower(title), lower(?))>0 OR instr(lower(url), lower(?))>0 "
+                       "OR instr(lower(context), lower(?))>0)")
+        params.extend([needle, needle, needle])
+    where = " AND ".join(clauses)
+    requested = _recent_window_for_key(data_dir, profile_key) if limit is None else int(limit)
+    page_size = max(1, min(requested, MAX_HISTORY_PAGE_SIZE))
+    start = max(0, int(offset))
     store = Store(Path(data_dir) / "watch.json")
-    history = store.history.get(f"{email} {site}", [])
-    candidates = sorted(
-        history,
-        key=lambda h: (
-            0 if h.get("sidebar_rank") is not None else 1,
-            int(h.get("sidebar_rank", 999)) if h.get("sidebar_rank") is not None
-            else -float(h.get("started_at", 0)),
-        ),
-    )
-    needle = (query or "").strip().casefold()
-    matches = []
-    for item in candidates:
-        title = str(item.get("title") or "")
-        url = str(item.get("url") or "")
-        context = str(item.get("context") or "")
-        started = float(item.get("started_at") or 0)
-        first_seen = datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds") if started > 0 else ""
-        day = first_seen[:10]
-        if needle and needle not in title.casefold() and needle not in url.casefold() and needle not in context.casefold():
-            continue
-        if from_date and (not day or day < from_date):
-            continue
-        if to_date and (not day or day > to_date):
-            continue
+    order = "CASE WHEN sidebar_rank IS NULL THEN 1 ELSE 0 END, sidebar_rank, started_at DESC"
+    with closing(store._connect_archive()) as db:
+        total = int(db.execute(f"SELECT COUNT(*) FROM chat_archive WHERE {where}", params).fetchone()[0])
+        context_column = "context" if needle else "''"
+        rows = db.execute(
+            f"SELECT url, title, started_at, sidebar_rank, length(context), {context_column} "
+            f"FROM chat_archive WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+            [*params, page_size, start],
+        ).fetchall()
+    entries = []
+    for url, title, started, rank, chars, context in rows:
+        first_seen = (
+            datetime.fromtimestamp(float(started)).astimezone().isoformat(timespec="seconds")
+            if float(started or 0) > 0 else ""
+        )
         snippet = ""
-        if needle and needle in context.casefold():
-            pos = context.casefold().find(needle)
-            snippet = context[max(0, pos - 100):pos + len(needle) + 180].replace("\n", " ")
-        matches.append({
-            "title": title,
+        if needle and context:
+            folded = context.casefold()
+            pos = folded.find(needle.casefold())
+            if pos >= 0:
+                snippet = context[max(0, pos - 100):pos + len(needle) + 180].replace("\n", " ")
+        entries.append({
+            "title": title or "",
             "url": url,
             "first_seen": first_seen or None,
             "date_basis": "first_seen" if first_seen else "not_observed_yet",
-            "sidebar_rank": item.get("sidebar_rank"),
-            "transcript_chars": len(context),
-            "has_transcript": bool(context),
+            "sidebar_rank": rank,
+            "transcript_chars": int(chars or 0),
+            "has_transcript": int(chars or 0) > 0,
             "snippet": snippet,
         })
-    page_size = max(1, min(int(limit), MAX_HISTORY_PER_PROFILE))
-    start = max(0, int(offset))
-    return {
-        "total": len(matches),
-        "offset": start,
-        "limit": page_size,
-        "entries": matches[start:start + page_size],
-    }
+    return {"total": total, "offset": start, "limit": page_size, "entries": entries}
 
 
 def contexts_for(data_dir, agent: dict, urls: list[str]) -> list[dict]:
     """Fetch selected archived transcripts by exact URL, preserving the caller's order."""
-    site = provider_key(agent.get("provider") or "")
-    email = str(agent.get("chrome_email") or "").casefold()
-    if not site or not email:
+    profile_key = _archive_profile_key(agent)
+    if not profile_key or not urls:
         return []
     store = Store(Path(data_dir) / "watch.json")
-    history = store.history.get(f"{email} {site}", [])
-    by_url = {str(item.get("url") or ""): item for item in history}
-    return [dict(by_url[url]) for url in urls if url in by_url]
+    placeholders = ",".join("?" for _ in urls)
+    with closing(store._connect_archive()) as db:
+        rows = db.execute(
+            f"SELECT url, title, started_at, seen, context, sidebar_rank FROM chat_archive "
+            f"WHERE profile_key=? AND url IN ({placeholders})",
+            [profile_key, *urls],
+        ).fetchall()
+    by_url = {
+        row[0]: {"url": row[0], "title": row[1], "started_at": row[2],
+                 "seen": row[3], "context": row[4], "sidebar_rank": row[5]}
+        for row in rows
+    }
+    return [by_url[url] for url in urls if url in by_url]
 
 
 def _mark_near(row: dict, store: Store) -> None:

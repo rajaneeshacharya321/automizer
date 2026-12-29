@@ -369,6 +369,53 @@ def test_owner_snapshot_counts_unread_per_channel(tmp_path):
     assert hub.owner_snapshot(room["id"])["unread"] == {}
 
 
+def test_agent_archive_tools_search_fetch_and_edit_own_recent_window(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from pcbridge import watch
+    from pcbridge.tools import agents as agent_tools
+
+    class FakeServer:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self):
+            return lambda fn: self.tools.setdefault(fn.__name__, fn)
+
+    ctx = SimpleNamespace(
+        cfg=SimpleNamespace(data_dir=tmp_path),
+        safety=SimpleNamespace(audit=lambda *a, **k: None),
+        bus=SimpleNamespace(publish=lambda *a, **k: None),
+    )
+    server = FakeServer()
+    agent_tools.register(server, ctx)
+    ctx.agents.register("AgentArchive", "", provider="Claude")
+    token = ctx.agents.login("AgentArchive", "")
+    ctx.agents.bind_chrome_profile(
+        token, {"dir": "Profile 9", "name": "Archive profile", "email": "archive@example.com"}
+    )
+
+    setting = asyncio.run(server.tools["agent_chat_archive_settings"](token, 250))
+    assert "Recent chat window: 250" in setting
+
+    store = watch.Store(tmp_path / "watch.json")
+    url = "https://claude.ai/chat/old-archive-chat"
+    store.report({
+        "url": url, "email": "archive@example.com", "state": "quiet", "chat_page": True,
+        "title": "Old design decision", "context": "user: choose SQLite\\n\\nassistant: keep the archive durable",
+        "chat_links": [{"url": url, "title": "Old design decision"}],
+    }, 1_800_000_000)
+
+    index = asyncio.run(server.tools["agent_chat_history"](token, "AgentArchive", query="SQLite"))
+    assert "Old design decision" in index
+    assert url in index
+    assert "choose SQLite" in index
+
+    fetched = asyncio.run(server.tools["agent_chat_context"](token, "AgentArchive", 30000, url))
+    assert "Old design decision" in fetched
+    assert "keep the archive durable" in fetched
+
+
 def test_agent_message_tool_publishes_chat_update(tmp_path):
     import asyncio
     from types import SimpleNamespace

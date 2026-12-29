@@ -171,9 +171,9 @@ def register(server, ctx):
     @server.tool()
     async def agent_chat_history(
         token: str, usernames: str, query: str = "", from_date: str = "",
-        to_date: str = "", limit: int = 100, offset: int = 0
+        to_date: str = "", limit: int | None = None, offset: int = 0
     ) -> str:
-        """Search/browse an agent's locally archived conversation index without loading full transcripts. Exact usernames, comma-separated. Returns up to 100 chats per profile/provider with title, URL, first-observed date, transcript size and a short match snippet. query searches title, URL and transcript text; from_date/to_date use YYYY-MM-DD and filter by first-observed date. Use offset for paging. First-observed is not necessarily the provider's original creation date; sidebar order is used where available. Call agent_chat_context with selected chat URLs to fetch their transcripts."""
+        """Search/browse the agent's complete local conversation archive without loading transcripts. Exact usernames, comma-separated. The archive has no hard chat-count cap; the default page size is the profile's configurable recent-window setting. Set limit/offset to browse other pages (maximum 500 entries per call). query searches title, URL and captured transcript text; from_date/to_date use YYYY-MM-DD and filter by first-observed date. First-observed is not necessarily the provider's original creation date. Call agent_chat_context with selected chat URLs to fetch full saved transcripts."""
         try:
             hub.profile(token)
             from .. import watch
@@ -182,7 +182,7 @@ def register(server, ctx):
                 return "Name at least one agent, comma-separated."
             if len(requested) > 10:
                 return "Request at most 10 agents at a time."
-            page_size = max(1, min(int(limit), watch.MAX_HISTORY_PER_PROFILE))
+            page_size = None if limit is None else max(1, min(int(limit), watch.MAX_HISTORY_PAGE_SIZE))
             start = max(0, int(offset))
             roster = hub.roster()
             lines = []
@@ -213,10 +213,30 @@ def register(server, ctx):
             return str(e)
 
     @server.tool()
+    async def agent_chat_archive_settings(token: str, recent_window: int | None = None) -> str:
+        """Read or change your own Agent Watch recent-chat window. recent_window must be 10..500. This changes the default recent-history page size only; it never deletes archived history. Older chats remain in the local SQLite archive and searchable through agent_chat_history. Agents can change only their own bound profile/provider; the owner can set the global default in Automizer."""
+        try:
+            profile = hub.profile(token)
+            from .. import watch
+            settings = (
+                watch.set_archive_window(ctx.cfg.data_dir, recent_window, agent=profile)
+                if recent_window is not None
+                else watch.archive_settings(ctx.cfg.data_dir, agent=profile)
+            )
+            return (
+                f"Recent chat window: {settings['effective_recent_window']} for {profile.get('username')}. "
+                f"Global default: {settings['default_recent_window']}. "
+                f"Profile override: {settings['profile_override'] if settings['profile_override'] is not None else 'none'}. "
+                "Archived chats are never deleted when this value changes."
+            )
+        except (AgentError, ValueError) as e:
+            return str(e)
+
+    @server.tool()
     async def agent_chat_context(
         token: str, usernames: str, max_chars: int = 30000, chat_urls: str = ""
     ) -> str:
-        """Fetch saved conversation transcripts for exact agent usernames (comma-separated). With no chat_urls, preserves the backward-compatible behaviour and returns only the latest chat. To fetch older chats, first call agent_chat_history, then pass up to 10 exact chat URLs separated by newlines. max_chars applies per transcript (default 30,000; maximum 100,000). Repeat in batches to fetch more of the 100-chat archive. Captured text can omit turns the provider never rendered."""
+        """Fetch saved conversation transcripts for exact agent usernames (comma-separated). With no chat_urls, preserves the backward-compatible behaviour and returns only the latest chat. To fetch older chats, first call agent_chat_history, then pass up to 10 exact chat URLs separated by newlines. max_chars applies per transcript (default 30,000; maximum 100,000). Repeat in batches to fetch more of the unbounded archive. Captured text can omit turns the provider never rendered."""
         try:
             hub.profile(token)
             from .. import watch

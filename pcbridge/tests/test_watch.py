@@ -1,8 +1,12 @@
 """Agent Watch: reset times, stored chat states, matching to agents and the automatic limit mark."""
+import json
+import os
 import re
 import time
 from datetime import datetime
 from types import SimpleNamespace
+
+import pytest
 
 from pcbridge import wake_all, watch
 from pcbridge.watch import Store, WatchHub, owners, reset_time
@@ -299,7 +303,7 @@ def test_chat_history_preserves_context_when_unchanged_report_is_empty(tmp_path)
     assert history[0]["context"] == updated
 
 
-def test_chat_archive_retains_100_conversations_and_supports_date_search_and_selection(tmp_path):
+def test_chat_archive_retains_over_100_conversations_and_supports_search_and_selection(tmp_path):
     path = tmp_path / "watch.json"
     store = Store(path)
     base = SEEN.timestamp()
@@ -324,11 +328,10 @@ def test_chat_archive_retains_100_conversations_and_supports_date_search_and_sel
         latest_stamp = stamp
 
     history = Store(path).history[f"{email} claude"]
-    assert len(history) == 100
+    assert len(history) == 105
     assert all(item["context"] for item in history)
-    assert any(item["url"] == urls[104] for item in history)
-    assert any(item["url"] == urls[5] for item in history)
-    assert not any(item["url"] == urls[4] for item in history)
+    assert {item["url"] for item in history} == set(urls)
+    assert (tmp_path / "watch_archive.sqlite3").exists()
 
     day = datetime.fromtimestamp(latest_stamp).astimezone().date().isoformat()
     index = watch.history_index(
@@ -341,13 +344,59 @@ def test_chat_archive_retains_100_conversations_and_supports_date_search_and_sel
     assert entry["has_transcript"] and entry["transcript_chars"] > 0
     assert entry["date_basis"] == "first_seen"
     assert "unique-evidence-104" in entry["snippet"]
-    page = watch.history_index(tmp_path, row, limit=10, offset=10)
-    assert page["total"] == 100 and page["offset"] == 10 and len(page["entries"]) == 10
+    page = watch.history_index(tmp_path, row, limit=10, offset=100)
+    assert page["total"] == 105 and page["offset"] == 100 and len(page["entries"]) == 5
 
-    selected = watch.contexts_for(tmp_path, row, [urls[5], urls[104]])
-    assert [item["url"] for item in selected] == [urls[5], urls[104]]
-    assert "unique-evidence-005" in selected[0]["context"]
-    assert "unique-evidence-104" in selected[1]["context"]
+    selected = watch.contexts_for(tmp_path, row, [urls[0], urls[5], urls[104]])
+    assert [item["url"] for item in selected] == [urls[0], urls[5], urls[104]]
+    assert "unique-evidence-000" in selected[0]["context"]
+    assert "unique-evidence-005" in selected[1]["context"]
+    assert "unique-evidence-104" in selected[2]["context"]
+
+    # A fresh Store reads the entire SQLite archive, not just a bounded JSON cache.
+    reloaded = Store(path)
+    assert len(reloaded.history[f"{email} claude"]) == 105
+    assert watch.history_index(tmp_path, row, query="unique-evidence-000")["total"] == 1
+
+
+def test_archive_window_is_editable_without_deleting_historical_chats(tmp_path):
+    path = tmp_path / "watch.json"
+    store = Store(path)
+    email = "window@example.com"
+    row = agent("Window-Claude", email)
+    now = SEEN.timestamp()
+    urls = []
+    for number in range(25):
+        url = f"https://claude.ai/chat/window-{number:03d}"
+        urls.append(url)
+        store.report({
+            "url": url, "email": email, "state": "quiet", "chat_page": True,
+            "title": f"Window {number:03d}", "context": f"chat evidence {number:03d}",
+            "chat_links": [{"url": url, "title": f"Window {number:03d}"}],
+        }, now + number)
+
+    initial = watch.archive_settings(tmp_path, row)
+    assert initial["effective_recent_window"] == 100
+    smaller = watch.set_archive_window(tmp_path, 10, agent=row)
+    assert smaller["profile_override"] == 10
+    assert smaller["effective_recent_window"] == 10
+    first_page = watch.history_index(tmp_path, row)
+    assert first_page["total"] == 25 and first_page["limit"] == 10 and len(first_page["entries"]) == 10
+
+    # Even a deliberately small recent window only affects the default page size.
+    assert len(watch.contexts_for(tmp_path, row, [urls[0]])) == 1
+    larger = watch.set_archive_window(tmp_path, 250, agent=row)
+    assert larger["effective_recent_window"] == 250
+    second_page = watch.history_index(tmp_path, row)
+    assert second_page["total"] == 25 and second_page["limit"] == 250 and len(second_page["entries"]) == 25
+
+    global_settings = watch.set_archive_window(tmp_path, 500)
+    assert global_settings["default_recent_window"] == 500
+    assert watch.archive_settings(tmp_path, row)["effective_recent_window"] == 250  # profile override wins
+    other = agent("Other-Claude", "other@example.com")
+    assert watch.archive_settings(tmp_path, other)["effective_recent_window"] == 500
+    with pytest.raises(ValueError):
+        watch.set_archive_window(tmp_path, 9, agent=row)
 
 
 def test_chat_archive_keeps_link_only_sidebar_entries_until_they_are_opened(tmp_path):
@@ -379,6 +428,66 @@ def test_chat_archive_keeps_link_only_sidebar_entries_until_they_are_opened(tmp_
     assert opened["has_transcript"] is True
     assert opened["first_seen"] is not None
     assert opened["date_basis"] == "first_seen"
+
+
+def test_legacy_json_history_migrates_into_unbounded_sqlite_archive(tmp_path):
+    legacy = {
+        "legacy@example.com chatgpt": [{
+            "url": "https://chatgpt.com/c/legacy-chat",
+            "title": "Legacy conversation",
+            "started_at": SEEN.timestamp(),
+            "seen": SEEN.timestamp(),
+            "context": "user: old prompt\\n\\nassistant: old answer",
+            "sidebar_rank": 4,
+        }]
+    }
+    (tmp_path / "watch_history.json").write_text(
+        json.dumps(legacy), encoding="utf-8"
+    )
+    store = Store(tmp_path / "watch.json")
+    saved = watch.contexts_for(
+        tmp_path,
+        agent("Legacy-GPT", "legacy@example.com", provider="openai"),
+        ["https://chatgpt.com/c/legacy-chat"],
+    )
+    assert len(saved) == 1
+    assert saved[0]["title"] == "Legacy conversation"
+    assert "old answer" in saved[0]["context"]
+    assert (tmp_path / "watch_archive.sqlite3").exists()
+    # Reopening the store reads from SQLite, even if the legacy JSON is removed.
+    (tmp_path / "watch_history.json").unlink()
+    reopened = Store(tmp_path / "watch.json")
+    assert len(reopened.history["legacy@example.com chatgpt"]) == 1
+
+
+def test_legacy_json_archive_reimports_when_old_bridge_updates_file(tmp_path):
+    path = tmp_path / "watch.json"
+    legacy_path = tmp_path / "watch_history.json"
+    first = {
+        "email@example.com chatgpt": [{
+            "url": "https://chatgpt.com/c/first", "title": "First",
+            "started_at": 100, "seen": 100, "context": "first saved transcript",
+        }]
+    }
+    legacy_path.write_text(json.dumps(first), encoding="utf-8")
+    Store(path)
+    old_mtime = legacy_path.stat().st_mtime_ns
+
+    first["email@example.com chatgpt"].append({
+        "url": "https://chatgpt.com/c/second", "title": "Second",
+        "started_at": 200, "seen": 200, "context": "newer legacy-server transcript",
+    })
+    legacy_path.write_text(json.dumps(first), encoding="utf-8")
+    os.utime(legacy_path, ns=(old_mtime + 2_000_000_000, old_mtime + 2_000_000_000))
+
+    Store(path)  # a bridge upgrade imports newer writes left by the old process
+    selected = watch.contexts_for(
+        tmp_path,
+        agent("Migration-GPT", "email@example.com", provider="openai"),
+        ["https://chatgpt.com/c/first", "https://chatgpt.com/c/second"],
+    )
+    assert len(selected) == 2
+    assert selected[1]["context"] == "newer legacy-server transcript"
 
 
 def test_work_time_tracks_replying_and_resets_at_limit_reset(tmp_path, monkeypatch):
