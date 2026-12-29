@@ -3,6 +3,21 @@ The phone uses the same colours (phone-app Ui.kt): change both together."""
 
 INK, MUTED, BLUE, BLUE_DARK = "#17212f", "#667085", "#2457d6", "#1d47b3"
 PAGE, LINE, BORDER, HOVER, PICKED = "#f4f6fa", "#e3e8f0", "#c9d1de", "#f1f5fd", "#dfe9fd"
+WHITE, SUBTLE, STUCK, HIGH = "#ffffff", "#475467", "#a85f00", "#c62f2f"
+
+# task group -> colour (bars, counts and headings on the Projects page)
+STATUS = {"Done": "#1f8a5b", "In review": "#7a5af5", "In progress": BLUE, "Blocked": "#d64545",
+          "Not started": "#c3cad6", "At launch": "#0e7490", "Progress not recorded": "#e3e7ee"}
+
+INDENT = 22    # how far a task sits in from its heading, on every grouped list
+
+# The Projects list and the task queue: rows are painted by owner_lists.RowDelegate.
+LIST_QSS = f"""
+QTreeWidget {{ background:{WHITE}; color:{INK}; show-decoration-selected:0; border:1px solid {BORDER}; border-radius:8px; padding:6px; }}
+QTreeWidget::item {{ padding:3px 0; border:0; }}
+QLabel#body {{ background:{PAGE}; border:1px solid {LINE}; border-radius:10px; padding:10px 12px;
+              font-size:14px; font-weight:400; color:{INK}; }}
+"""
 
 SHARED_QSS = f"""
 QWidget#automizer, QWidget#home, QStackedWidget, QScrollArea {{ background:{PAGE}; }}

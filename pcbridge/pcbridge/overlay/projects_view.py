@@ -4,18 +4,18 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QSize, Qt
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QMessageBox, QPushButton, QStyleFactory, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget, QApplication)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QShortcut
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QMessageBox, QPushButton, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
 
-from .owner_lists import GROUP, HEAD_FLAGS, TASK_FLAGS, DragDrop, SelectionBar, TextDialog, confirm_delete
+from .owner_lists import (GROUP, HEAD_FLAGS, SUB, TASK_FLAGS, WARN, ListTree, RowDelegate, SelectionBar, TextDialog,
+                          confirm_delete)
 from .project_picture import LOOK
-from .projects import GROUPS, WAITS, find_projects
+from .projects import GROUPS, find_projects
 from .smooth import Smooth
+from .theme import INK, STATUS as COLORS, SUBTLE
 
-COLORS = {"Done": "#1f8a5b", "In review": "#7a5af5", "In progress": "#2457d6", "Blocked": "#d64545",
-          "Not started": "#c3cad6", "At launch": "#0e7490", "Progress not recorded": "#e3e7ee"}
 ORDER = ("Done", "In review", "In progress", "Blocked", "Not started", "At launch", "Progress not recorded")
 
 
@@ -55,72 +55,16 @@ def project_edit():
     return module
 
 
-class Tree(DragDrop, QTreeWidget):
-    def __init__(self):
-        super().__init__()
-        self.setExpandsOnDoubleClick(False)    # one click opens a task; a double click must not undo it
-        self.itemExpanded.connect(self.fit)
-        self.itemClicked.connect(self.toggle)
-
-    def toggle(self, item, _=0):
-        # Ctrl or Shift clicks only select.
-        if item.data(0, Qt.UserRole) and not QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
-            item.setExpanded(not item.isExpanded())
-
-    def fit(self, item):
-        """Size an open task's description box to its wrapped text."""
-        body = item.child(0) if item.data(0, Qt.UserRole) else None
-        box = self.itemWidget(body, 0) if body else None
-        if box:
-            box.ensurePolished()
-            width = self.viewport().width() - 3 * self.indentation() - 20
-            body.setSizeHint(0, QSize(width, box.heightForWidth(width) + 18))
-            self.scheduleDelayedItemsLayout()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        for i in range(self.topLevelItemCount()):
-            head = self.topLevelItem(i)
-            for j in range(head.childCount()):
-                if head.child(j).isExpanded():
-                    self.fit(head.child(j))
-
-    def drawRow(self, painter, option, index):
-        if index.parent().parent().isValid():    # description row: no hover or selection behind the box
-            painter.fillRect(option.rect, QColor("white"))
-            return
-        super().drawRow(painter, option, index)
-        if not (index.parent().isValid() and self.model().hasChildren(index)):
-            return
-        row = self.visualRect(index)
-        x = min(row.left() + 26 + self.fontMetrics().horizontalAdvance(index.data()), row.right() - 14)
-        self.chevron(painter, QPointF(x, row.center().y()), self.isExpanded(index), "#475467")
-
-    def chevron(self, painter, centre, open_, color):
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor(color), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        shape = ((-5, -2.5), (0, 2.5), (5, -2.5)) if open_ else ((-2.5, -5), (2.5, 0), (-2.5, 5))
-        painter.drawPolyline([centre + QPointF(x, y) for x, y in shape])
-        painter.restore()
-
-    def drawBranches(self, painter, rect, index):
-        painter.fillRect(rect, QColor("white"))    # every row: hover and selection never colour the indent
-        if index.parent().isValid() or not self.model().hasChildren(index):
-            return
-        # Draw the arrow here: the style drops it when the row is hovered.
-        self.chevron(painter, QPointF(rect.center()), self.isExpanded(index), "#475467")
-
-
 class ProjectsView(QWidget):
     def __init__(self, owner=None):
         super().__init__()
         self.owner = owner    # the tray app; without it the task buttons are left out
         self.projects = {}
+        self.shown = None
         self.names = QListWidget()
         self.names.setFixedWidth(210)
-        self.names.setStyleSheet("QListWidget::item:hover{background:#f1f5fd}"
-                                 "QListWidget::item:selected{background:#dfe9fd;color:#17212f}")
+        self.names.setItemDelegate(RowDelegate(self.names))
+        self.names.setMouseTracking(True)
         refresh = QPushButton("Refresh")
         self.search = QLineEdit(placeholderText="Search tasks", clearButtonEnabled=True)
         left = QVBoxLayout()
@@ -130,14 +74,8 @@ class ProjectsView(QWidget):
         self.summary = QLabel(objectName="muted")
         self.summary.setWordWrap(True)
         self.bar = StackBar()
-        self.tree = Tree()
-        self.tree.setHeaderHidden(True)
-        self.tree.setAlternatingRowColors(False)
-        self.tree.setStyleSheet("QTreeWidget{background:white;alternate-background-color:#f1f4f9;font-size:15px;font-weight:600;color:#17212f}"
-                                "QTreeWidget{show-decoration-selected:0}"
-                                "QTreeWidget::item{padding:9px 10px;border-radius:6px;border-bottom:1px solid #e3e8f0}"
-                                "QTreeWidget::item:hover{background:#f1f5fd}"
-                                "QTreeWidget::item:selected{background:#dfe9fd;color:#17212f}")
+        self.tree = ListTree()
+        self.tree.folded.add("Done")    # finished work starts folded
         self.detail = QLabel(objectName="detail")
         self.detail.setWordWrap(True)
         self.detail.setTextFormat(Qt.PlainText)
@@ -149,9 +87,6 @@ class ProjectsView(QWidget):
         self.selection = SelectionBar(self.tree, self.actions_menu)
         for widget in (self.title, self.counts, self.bar, self.search, self.selection, self.tree, self.detail):
             right.addWidget(widget, 1 if widget is self.tree else 0)
-        Smooth(self.tree)
-        self.tree_style = QStyleFactory.create("Fusion")  # no Windows 11 marks beside the selected row
-        self.tree.setStyle(self.tree_style)
         Smooth(self.names)
         row = QHBoxLayout(self)
         row.addLayout(left)
@@ -170,7 +105,10 @@ class ProjectsView(QWidget):
         current = self.names.currentItem().text() if self.names.currentItem() else "CMAT"
         self.projects = find_projects()
         self.names.clear()
-        self.names.addItems(list(self.projects))
+        for name, tasks in self.projects.items():
+            self.names.addItem(name)
+            done = sum(t["group"] == "Done" for t in tasks)
+            self.names.item(self.names.count() - 1).setData(SUB, f"{done} of {len(tasks)} finished")
         match = self.names.findItems(current, Qt.MatchExactly)
         if self.projects:
             self.names.setCurrentItem(match[0] if match else self.names.item(0))
@@ -179,12 +117,15 @@ class ProjectsView(QWidget):
         if not name:
             return
         tasks = self.projects[name]
+        if name != self.shown:
+            self.shown = name
+            self.tree.opened.clear()
         groups = {g: [t for t in tasks if t["group"] == g] for g in GROUPS}
         self.title.setText(name)
         self.bar.counts = {g: len(v) for g, v in groups.items()}
         self.bar.update()
-        cells = [("All tasks", "#17212f", len(tasks))] + [
-            (LOOK[g][0], "#475467" if g == "Not started" else LOOK[g][1], len(groups[g]))
+        cells = [("All tasks", INK, len(tasks))] + [
+            (LOOK[g][0], SUBTLE if g == "Not started" else COLORS[g], len(groups[g]))
             for g in LOOK if g != "Progress not recorded" or groups[g]]
         self.counts.setText('<table width="100%" cellpadding="6"><tr>' + "".join(
             f'<td align="center"><span style="font-size:30px;font-weight:700;color:{c}">{n}</span>'
@@ -201,32 +142,31 @@ class ProjectsView(QWidget):
         tasks = [t for t in self.projects.get(name, [])
                  if not term or term in f"{t.get('id', '')} {t.get('heading', '')} {t['title']}".lower()]
         groups = {g: [t for t in tasks if t["group"] == g] for g in GROUPS}
-        folded = {}
-        for i in range(self.tree.topLevelItemCount()):
-            head = self.tree.topLevelItem(i)
-            folded[head.data(0, GROUP)] = not head.isExpanded()
         place = self.tree.verticalScrollBar().value()
         self.tree.clear()
         for group, items in groups.items():
             if not items:
                 continue
-            head = QTreeWidgetItem([f"{LOOK[group][0]}  ({len(items)})"])
-            head.setForeground(0, QColor("#17212f" if "not" in group.lower() else COLORS[group]))
+            head = QTreeWidgetItem([f"{LOOK[group][0]}  \u00b7  {len(items)}"])
+            head.setForeground(0, QColor(INK if group in ("Not started", "Progress not recorded") else COLORS[group]))
             head.setData(0, GROUP, group)
             head.setFlags(HEAD_FLAGS)
             self.tree.addTopLevelItem(head)
             for task in items:
-                steps = f"   {task['done']} of {len(task['steps'])}" if task["steps"] else ""
-                tag = f"{WAITS[task['wait']]}  ·  " if "wait" in task else ""
-                item = QTreeWidgetItem([tag + (task.get("heading") or task["title"]) + steps])
+                steps = f"{task['done']} of {len(task['steps'])} steps" if task["steps"] else ""
+                wait = dict(WAIT_WORDS)[task["wait"]] if "wait" in task else ""
+                item = QTreeWidgetItem(head, [task.get("heading") or task["title"]])
+                item.setData(0, SUB, "  \u00b7  ".join(x for x in (wait, LOOK[group][0], steps) if x))
+                item.setData(0, WARN, group == "Blocked")
                 item.setToolTip(0, task["title"])
                 item.setData(0, Qt.UserRole, task)
                 item.setFlags(TASK_FLAGS)
-                head.addChild(item)
                 body = QTreeWidgetItem(item)
                 body.setFlags(Qt.ItemIsEnabled)
                 self.tree.setItemWidget(body, 0, self.task_box(name, task))
-            head.setExpanded(bool(term) or not folded.get(group, group == "Done"))
+                if self.tree.row_id(task) in self.tree.opened:
+                    item.setExpanded(True)
+            head.setExpanded(bool(term) or group not in self.tree.folded)
         self.tree.verticalScrollBar().setValue(place)
         self.selection.refresh()
 
@@ -307,8 +247,7 @@ class ProjectsView(QWidget):
         text.setTextFormat(Qt.PlainText)
         text.setWordWrap(True)
         text.setAlignment(Qt.AlignTop)
-        text.setStyleSheet("QLabel{background:#f4f6fa;border:1px solid #dbe2ec;border-radius:8px;"
-                           "padding:10px 12px;font-size:14px;font-weight:400;color:#17212f}")
+        text.setObjectName("body")
         box = QWidget()
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, 0, 0, 0)

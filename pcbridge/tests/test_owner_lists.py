@@ -68,6 +68,32 @@ def test_selection_bar():
     bar.all.click()
     assert [t["id"] for t in queue.tree.picked()] == ["t1"]
 
+def test_both_lists_paint_alike(tmp_path, monkeypatch, capfd):
+    a = app()
+    plan = tmp_path / "Shop" / "BACKLOG.md"
+    plan.parent.mkdir()
+    plan.write_text("| T-001 | todo | One | S | - | x |\n", encoding="utf-8")
+    monkeypatch.setattr(projects_view, "find_projects", lambda: projects.find_projects(tmp_path))
+    view = projects_view.ProjectsView()
+    view.reload()
+    queue = TaskQueue(lambda _: None)
+    queue.set_tasks([queue_task(1, "high")])
+    assert view.tree.indentation() == queue.tree.indentation()
+    assert type(view.tree) is type(queue.tree)
+    for widget in (view, queue):
+        widget.resize(700, 500)
+        widget.show()
+    a.processEvents()
+    view.grab()
+    queue.grab()
+    assert "Error calling Python override" not in capfd.readouterr().err
+
+    row = view.tree.topLevelItem(0).child(0)
+    view.tree.toggle(row)
+    view.fill()                                         # a redraw keeps the opened task open
+    assert view.tree.topLevelItem(0).child(0).isExpanded()
+
+
 def test_selected_row_leaves_the_indent_plain():
     a = app()
     queue = TaskQueue(lambda _: None)
