@@ -78,7 +78,7 @@ function conversation() {
     .filter(a => a.getClientRects().length)
     .map(a => ({ url: new URL(a.getAttribute("href"), location.origin).origin + new URL(a.getAttribute("href"), location.origin).pathname,
       title: (a.innerText || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 180) }))
-    .filter((item, index, all) => item.url && all.findIndex(x => x.url === item.url) === index).slice(0, 15);
+    .filter((item, index, all) => item.url && all.findIndex(x => x.url === item.url) === index).slice(0, 100);
   const cleanText = el => (el.innerText || el.textContent || "")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/\r/g, "")

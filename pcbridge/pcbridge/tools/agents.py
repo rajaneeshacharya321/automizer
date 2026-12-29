@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import re
 from pathlib import Path
 
 from .. import chrome_profiles, limit_switch
@@ -168,8 +169,54 @@ def register(server, ctx):
             return str(e)
 
     @server.tool()
-    async def agent_chat_context(token: str, usernames: str, max_chars: int = 30000) -> str:
-        """Read the saved latest-chat context of one or more agents by exact username (comma-separated), including their latest chat URL and up to 15 recent chat links. Use this when the owner or another agent asks you to consult a teammate's previous conversation, e.g. 'check Rajaneesh 1 and Rajaneesh 2'. This is read-only and works across profiles/providers. Only each agent's latest chat has a saved transcript; older entries are links only. Keep max_chars at 30,000 unless more detail is genuinely needed (maximum 100,000 per agent). Do not claim a transcript is complete if the capture is marked partial or missing."""
+    async def agent_chat_history(
+        token: str, usernames: str, query: str = "", from_date: str = "",
+        to_date: str = "", limit: int = 100, offset: int = 0
+    ) -> str:
+        """Search/browse an agent's locally archived conversation index without loading full transcripts. Exact usernames, comma-separated. Returns up to 100 chats per profile/provider with title, URL, first-observed date, transcript size and a short match snippet. query searches title, URL and transcript text; from_date/to_date use YYYY-MM-DD and filter by first-observed date. Use offset for paging. First-observed is not necessarily the provider's original creation date; sidebar order is used where available. Call agent_chat_context with selected chat URLs to fetch their transcripts."""
+        try:
+            hub.profile(token)
+            from .. import watch
+            requested = [part.strip().lstrip("@").casefold() for part in (usernames or "").split(",") if part.strip()]
+            if not requested:
+                return "Name at least one agent, comma-separated."
+            if len(requested) > 10:
+                return "Request at most 10 agents at a time."
+            page_size = max(1, min(int(limit), watch.MAX_HISTORY_PER_PROFILE))
+            start = max(0, int(offset))
+            roster = hub.roster()
+            lines = []
+            for wanted in requested:
+                row = next((a for a in roster if a.get("username", "").casefold() == wanted), None)
+                if row is None:
+                    lines.append(f"## {wanted}\nAgent not found. Check the exact username in agent_roster.")
+                    continue
+                index = watch.history_index(
+                    ctx.cfg.data_dir, row, query=query, from_date=from_date,
+                    to_date=to_date, limit=page_size, offset=start,
+                )
+                lines.append(
+                    f"## {row['username']} ({row.get('provider') or 'unknown provider'})\n"
+                    f"Archived chats: {index['total']} matching; showing {len(index['entries'])} "
+                    f"from offset {index['offset']}."
+                )
+                for item in index["entries"]:
+                    date_label = item["first_seen"] or "date not captured (sidebar-discovered)"
+                    state = f"{item['transcript_chars']} transcript chars" if item["has_transcript"] else "link only; open to capture"
+                    lines.append(
+                        f"- {date_label} | {item['title'] or '(untitled)'} | {state}\n"
+                        f"  URL: {item['url']}" +
+                        (f"\n  Match: {item['snippet']}" if item.get("snippet") else "")
+                    )
+            return "\n".join(lines)
+        except (AgentError, ValueError) as e:
+            return str(e)
+
+    @server.tool()
+    async def agent_chat_context(
+        token: str, usernames: str, max_chars: int = 30000, chat_urls: str = ""
+    ) -> str:
+        """Fetch saved conversation transcripts for exact agent usernames (comma-separated). With no chat_urls, preserves the backward-compatible behaviour and returns only the latest chat. To fetch older chats, first call agent_chat_history, then pass up to 10 exact chat URLs separated by newlines. max_chars applies per transcript (default 30,000; maximum 100,000). Repeat in batches to fetch more of the 100-chat archive. Captured text can omit turns the provider never rendered."""
         try:
             hub.profile(token)
             from .. import watch
@@ -179,6 +226,9 @@ def register(server, ctx):
             if len(requested) > 10:
                 return "Request at most 10 agents at a time."
             cap = max(1000, min(int(max_chars), 100000))
+            urls = [part.strip() for part in re.split(r"[\r\n,]+", chat_urls or "") if part.strip()]
+            if urls and len(urls) > 10:
+                return "Fetch at most 10 chat URLs per call. Use agent_chat_history and repeat in batches."
             roster = hub.roster()
             lines = []
             for wanted in requested:
@@ -186,16 +236,30 @@ def register(server, ctx):
                 if row is None:
                     lines.append(f"## {wanted}\nAgent not found. Check the exact username in agent_roster.")
                     continue
-                saved = watch.latest_context(ctx.cfg.data_dir, row)
                 lines.append(f"## {row['username']} ({row.get('provider') or 'unknown provider'})")
+                if urls:
+                    selected = watch.contexts_for(ctx.cfg.data_dir, row, urls)
+                    for url in urls:
+                        item = next((entry for entry in selected if entry.get("url") == url), None)
+                        if item is None:
+                            lines.append(f"Chat URL not found in this agent's archive: {url}")
+                            continue
+                        lines.append(f"Chat: {item.get('title') or '(untitled)'}\nURL: {url}")
+                        context = str(item.get("context") or "")
+                        if context:
+                            truncated = len(context) > cap
+                            lines.append(
+                                f"Transcript ({len(context)} chars total; {'showing last ' + str(cap) if truncated else 'complete saved text'}):\n" +
+                                context[-cap:]
+                            )
+                        else:
+                            lines.append("No transcript captured yet. Open this chat in its bound Chrome profile and let Agent Watch observe it.")
+                    continue
+                saved = watch.latest_context(ctx.cfg.data_dir, row)
                 if not saved:
                     lines.append("No tracked chat history found. The agent may not have a bound Chrome profile or the extension may not have captured its chat yet.")
                     continue
                 lines.append(f"Latest chat: {saved.get('title') or '(untitled)'}\nURL: {saved.get('url', '')}")
-                links = saved.get("recent_links") or []
-                if links:
-                    lines.append("Recent chat links:\n" + "\n".join(
-                        f"- {item.get('title') or '(untitled)'} — {item.get('url', '')}" for item in links[:15]))
                 context = str(saved.get("context") or "")
                 if context:
                     lines.append("Latest chat transcript (captured page content; may omit virtualized/unrendered turns):\n" + context[-cap:])

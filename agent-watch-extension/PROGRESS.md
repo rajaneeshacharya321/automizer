@@ -12,12 +12,12 @@
 - [ ] Commit the Agent Watch wiring that sits in files shared with other work
 
 ## Now (2026-12-29 session)
-- [x] Claude split-link limit notice detection retained; extension version bumped to 0.3.12
-- [x] Capture latest conversation context locally (up to 100,000 characters) and keep up to 15 recent chat links per profile/provider
+- [x] Claude split-link limit notice detection retained; extension version bumped to 0.3.13
+- [x] Retain an archive of up to 100 conversations per profile/provider, up to 100,000 characters per transcript; content-bearing records are prioritized over link-only sidebar entries. Browser index reports 100 sidebar links per page.
 - [x] Use provider sidebar ordering to avoid promoting an already-recorded older chat when it is opened for reference
 - [x] Add optional per-agent previous-chat context to Wake Agents; the prompt includes the saved chat link
 - [x] Track active response-generation time over a rolling five-hour window and reset the baseline at the provider reset time
-- [x] Full Python suite reported 544 passed; on Windows the pytest process exited 0xC0000005 after printing the complete pass summary. Focused watch + wake regression suites: 29 passed with clean exit; current content.js syntax and manifest 0.3.12 checks passed
+- [x] Previous full Python suite reported 544 passed; Windows exited 0xC0000005 after the pass summary. Current focused watch + wake regression suites: 31 passed with clean exit; Python compilation and JavaScript syntax/manifest 0.3.13 checks pass
 - [x] Restart PC Bridge to load the Python backend changes; live ChatGPT capture and transcript persistence verified
 - [x] Live Claude capture on Rajaneesh 1: reloaded the unpacked extension, added current user-message / assistant-message selectors and stable data-turn-key; saved 2 user and 3 assistant turns from the existing rendered chat
 - [x] Fresh Claude response test on Rajaneesh 4: a separate new chat captured the exact CLAUDE CAPTURE TEST prompt and completed PINEAPPLE response; confirmed through agent_chat_context and watch_history.json
@@ -29,7 +29,8 @@
 - [x] Previous-chat continuation injection test: used Rajaneesh2-Claude's actual saved 4,612-character transcript; wake_steps prompt contained the continuation header, previous-chat title/URL and full prior transcript
 - [x] Toggle-tested the actual Wake All context checkbox off/on; it defaulted checked with 13 saved contexts available
 - [x] End-to-end Wake All handover on Rajaneesh2-Claude with only one agent selected: new chat correctly reported previous title `Streaming conversation capture test`, marker `[CLAUDE-STREAM-08]`, and exact prior chat URL from the injected transcript
-- [x] Add agent_chat_context MCP tool: any authenticated agent can request named teammates' latest saved chat transcript, URL and up to 15 recent links
+- [x] Add agent_chat_history MCP tool: searchable/paginated metadata index for up to 100 archived chats with title, URL, first-observed date, transcript size and content-match snippet
+- [x] Extend agent_chat_context to fetch up to 10 explicitly selected chat URLs per call while preserving latest-chat default; agents can repeat batches to fetch older/all archived transcripts
 - [x] Agent chat-context lookup is read-only, exact-username based, bounded to 10 agents per request and 100,000 chars per transcript
 - [x] Update ChatGPT capture for the current DOM: user bubbles use `data-user-message-bubble` plus stable prompt/search IDs; assistant replies use `data-dil-message-id` UUIDs
 - [x] Merge captured turns by stable ID and document order rather than visible DOM indexes, retaining already-seen turns through DOM virtualization
@@ -38,3 +39,5 @@
 - [x] End-to-end ChatGPT test on a new conversation: initial prompt plus second and third user/assistant exchanges retained through repeat `agent_chat_context` reads (third-turn transcript persisted at 16,807 characters)
 - [x] Verify the refreshed Claude content-script path in Rajaneesh 1 Profile 1; stale loaded content.js syntax error cleared and the current Claude transcript was saved
 - [x] Scoped Agent Watch commit `e204207` created with implementation, regression tests and README/pcbridge handover updates; no push performed
+- [x] Agent Watch 0.3.13 archive change: 100 sidebar links per report; 100 chat archive entries per profile/provider; searchable date/title/URL/transcript index and explicit multi-URL transcript retrieval
+- [x] Archive tests cover 100-record retention, oldest-record eviction, date/content search, offset paging, selected transcript fetch ordering and sidebar-only links becoming dated after first observation

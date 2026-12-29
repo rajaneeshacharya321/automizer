@@ -14,7 +14,7 @@ import secrets
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import input_lock
@@ -28,6 +28,7 @@ SITES = {"https://claude.ai/": "claude", "https://chatgpt.com/": "chatgpt"}   # 
 STALE_S = 90
 KEEP_S = 24 * 3600
 SETTLE_S = 20       # a chat watched this long without a notice: one that appears now is new, not left over
+MAX_HISTORY_PER_PROFILE = 100
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 RESET = re.compile(r"(?:until|at|after|resets?|returns?)[\s,]+(?:on\s+)?(?:(today|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*),?\s+(?:at\s+)?|at\s+)?"
                    r"(?:(\d{1,2})(?::(\d\d))?\s*([ap])\.?m|([01]?\d|2[0-3]):([0-5]\d))", re.I)
@@ -187,7 +188,8 @@ class Store:
             profile_key = f"{email} {site}"
             history = self.history.setdefault(profile_key, [])
             previous = next((item for item in history if item.get("url") == url), None)
-            started = float(previous.get("started_at", now)) if previous else now
+            previous_started = float(previous.get("started_at", 0)) if previous else 0
+            started = previous_started if previous_started > 0 else now
             # The content script sends context="" on unchanged reports to avoid
             # retransmitting a large transcript every few seconds. Preserve the
             # last non-empty transcript instead of replacing it with that blank.
@@ -198,14 +200,12 @@ class Store:
                     "seen": now, "context": context}
             history[:] = [h for h in history if h.get("url") != url]
             history.append(item)
-            history.sort(key=lambda h: float(h.get("started_at", 0)), reverse=True)
-            del history[15:]
             # The provider's sidebar is ordered newest-first. It lets us recognise
             # an old conversation opened later without promoting it to latest.
             links = m.get("chat_links") if isinstance(m.get("chat_links"), list) else []
             for saved_link in history:
                 saved_link.pop("sidebar_rank", None)
-            for rank, link in enumerate(links[:15]):
+            for rank, link in enumerate(links[:MAX_HISTORY_PER_PROFILE]):
                 if not isinstance(link, dict):
                     continue
                 link_url = str(link.get("url", ""))[:300]
@@ -223,8 +223,10 @@ class Store:
             # Keep the transcript for every conversation we actually observe, not only
             # the sidebar's newest item. Sidebar rank still decides which conversation
             # is returned as latest; opening an older chat must not promote it.
-            history.sort(key=lambda h: (h.get("sidebar_rank", 999), -float(h.get("started_at", 0))))
-            del history[15:]
+            history.sort(key=lambda h: (0 if h.get("context") else 1,
+                                         h.get("sidebar_rank", 999),
+                                         -float(h.get("started_at", 0))))
+            del history[MAX_HISTORY_PER_PROFILE:]
             try:
                 self.history_path.parent.mkdir(parents=True, exist_ok=True)
                 self.history_path.write_text(json.dumps(self.history, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -335,6 +337,84 @@ def latest_context(data_dir, agent: dict) -> dict | None:
         for item in candidates[:15]
     ]
     return latest
+
+
+def history_index(data_dir, agent: dict, query: str = "", from_date: str = "",
+                  to_date: str = "", limit: int = MAX_HISTORY_PER_PROFILE,
+                  offset: int = 0) -> dict:
+    """List archived chat metadata (without transcripts), newest provider-sidebar chats first.
+
+    started_at means first observed by Agent Watch, not a provider-authored creation date.
+    A zero timestamp means the URL was discovered in the provider sidebar but its page
+    has not yet been opened and captured.
+    """
+    site = provider_key(agent.get("provider") or "")
+    email = str(agent.get("chrome_email") or "").casefold()
+    if not site or not email:
+        return {"total": 0, "offset": 0, "limit": 0, "entries": []}
+    if from_date:
+        date.fromisoformat(from_date)
+    if to_date:
+        date.fromisoformat(to_date)
+    store = Store(Path(data_dir) / "watch.json")
+    history = store.history.get(f"{email} {site}", [])
+    candidates = sorted(
+        history,
+        key=lambda h: (
+            0 if h.get("sidebar_rank") is not None else 1,
+            int(h.get("sidebar_rank", 999)) if h.get("sidebar_rank") is not None
+            else -float(h.get("started_at", 0)),
+        ),
+    )
+    needle = (query or "").strip().casefold()
+    matches = []
+    for item in candidates:
+        title = str(item.get("title") or "")
+        url = str(item.get("url") or "")
+        context = str(item.get("context") or "")
+        started = float(item.get("started_at") or 0)
+        first_seen = datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds") if started > 0 else ""
+        day = first_seen[:10]
+        if needle and needle not in title.casefold() and needle not in url.casefold() and needle not in context.casefold():
+            continue
+        if from_date and (not day or day < from_date):
+            continue
+        if to_date and (not day or day > to_date):
+            continue
+        snippet = ""
+        if needle and needle in context.casefold():
+            pos = context.casefold().find(needle)
+            snippet = context[max(0, pos - 100):pos + len(needle) + 180].replace("\n", " ")
+        matches.append({
+            "title": title,
+            "url": url,
+            "first_seen": first_seen or None,
+            "date_basis": "first_seen" if first_seen else "not_observed_yet",
+            "sidebar_rank": item.get("sidebar_rank"),
+            "transcript_chars": len(context),
+            "has_transcript": bool(context),
+            "snippet": snippet,
+        })
+    page_size = max(1, min(int(limit), MAX_HISTORY_PER_PROFILE))
+    start = max(0, int(offset))
+    return {
+        "total": len(matches),
+        "offset": start,
+        "limit": page_size,
+        "entries": matches[start:start + page_size],
+    }
+
+
+def contexts_for(data_dir, agent: dict, urls: list[str]) -> list[dict]:
+    """Fetch selected archived transcripts by exact URL, preserving the caller's order."""
+    site = provider_key(agent.get("provider") or "")
+    email = str(agent.get("chrome_email") or "").casefold()
+    if not site or not email:
+        return []
+    store = Store(Path(data_dir) / "watch.json")
+    history = store.history.get(f"{email} {site}", [])
+    by_url = {str(item.get("url") or ""): item for item in history}
+    return [dict(by_url[url]) for url in urls if url in by_url]
 
 
 def _mark_near(row: dict, store: Store) -> None:

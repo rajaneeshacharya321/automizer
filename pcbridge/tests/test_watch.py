@@ -177,6 +177,7 @@ def test_notice_patterns():
     assert '[data-dil-message-id][data-dil-response]' in src
     assert 'data-content-search-unit-key' in src
     assert 'compareDocumentPosition' in src
+    assert ').slice(0, 100);' in src  # archive 100 sidebar links per profile/provider
 
 
 def test_chatgpt_specific_limit_parser_patterns_and_scope():
@@ -296,6 +297,88 @@ def test_chat_history_preserves_context_when_unchanged_report_is_empty(tmp_path)
     store.report({**base, "context": updated, "context_changed": True}, t + 10)
     history = Store(path).history["a@x.com chatgpt"]
     assert history[0]["context"] == updated
+
+
+def test_chat_archive_retains_100_conversations_and_supports_date_search_and_selection(tmp_path):
+    path = tmp_path / "watch.json"
+    store = Store(path)
+    base = SEEN.timestamp()
+    email = "archive@example.com"
+    row = agent("Archive-Claude", email)
+    urls = []
+    latest_stamp = base
+
+    for number in range(105):
+        url = f"https://claude.ai/chat/archive-{number:03d}"
+        stamp = base + number * 86400
+        urls.append(url)
+        store.report({
+            "url": url,
+            "email": email,
+            "state": "quiet",
+            "chat_page": True,
+            "title": f"Archive conversation {number:03d}",
+            "context": f"user: prompt {number:03d}\\n\\nassistant: unique-evidence-{number:03d}",
+            "chat_links": [{"url": url, "title": f"Archive conversation {number:03d}"}],
+        }, stamp)
+        latest_stamp = stamp
+
+    history = Store(path).history[f"{email} claude"]
+    assert len(history) == 100
+    assert all(item["context"] for item in history)
+    assert any(item["url"] == urls[104] for item in history)
+    assert any(item["url"] == urls[5] for item in history)
+    assert not any(item["url"] == urls[4] for item in history)
+
+    day = datetime.fromtimestamp(latest_stamp).astimezone().date().isoformat()
+    index = watch.history_index(
+        tmp_path, row, query="unique-evidence-104", from_date=day, to_date=day,
+        limit=10, offset=0,
+    )
+    assert index["total"] == 1
+    entry = index["entries"][0]
+    assert entry["url"] == urls[104]
+    assert entry["has_transcript"] and entry["transcript_chars"] > 0
+    assert entry["date_basis"] == "first_seen"
+    assert "unique-evidence-104" in entry["snippet"]
+    page = watch.history_index(tmp_path, row, limit=10, offset=10)
+    assert page["total"] == 100 and page["offset"] == 10 and len(page["entries"]) == 10
+
+    selected = watch.contexts_for(tmp_path, row, [urls[5], urls[104]])
+    assert [item["url"] for item in selected] == [urls[5], urls[104]]
+    assert "unique-evidence-005" in selected[0]["context"]
+    assert "unique-evidence-104" in selected[1]["context"]
+
+
+def test_chat_archive_keeps_link_only_sidebar_entries_until_they_are_opened(tmp_path):
+    path = tmp_path / "watch.json"
+    store = Store(path)
+    current = "https://chatgpt.com/c/current"
+    older = "https://chatgpt.com/c/older"
+    now = SEEN.timestamp()
+    store.report({
+        "url": current, "email": "a@x.com", "state": "quiet", "chat_page": True,
+        "title": "Current", "context": "user: current prompt",
+        "chat_links": [{"url": current, "title": "Current"}, {"url": older, "title": "Older"}],
+    }, now)
+
+    index = watch.history_index(tmp_path, agent("A-GPT", "a@x.com", provider="openai"))
+    older_entry = next(item for item in index["entries"] if item["url"] == older)
+    assert older_entry["has_transcript"] is False
+    assert older_entry["first_seen"] is None
+    assert older_entry["date_basis"] == "not_observed_yet"
+
+    store.report({
+        "url": older, "email": "a@x.com", "state": "quiet", "chat_page": True,
+        "title": "Older", "context": "user: historical prompt\\n\\nassistant: historical answer",
+        "chat_links": [{"url": current, "title": "Current"}, {"url": older, "title": "Older"}],
+    }, now + 60)
+    opened = next(item for item in watch.history_index(
+        tmp_path, agent("A-GPT", "a@x.com", provider="openai")
+    )["entries"] if item["url"] == older)
+    assert opened["has_transcript"] is True
+    assert opened["first_seen"] is not None
+    assert opened["date_basis"] == "first_seen"
 
 
 def test_work_time_tracks_replying_and_resets_at_limit_reset(tmp_path, monkeypatch):
