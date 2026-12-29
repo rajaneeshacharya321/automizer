@@ -28,19 +28,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ---- colours (the PC window's) --------------------------------------------------------------------
-val Navy = Color(0xFF111A2B)
+val Navy = Color(0xFF17212F)
 val Blue = Color(0xFF2457D6)
 val Green = Color(0xFF1E8E5A)
 val Amber = Color(0xFFC77700)
 val Red = Color(0xFFC62F2F)
-val Grey = Color(0xFF8E9AB0)
+val Grey = Color(0xFF667085)
 
 private val light = lightColorScheme(
-    primary = Blue, onPrimary = Color.White, primaryContainer = Color(0xFFDCE6FF), onPrimaryContainer = Navy,
-    secondaryContainer = Color(0xFFDCE6FF), onSecondaryContainer = Navy, background = Color(0xFFE9EDF4),
-    onBackground = Navy, surface = Color.White, onSurface = Navy, onSurfaceVariant = Color(0xFF46536A),
+    primary = Blue, onPrimary = Color.White, primaryContainer = Color(0xFFDFE9FD), onPrimaryContainer = Navy,
+    secondaryContainer = Color(0xFFDFE9FD), onSecondaryContainer = Navy, background = Color(0xFFF4F6FA),
+    onBackground = Navy, surface = Color.White, onSurface = Navy, onSurfaceVariant = Color(0xFF667085),
     surfaceContainerLow = Color.White, surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFF4F6FA),
-    surfaceContainerHighest = Color.White, outline = Grey, outlineVariant = Color(0xFFCFD6E2), error = Red)
+    surfaceContainerHighest = Color.White, outline = Color(0xFFC9D1DE), outlineVariant = Color(0xFFE3E8F0), error = Red)
 private val dark = darkColorScheme(
     primary = Color(0xFF8FB0FF), onPrimary = Navy, primaryContainer = Color(0xFF23345C),
     onPrimaryContainer = Color(0xFFDCE6FF), secondaryContainer = Color(0xFF23345C),

@@ -126,6 +126,8 @@ PRESET_DESCRIPTIONS = {
     "Paper Focus": "Minimal rails · restrained labels · subtle ripple",
 }
 
+from .theme import SHARED_QSS
+
 CHAT_QSS = """
 QDialog { background: #ffffff; color: #111a2b; font-family: "Segoe UI"; font-size: 13px; }
 QLabel { color: #5b6780; font-size: 12px; }
@@ -162,7 +164,7 @@ QSplitter::handle { background: #e3e8f0; width: 1px; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: #c3cad6; border-radius: 3px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-"""
+""" + SHARED_QSS
 
 class Settings:
     def __init__(self, path):

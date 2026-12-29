@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QHBoxLayout, QListWidget, QStackedWidget, QWidget
 
 from .home_page import HomePage
 from .projects_view import ProjectsView
+from .theme import SHARED_QSS
 
 STYLE = """
 QWidget { font-family: "Segoe UI"; font-size: 14px; color: #111a2b; }
@@ -37,8 +38,8 @@ QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; border:
 QScrollBar::handle:vertical { background: #b8c1d1; border-radius: 3px; min-height: 40px; }
 QScrollBar::handle:vertical:hover { background: #7d8aa3; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-"""
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"""
+STYLE += SHARED_QSS
 
 
 class MainWindow(QWidget):
