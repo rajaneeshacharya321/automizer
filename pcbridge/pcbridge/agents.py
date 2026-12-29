@@ -532,6 +532,8 @@ class AgentHub:
             now = time.time()
             agents = [self._presence(a, now) for a in self._accounts.values()]
             unread = {}
+            from . import watch      # the PC chat window reads this list, so it needs the live tab states too
+            watch.annotate(agents, self.root.parent)
             for m in self._messages:
                 if "owner" in m.get("to_ids", []) and "owner" not in m.get("read_by", []):
                     ch = m.get("channel", "general")
@@ -608,9 +610,52 @@ class AgentHub:
     _TASK_STATES = {"open", "in_progress", "blocked", "done"}
     _PRIORITY = {"high": 0, "normal": 1, "low": 2}
 
+    def _task_key(self, t):
+        """Priority first, then the hand-set order (age for tasks nobody has moved)."""
+        return (self._PRIORITY.get(t["priority"], 1), t.get("order", t["created_at"]))
+
     def _task_public(self, t):
         return {k: t.get(k) for k in ("id", "title", "details", "priority", "status", "assignee", "assignee_id",
-                                       "created_by", "created_at", "updated_at", "notes")}
+                                       "created_by", "created_at", "updated_at", "notes", "order", "ranked_by")}
+
+    def _rank(self, task_id: str, priority: str, move: str, by: str):
+        task = next((t for t in self._tasks if t["id"] == (task_id or "").strip().lower()), None)
+        if not task:
+            raise AgentError("Task not found.")
+        if by != "You" and task.get("ranked_by") == "You":
+            raise AgentError("The owner ranked this task; only the owner can change it.")
+        priority, move = (priority or "").strip().lower(), (move or "").strip().lower()
+        if priority and priority not in self._PRIORITY:
+            raise AgentError("Priority must be high, normal or low.")
+        if move not in ("", "top", "up", "down", "bottom"):
+            raise AgentError("Move must be top, up, down or bottom.")
+        if priority:
+            task["priority"] = priority
+        if move:
+            peers = sorted((t for t in self._tasks if t["status"] != "done" and t["priority"] == task["priority"]),
+                           key=self._task_key)
+            if task not in peers:
+                raise AgentError("A finished task cannot be moved.")
+            at = peers.index(task)
+            to = {"top": 0, "up": max(at - 1, 0), "down": min(at + 1, len(peers) - 1), "bottom": len(peers) - 1}[move]
+            peers.insert(to, peers.pop(at))
+            keys, last = sorted(t.get("order", t["created_at"]) for t in peers), float("-inf")
+            for t, key in zip(peers, keys):
+                t["order"] = last = max(key, last + 0.001)   # equal times would make a move do nothing
+        task.update(ranked_by=by, updated_at=time.time())
+        self._save(self.tasks_path, self._tasks)
+        return self._task_public(task)
+
+    def rank_task(self, token: str, task_id: str, priority: str = "", move: str = ""):
+        with self._lock:
+            a = self._auth(token)
+            task = self._rank(task_id, priority, move, a["username"])
+            self.audit("agent_task_ranked", agent_id=a["id"], task=task["id"])
+            return task
+
+    def owner_rank_task(self, task_id: str, priority: str = "", move: str = ""):
+        with self._lock:
+            return self._rank(task_id, priority, move, "You")
 
     def _new_task(self, title: str, details: str, priority: str, created_by: str):
         title = (title or "").strip()
@@ -651,7 +696,7 @@ class AgentHub:
             rows = [t for t in self._tasks if not status or t["status"] == status]
             if not status:  # default view: unfinished work first, ordered by priority then age
                 rows = [t for t in rows if t["status"] != "done"]
-            rows.sort(key=lambda t: (self._PRIORITY.get(t["priority"], 1), t["created_at"]))
+            rows.sort(key=self._task_key)
             return [self._task_public(t) for t in rows[:max(1, min(int(limit), 200))]]
 
     def _assignee_stalled(self, task, now: float) -> bool:
@@ -688,7 +733,7 @@ class AgentHub:
                 if not candidates:
                     raise AgentError("No open tasks for you. Tasks you released are skipped here (claim one by id to take it back). "
                                      "Add one with agent_task_add, review another agent's work, or add tests and docs.")
-                candidates.sort(key=lambda t: (self._PRIORITY.get(t["priority"], 1), t["created_at"]))
+                candidates.sort(key=self._task_key)
                 task = candidates[0]
             if task["status"] == "done":
                 raise AgentError("That task is already done.")

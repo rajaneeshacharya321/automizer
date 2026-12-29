@@ -187,6 +187,14 @@ def overlay_app(ctx: Ctx) -> Starlette:
                             ctx.bus.publish("chat_update", tasks=True)
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_rank_task":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            hub.owner_rank_task(str(msg.get("id") or ""), str(msg.get("priority") or ""), str(msg.get("move") or ""))
+                            ctx.bus.publish("chat_update", tasks=True)
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
                 elif kind == "chat_register_agent":
                     hub = getattr(ctx, "agents", None)
                     if hub is not None:

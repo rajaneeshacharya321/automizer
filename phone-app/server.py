@@ -116,10 +116,12 @@ def roster() -> list[dict]:
 
 def queue_tasks() -> list[dict]:
     tasks = read_json("tasks.json", [])
-    keep = ("id", "title", "details", "priority", "status", "assignee", "updated_at")
+    keep = ("id", "title", "details", "priority", "status", "assignee", "updated_at", "created_by", "ranked_by")
+    level = {"high": 0, "normal": 1, "low": 2}
+    tasks = sorted(tasks, key=lambda t: (level.get(t["priority"], 1), t.get("order", t.get("created_at", 0))))
     rows = [{k: t.get(k) for k in keep} for t in tasks]
-    open_first = sorted((t for t in rows if t["status"] != "done"), key=lambda t: t["priority"] != "high")
-    return open_first + [t for t in rows if t["status"] == "done"][-20:][::-1]
+    done = sorted((t for t in rows if t["status"] == "done"), key=lambda t: t["updated_at"] or 0, reverse=True)
+    return [t for t in rows if t["status"] != "done"] + done[:20]
 
 
 # ---- waking agents ------------------------------------------------------------------------------
@@ -299,6 +301,10 @@ def post(path: str, c: dict):
     elif path == "/api/project/task":
         return {"added": need_projects().add_task(c["project"], c["title"])}
     elif path == "/api/task":
+        if c.get("id"):                          # re-rank an existing task
+            hub({"type": "chat_rank_task", "id": c["id"], "priority": c.get("priority", ""),
+                 "move": c.get("move", "")}, "chat_update")
+            return {}
         hub({"type": "chat_add_task", "title": c["title"], "details": c.get("details", ""),
              "priority": c.get("priority", "normal")}, "chat_update")
     elif path == "/api/chat":

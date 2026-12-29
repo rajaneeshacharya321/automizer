@@ -200,27 +200,68 @@ private fun AgentCard(agent: Agent) = Panel {
 @Composable
 private fun TaskQueue() {
     var adding by remember { mutableStateOf(false) }
+    var showDone by remember { mutableStateOf(false) }
+    var mineOnly by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf<String?>(null) }
     val tasks = AppState.overview?.tasks
     PageList {
         item {
             Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("New task") }
         }
         if (tasks == null) item { Loading() }
-        else if (tasks.isEmpty()) item { Muted("No tasks in the queue.") }
-        else items(tasks) { t ->
-            Panel {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Dot(when (t.status) { "done" -> Green; "in_progress" -> Blue; "blocked" -> Red; else -> Grey })
-                    Text(t.title, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+        else {
+            val todo = tasks.filter { it.status != "done" }
+            val done = tasks.filter { it.status == "done" }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!showDone, { showDone = false }, label = { Text("To do ${todo.size}") })
+                    FilterChip(showDone, { showDone = true }, label = { Text("Finished ${done.size}") })
+                    FilterChip(mineOnly, { mineOnly = !mineOnly }, label = { Text("Added by me") })
                 }
-                Muted(listOf(t.id, statusWord(t.status), if (t.priority == "high") "high priority" else "", t.assignee)
-                    .filter { it.isNotBlank() }.joinToString(" · "))
-                if (t.details.isNotBlank()) Text(t.details, style = MaterialTheme.typography.bodySmall, maxLines = 4,
-                    overflow = TextOverflow.Ellipsis)
+            }
+            val shown = (if (showDone) done else todo).filter { !mineOnly || it.createdBy == "You" }
+            if (shown.isEmpty()) item { Muted("No tasks here.") }
+            val levels = if (showDone) listOf("" to "Recently finished")
+                else listOf("high" to "High priority", "normal" to "Normal", "low" to "Low")
+            levels.forEach { (level, title) ->
+                val rows = shown.filter { showDone || it.priority == level }
+                if (rows.isNotEmpty()) {
+                    item { SectionTitle("$title (${rows.size})") }
+                    items(rows) { t -> QueueCard(t, open == t.id) { open = if (open == t.id) null else t.id } }
+                }
             }
         }
     }
     if (adding) NewQueueTask { adding = false }
+}
+
+@Composable
+private fun QueueCard(t: QueueTask, expanded: Boolean, toggle: () -> Unit) = Panel(onClick = toggle) {
+    fun rank(field: String, value: String) = AppState.change("Ranking saved") {
+        Api.post("/api/task", "id" to t.id, field to value)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Dot(when (t.status) { "done" -> Green; "in_progress" -> Blue; "blocked" -> Red; else -> Grey })
+        Text(t.title, Modifier.weight(1f), fontWeight = FontWeight.Medium,
+            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+    }
+    Muted(listOf(t.id, statusWord(t.status), t.assignee, if (t.createdBy.isBlank()) "" else "added by ${t.createdBy}",
+        if (t.pinned) "ranked by you" else "").filter { it.isNotBlank() }.joinToString(" \u00b7 "))
+    if (!expanded) return@Panel
+    if (t.details.isNotBlank()) Text(t.details, style = MaterialTheme.typography.bodySmall)
+    if (t.status == "done") return@Panel
+    HorizontalDivider()
+    Muted("Priority")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("high" to "High", "normal" to "Normal", "low" to "Low").forEach { (level, word) ->
+            FilterChip(t.priority == level, { rank("priority", level) }, label = { Text(word) })
+        }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("top" to "Do first", "up" to "Move up", "down" to "Move down").forEach { (move, word) ->
+            OutlinedButton(onClick = { rank("move", move) }) { Text(word) }
+        }
+    }
 }
 
 /** Automizer's own chat. "/wake ..." opens the wake page instead of sending. */

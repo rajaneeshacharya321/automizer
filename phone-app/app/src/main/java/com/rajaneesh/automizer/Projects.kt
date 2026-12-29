@@ -48,7 +48,7 @@ fun ProjectsScreen() {
         item { Header("Projects") }
         if (data == null) item { Loading() }
         else if (data.projects.isEmpty()) item { Muted("No projects found on the PC.") }
-        else items(data.projects) { ProjectCard(it) }
+        else items(data.projects.sortedByDescending { it.tasks - (it.counts["Done"] ?: 0) }) { ProjectCard(it) }
     }
 }
 
@@ -60,6 +60,7 @@ fun ProjectScreen(name: String) {
     var open by remember(name) { mutableStateOf<String?>(null) }
     var shown by remember(name) { mutableStateOf(groupColors.keys - "Done") }
     var adding by remember(name) { mutableStateOf(false) }
+    var search by remember(name) { mutableStateOf("") }
 
     LiveEffect(name to version) {
         try {
@@ -103,8 +104,12 @@ fun ProjectScreen(name: String) {
                     CountLegend(counts)
                 }
             }
+            item {
+                OutlinedTextField(search, { search = it }, label = { Text("Search tasks") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+            }
             groupColors.keys.forEach { group ->
-                val rows = all.filter { it.group == group }
+                val rows = all.filter { it.group == group && (search.isBlank() || "${it.id} ${it.title}".contains(search.trim(), ignoreCase = true)) }
                 if (rows.isNotEmpty()) {
                     item {
                         TextButton(onClick = { shown = if (group in shown) shown - group else shown + group },
@@ -117,7 +122,7 @@ fun ProjectScreen(name: String) {
                             Text(if (group in shown) "Hide" else "Show")
                         }
                     }
-                    if (group in shown) items(rows) { task ->
+                    if (group in shown || search.isNotBlank()) items(rows) { task ->
                         val key = task.file + task.id + task.title
                         TaskCard(name, task, open == key, toggle = { open = if (open == key) null else key }, edit = ::edit)
                     }

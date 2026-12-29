@@ -13,7 +13,7 @@ data class Agent(
     val openChat: Boolean, val openChatCount: Int, val model: String, val plan: String,
     val nearLimit: Boolean = false, val nearPercent: Int = 0, val nearReset: String = "",
 )
-data class QueueTask(val id: String, val title: String, val details: String, val priority: String, val status: String, val assignee: String)
+data class QueueTask(val id: String, val title: String, val details: String, val priority: String, val status: String, val assignee: String, val createdBy: String = "", val pinned: Boolean = false)
 data class Project(val name: String, val tasks: Int, val counts: Map<String, Int>, val steps: Int, val stepsDone: Int)
 data class Step(val done: Boolean, val label: String)
 data class ProjectTask(val id: String, val title: String, val about: String, val group: String, val file: String, val why: String, val steps: List<Step>)
@@ -97,7 +97,7 @@ private fun formatReset(raw: String): String {
 }
 
 fun parseQueueTask(j: JSONObject) = QueueTask(j.text("id"), j.text("title"), j.text("details"), j.text("priority"),
-    j.text("status"), j.text("assignee"))
+    j.text("status"), j.text("assignee"), j.text("created_by"), j.text("ranked_by") == "You")
 
 fun parseProject(j: JSONObject): Project {
     val counts = j.optJSONObject("counts")

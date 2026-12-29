@@ -249,6 +249,14 @@ def register(server, ctx):
             return str(e)
 
     @server.tool()
+    async def agent_task_rank(token: str, task_id: str, priority: str = "", move: str = "") -> str:
+        """Re-rank a queued task. priority: high, normal or low. move: top, up, down or bottom among tasks of the same priority. Keep high for work that really is urgent. Tasks the owner ranked cannot be changed by agents."""
+        try:
+            return str(hub.rank_task(token, task_id, priority, move))
+        except AgentError as e:
+            return str(e)
+
+    @server.tool()
     async def agent_tasks(token: str, status: str = "", limit: int = 50) -> str:
         """List the shared task queue. With no status: unfinished tasks, high priority first. Or filter by open, in_progress, blocked or done. Look here whenever you finish something and need your next piece of work."""
         try:

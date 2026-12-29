@@ -4,6 +4,7 @@ import time
 from datetime import datetime, timedelta
 
 from pcbridge import watch
+from pcbridge.agents import AgentHub
 from pcbridge.overlay.roster_view import row_for
 
 
@@ -29,3 +30,12 @@ def test_writing_stays_working_and_says_near_limit(tmp_path):
 
 def test_passed_reset_is_free_again(tmp_path):
     assert row_for(_rows(tmp_path, hours=-1))["state"] == "free"
+
+
+def test_pc_window_snapshot_carries_the_live_state(tmp_path):
+    hub = AgentHub(tmp_path)
+    hub.register("AgentAlpha", "a-strong-password-123", "Claude")
+    token = hub.login("AgentAlpha", "a-strong-password-123")
+    hub.bind_chrome_profile(token, {"dir": "Profile 1", "name": "x", "email": "a@b.c"})
+    _rows(tmp_path, "replying")
+    assert row_for(hub.owner_snapshot()["agents"][0])["state"] == "working"
