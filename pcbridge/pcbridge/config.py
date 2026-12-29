@@ -72,6 +72,10 @@ DEFAULTS: dict = {
         "http_allow_private": False,   # true: also allow your own network (192.168.x.x ...); this PC is never allowed
         "blocked_hosts": [],           # extra hosts refused (anthropic.com and your tunnel host always are)
     },
+    "auralis": {                       # find-my-phone through the Auralis server on this PC; nothing is registered until both are set
+        "url": "",                     # this PC only, with the port, e.g. "http://127.0.0.1:8787"
+        "config_file": "",             # absolute path of Auralis's access-config.local.json (holds controllerToken)
+    },
     "scout": {                         # link to the Manga Scout Chrome extension (your real browser); needs [workspace] roots
         "enabled": False,              # true: open a local-only websocket for the extension and register the scout_* tools
         "port": 8767,                  # 127.0.0.1 only, never tunnel it; must differ from server.port and server.overlay_port
