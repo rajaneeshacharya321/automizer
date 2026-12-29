@@ -61,10 +61,10 @@ fun SettingsScreen() {
                     NumberField("Most per chat", most, Modifier.weight(1f)) { most = it }
                 }
                 OutlinedTextField(text, { text = it.take(500) }, label = { Text("Message") }, modifier = Modifier.fillMaxWidth())
-                Button(enabled = minutes.toIntOrNull() != null && most.toIntOrNull() != null, onClick = {
+                Primary("Save", enabled = minutes.toIntOrNull() != null && most.toIntOrNull() != null) {
                     save("Saved", "/api/modes", "nudge_minutes" to (minutes.toIntOrNull() ?: 3),
                         "nudge_max" to (most.toIntOrNull() ?: 3), "nudge_text" to text)
-                }) { Text("Save") }
+                }
             }
         }
         item {
@@ -72,8 +72,8 @@ fun SettingsScreen() {
                 PanelTitle("Popup buttons")
                 Muted("$pictures taught buttons. While Close popups is on, a taught button is clicked when it shows in an AI chat.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { AppState.go(Section.Screen) }) { Text("Teach on PC screen") }
-                    if (pictures > 0) TextButton(onClick = { confirm = "forget" }) { Text("Forget all") }
+                    Outline("Teach on PC screen") { AppState.go(Section.Screen) }
+                    if (pictures > 0) Danger("Forget all") { confirm = "forget" }
                 }
             }
         }
@@ -93,16 +93,14 @@ fun SettingsScreen() {
             Panel {
                 PanelTitle("Connection")
                 Muted("PC at ${Store.host}. The PC’s certificate is pinned.")
-                OutlinedButton(onClick = { confirm = "unpair" }) { Text("Unpair") }
+                Outline("Unpair") { confirm = "unpair" }
             }
         }
         item {
             Panel {
                 PanelTitle("App")
                 Muted("Version code ${Updater.version(context)}")
-                Button(onClick = { AppState.scope.launch { Updater.check(context, manual = true) } }) {
-                    Text("Check for update")
-                }
+                Outline("Check for update") { AppState.scope.launch { Updater.check(context, manual = true) } }
                 Updater.status?.let { Muted(it) }
             }
         }
@@ -121,12 +119,12 @@ fun SettingsScreen() {
             title = { Text(if (unpair) "Unpair this phone?" else "Forget all taught buttons?") },
             text = { Text(if (unpair) "You will need the pairing code to connect again." else "They are deleted from the PC.") },
             confirmButton = {
-                TextButton(onClick = {
+                Primary(if (unpair) "Unpair" else "Forget") {
                     confirm = null
                     if (unpair) AppState.unpair() else save("Forgotten", "/api/forget")
-                }) { Text(if (unpair) "Unpair" else "Forget") }
+                }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+            dismissButton = { Outline("Cancel") { confirm = null } },
         )
     }
 }

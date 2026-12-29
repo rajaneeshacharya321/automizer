@@ -5,13 +5,12 @@ package com.rajaneesh.automizer
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
@@ -52,7 +51,9 @@ fun ProjectsScreen() {
         item { ProgressStylePicker() }
         if (data == null) item { Loading() }
         else if (data.projects.isEmpty()) item { Muted("No projects found on the PC.") }
-        else items(data.projects.sortedByDescending { it.tasks - (it.counts["Done"] ?: 0) }) { ProjectCard(it) }
+        else item {
+            Group(data.projects.sortedByDescending { it.tasks - (it.counts["Done"] ?: 0) }, { it.name }) { ProjectRow(it) }
+        }
     }
 }
 
@@ -120,13 +121,8 @@ fun ProjectScreen(name: String) {
             it.group == group && (query.isEmpty() || "${it.id} ${it.title}".contains(query, ignoreCase = true))
         }.keys.toList()
         DragGroup(group, rows, if (group in shown || query.isNotEmpty()) rows else emptyList(), group in STATUSES) {
-            TextButton(onClick = { shown = if (group in shown) shown - group else shown + group },
-                modifier = Modifier.fillMaxWidth()) {
-                Dot(groupColors.getValue(group))
-                Spacer(Modifier.width(10.dp))
-                Text("${groupWord(group)} (${rows.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
-                Text(if (group in shown) "Hide" else "Show")
+            GroupHeading(groupWord(group), rows.size, group in shown || query.isNotEmpty(), groupColors.getValue(group)) {
+                shown = if (group in shown) shown - group else shown + group
             }
         }
     }
@@ -139,9 +135,9 @@ fun ProjectScreen(name: String) {
             }
         }
         if (picked.isNotEmpty()) SelectionBar(picked.size, { selected.clear() }) {
-            if (picked.size == 1) TextButton(onClick = { editing = picked.first() }) { Text("Edit") }
+            if (picked.size == 1) Outline("Edit") { editing = picked.first() }
             MenuButton("Status", STATUSES.map { it to groupWord(it) }) { change("status", picked, "group" to it) }
-            TextButton(onClick = { deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            Danger("Delete") { deleting = true }
         }
         DragList(
             groups, label = { byKey[it]?.title.orEmpty() }, canDrag = query.isEmpty(), onHold = ::toggle,
@@ -154,31 +150,27 @@ fun ProjectScreen(name: String) {
                     "before" to neighbour(drop.before), "after" to neighbour(drop.after))
             },
             top = {
-                failed?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+                failed?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (all == null) {
-                    if (failed == null) item { Loading() }
+                    if (failed == null) Loading()
                 } else {
-                    item {
-                        val counts = all.groupingBy { it.group }.eachCount()
-                        Panel {
-                            val done = counts["Done"] ?: 0
-                            Row(verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                if (AppState.barProgress) Text("${if (all.isEmpty()) 0 else done * 100 / all.size}%",
-                                    style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = Green)
-                                else ProgressRing(counts, 84)
-                                Muted("$done of ${all.size} tasks finished")
-                            }
-                            if (AppState.barProgress) StackBar(counts)
-                            CountLegend(counts)
+                    val counts = all.groupingBy { it.group }.eachCount()
+                    Panel {
+                        val done = counts["Done"] ?: 0
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            if (AppState.barProgress) Text("${if (all.isEmpty()) 0 else done * 100 / all.size}%",
+                                style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = Green)
+                            else ProgressRing(counts, 84)
+                            Muted("$done of ${all.size} tasks finished")
                         }
+                        if (AppState.barProgress) StackBar(counts)
+                        CountLegend(counts)
                     }
-                    item { ProgressStylePicker() }
-                    item {
-                        OutlinedTextField(search, { search = it }, label = { Text("Search tasks") }, singleLine = true,
-                            modifier = Modifier.fillMaxWidth())
-                    }
-                    item { Muted("Hold a task to select it. Hold and move to drag it up, down or into another status.") }
+                    ProgressStylePicker()
+                    OutlinedTextField(search, { search = it }, label = { Text("Search tasks") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), colors = fieldColors())
+                    Muted("Hold a task to select it. Hold and move to drag it up, down or into another status.")
                 }
             },
         ) { key ->
@@ -213,16 +205,15 @@ fun ProjectScreen(name: String) {
 private fun TaskCard(
     project: String, t: ProjectTask, expanded: Boolean, selected: Boolean, toggle: () -> Unit,
     edit: (String, Array<out Pair<String, Any>>) -> Unit, rename: () -> Unit, delete: () -> Unit,
-) = StripeCard(groupColors[t.group] ?: Grey, onClick = toggle, selected = selected) {
-    ExpandTitle(t.title, expanded)
+) = ListRow(onClick = toggle, selected = selected) {
     val stepsDone = t.steps.count { it.done }
     val reason = if (t.group == "At launch") WAITS.firstOrNull { it.first == t.wait }?.second.orEmpty() else ""
     val facts = listOf(t.id, if (t.steps.isEmpty()) "" else "$stepsDone of ${t.steps.size} steps", reason)
         .filter { it.isNotEmpty() }.joinToString(" · ")
-    if (facts.isNotEmpty()) Muted(facts)
+    ExpandTitle(t.title, expanded, facts, if (t.group == "Blocked") Amber else Color.Unspecified)
     if (t.steps.isNotEmpty()) LinearProgressIndicator(progress = { stepsDone.toFloat() / t.steps.size },
         modifier = Modifier.fillMaxWidth(), color = Green, trackColor = MaterialTheme.colorScheme.outlineVariant)
-    if (!expanded) return@StripeCard
+    if (!expanded) return@ListRow
     HorizontalDivider()
     if (t.about.isNotEmpty()) Text(t.about, style = MaterialTheme.typography.bodyMedium)
     if (t.why.isNotEmpty() && t.why != "-") Muted("Finished when: ${t.why}")
@@ -240,30 +231,30 @@ private fun TaskCard(
     Muted("This task is: ${groupWord(t.group).lowercase()}. Tap another to change it.")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         STATUSES.forEach { group ->
-            FilterChip(t.group == group, { status(group) }, label = { Text(groupWord(group)) })
+            Chip(t.group == group, groupWord(group)) { status(group) }
         }
     }
     if (t.group == "At launch") {
         Muted("Saved for launch because:")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            WAITS.forEach { (wait, word) -> FilterChip(t.wait == wait, { status("At launch", wait) }, label = { Text(word) }) }
+            WAITS.forEach { (wait, word) -> Chip(t.wait == wait, word) { status("At launch", wait) } }
         }
     }
     val label = if (t.id.isEmpty()) t.title else "${t.id} ${t.title}"
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = {
+        Primary("Give to agent") {
             AppState.push(Page.WakePage(
                 "{agent}, in the project “$project” please take this task: $label (file ${t.file}). " +
                     "Log in to Automizer as {agent} and update the project files as you go.",
                 pickNone = true,
             ))
-        }) { Text("Give to agent") }
-        OutlinedButton(onClick = {
+        }
+        Outline("Add to queue") {
             AppState.change("Added to the queue") {
                 Api.post("/api/task", "title" to "$project: $label".take(160), "details" to "File: ${t.file}")
             }
-        }) { Text("Add to queue") }
-        TextButton(onClick = rename) { Text("Edit") }
-        TextButton(onClick = delete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        }
+        Outline("Edit", onClick = rename)
+        Danger("Delete", delete)
     }
 }

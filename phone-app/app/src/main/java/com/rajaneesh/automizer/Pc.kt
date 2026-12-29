@@ -5,6 +5,7 @@ package com.rajaneesh.automizer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -112,7 +113,7 @@ fun PcScreen() {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 16.dp)) {
             Header("PC screen") {
-                if (zoom > 1f) TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("Reset zoom") }
+                if (zoom > 1f) Outline("Reset zoom") { zoom = 1f; pan = Offset.Zero }
             }
         }
         failed?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
@@ -175,11 +176,9 @@ fun PcScreen() {
             }
         }
         FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(tool == Tool.Keyboard, { tool = if (tool == Tool.Keyboard) Tool.None else Tool.Keyboard },
-                label = { Text("Keyboard") })
-            FilterChip(tool == Tool.Touchpad, { tool = if (tool == Tool.Touchpad) Tool.None else Tool.Touchpad },
-                label = { Text("Touchpad") })
-            FilterChip(teaching, { teaching = !teaching; box = null }, label = { Text("Teach popup") })
+            Chip(tool == Tool.Keyboard, "Keyboard") { tool = if (tool == Tool.Keyboard) Tool.None else Tool.Keyboard }
+            Chip(tool == Tool.Touchpad, "Touchpad") { tool = if (tool == Tool.Touchpad) Tool.None else Tool.Touchpad }
+            Chip(teaching, "Teach popup") { teaching = !teaching; box = null }
         }
         Box(Modifier.padding(horizontal = 16.dp)) {
             Muted(if (teaching) "Drag a box around the popup’s close button."
@@ -199,7 +198,7 @@ private fun Keys(send: Send) {
     Column(Modifier.padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), maxLines = 3,
-                placeholder = { Text("Type on the PC") })
+                placeholder = { Text("Type on the PC") }, colors = fieldColors())
             IconButton(onClick = {
                 if (text.isNotEmpty()) {
                     send(arrayOf("k" to "text", "t" to text))
@@ -231,8 +230,9 @@ private fun Touchpad(send: Send) {
     }
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
-            Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(16.dp))
+            Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surface)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
                 .pointerInput(Unit) {
                     detectDragGestures { change, delta ->
                         change.consume()
@@ -245,10 +245,10 @@ private fun Touchpad(send: Send) {
             contentAlignment = Alignment.Center,
         ) { Muted("Drag to move · tap to click · hold for right click") }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = { send(arrayOf("k" to "left")) }) { Text("Left") }
-            FilledTonalButton(onClick = { send(arrayOf("k" to "right")) }) { Text("Right") }
-            OutlinedButton(onClick = { send(arrayOf("k" to "scroll", "y" to 360)) }) { Text("Scroll ↑") }
-            OutlinedButton(onClick = { send(arrayOf("k" to "scroll", "y" to -360)) }) { Text("Scroll ↓") }
+            Outline("Left") { send(arrayOf("k" to "left")) }
+            Outline("Right") { send(arrayOf("k" to "right")) }
+            Outline("Scroll ↑") { send(arrayOf("k" to "scroll", "y" to 360)) }
+            Outline("Scroll ↓") { send(arrayOf("k" to "scroll", "y" to -360)) }
         }
     }
 }

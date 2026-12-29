@@ -9,6 +9,7 @@ import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -23,9 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -39,10 +39,10 @@ fun AgentsScreen() {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 16.dp)) {
             Header("Agents") {
-                TextButton(onClick = { AppState.push(Page.WakePage(WAKE_MESSAGE)) }) { Text("Wake") }
+                Outline("Wake all") { AppState.push(Page.WakePage(WAKE_MESSAGE)) }
             }
         }
-        PrimaryTabRow(selectedTabIndex = AppState.agentTab) {
+        PrimaryTabRow(selectedTabIndex = AppState.agentTab, containerColor = MaterialTheme.colorScheme.surface) {
             listOf("Agents", "Queue", "Chat").forEachIndexed { index, label ->
                 Tab(AppState.agentTab == index, { AppState.agentTab = index }, text = { Text(label) })
             }
@@ -62,7 +62,7 @@ private fun AgentList() {
     var providerFilter by remember { mutableStateOf("all") }
     PageList {
         item {
-            Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Add agent") }
+            Primary("Add agent", Modifier.fillMaxWidth().padding(top = 8.dp)) { adding = true }
         }
         if (data == null) item { Loading() }
         else {
@@ -72,14 +72,14 @@ private fun AgentList() {
             val claude = all.count { agentProvider(it) == "claude" }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(providerFilter == "all", { providerFilter = "all" }, label = { Text("All ${all.size}") })
-                    FilterChip(providerFilter == "chatgpt", { providerFilter = "chatgpt" }, label = { Text("ChatGPT $chatgpt") })
-                    FilterChip(providerFilter == "claude", { providerFilter = "claude" }, label = { Text("Claude $claude") })
+                    Chip(providerFilter == "all", "All ${all.size}") { providerFilter = "all" }
+                    Chip(providerFilter == "chatgpt", "ChatGPT $chatgpt") { providerFilter = "chatgpt" }
+                    Chip(providerFilter == "claude", "Claude $claude") { providerFilter = "claude" }
                 }
             }
             val visible = all.filter { providerFilter == "all" || agentProvider(it) == providerFilter }
             if (visible.isEmpty()) item { Muted("No agents in this provider.") }
-            else items(visible, key = { it.name }) { AgentCard(it) }
+            else item { Group(visible, { it.name }) { AgentCard(it) } }
         }
     }
     if (adding) AddAgent { adding = false }
@@ -100,26 +100,26 @@ private fun AddAgent(close: () -> Unit) {
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("claude" to "Claude", "chatgpt" to "ChatGPT").forEach { (key, word) ->
-                        FilterChip(provider == key, { provider = key }, label = { Text(word) })
+                        Chip(provider == key, word) { provider = key }
                     }
                 }
                 Text("Plan", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("Free", "Plus", "Pro", "Business", "unknown").forEach { value ->
-                        FilterChip(plan == value, { plan = value }, label = { Text(value) })
+                        Chip(plan == value, value) { plan = value }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = name.length >= 3, onClick = {
+            Primary("Add", enabled = name.length >= 3) {
                 AppState.change("Agent added") {
                     Api.post("/api/agent/add", "username" to name, "provider" to provider, "model" to model, "plan" to plan)
                 }
                 close()
-            }) { Text("Add") }
+            }
         },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+        dismissButton = { Outline("Cancel", onClick = close) })
 }
 
 /** Pick the Chrome profile (on the PC) that this agent's chat runs in. */
@@ -144,34 +144,36 @@ private fun ProfilePicker(agent: Agent, close: () -> Unit) {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                 failed?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (profiles == null && failed == null) Loading()
-                profiles?.forEach { (dir, label) -> TextButton(onClick = { bind(dir) }) { Text(label.ifBlank { dir }) } }
+                profiles?.forEach { (dir, label) ->
+                    ListRow(onClick = { bind(dir) }) { Text(label.ifBlank { dir }) }
+                    HorizontalDivider()
+                }
             }
         },
-        confirmButton = { TextButton(onClick = { bind("") }) { Text("No profile") } },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+        confirmButton = { Outline("No profile") { bind("") } },
+        dismissButton = { Outline("Cancel", onClick = close) })
 }
 
 @Composable
-private fun AgentCard(agent: Agent) = Panel {
+private fun AgentCard(agent: Agent) = ListRow {
     var menu by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     AgentRow(agent)
     val modelPlan = listOf(agent.model, agent.plan).filter { it.isNotBlank() && !it.equals("unknown", true) }
-    if (modelPlan.isNotEmpty()) Muted(modelPlan.joinToString(" · "))
-    val where = listOf(agent.provider, agent.profile).filter { it.isNotBlank() }.joinToString(" · ")
-    if (where.isNotEmpty()) Muted(where)
+    val facts = (modelPlan + listOf(agent.provider, agent.profile)).filter { it.isNotBlank() }.joinToString(" · ")
+    if (facts.isNotEmpty()) Muted(facts)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilledTonalButton(onClick = { AppState.push(Page.WakePage(WAKE_MESSAGE, only = setOf(agent.name))) }) { Text("Wake") }
-        OutlinedButton(onClick = {
+        Outline("Wake") { AppState.push(Page.WakePage(WAKE_MESSAGE, only = setOf(agent.name))) }
+        Outline("Message") {
             AppState.change("Opened DM with ${agent.name}") {
                 val room = Api.post("/api/agent/dm", "username" to agent.name)
                 AppState.channel = room.text("channel")
                 AppState.agentTab = 2
             }
-        }) { Text("Message") }
+        }
         Box {
-            TextButton(onClick = { menu = true }) { Text("Manage") }
+            Outline("Manage") { menu = true }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 listOf("available", "limited", "offline", "unknown").forEach { status ->
                     DropdownMenuItem(text = { Text("Mark ${statusWord(status)}") }, onClick = {
@@ -190,12 +192,12 @@ private fun AgentCard(agent: Agent) = Panel {
     if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { Text("Delete ${agent.name}?") },
         text = { Text("This removes the account for good. Its unfinished tasks go back to the queue.") },
         confirmButton = {
-            TextButton(onClick = {
+            Danger("Delete") {
                 deleting = false
                 AppState.change("Account deleted") { Api.post("/api/agent/delete", "username" to agent.name) }
-            }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            }
         },
-        dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } })
+        dismissButton = { Outline("Cancel") { deleting = false } })
 }
 
 @Composable
@@ -207,6 +209,7 @@ private fun TaskQueue() {
     var editing by remember { mutableStateOf<QueueTask?>(null) }
     var deleting by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
+    val folded = remember { mutableStateListOf<String>() }
     val tasks = AppState.overview?.tasks
     val todo = tasks.orEmpty().filter { it.status != "done" }
     val done = tasks.orEmpty().filter { it.status == "done" }
@@ -226,14 +229,18 @@ private fun TaskQueue() {
         else listOf("high" to "High priority", "normal" to "Normal", "low" to "Low")
     val groups = levels.map { (level, title) ->
         val rows = shown.filter { showDone || it.priority == level }.map { it.id }
-        DragGroup(level, rows, rows, !showDone) { SectionTitle("$title · ${rows.size}") }
+        DragGroup(level, rows, if (level in folded) emptyList() else rows, !showDone) {
+            GroupHeading(title, rows.size, level !in folded) {
+                if (level in folded) folded.remove(level) else folded.add(level)
+            }
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
         if (picked.isNotEmpty()) SelectionBar(picked.size, { selected.clear() }) {
             val ids = picked.map { it.id }
-            if (picked.size == 1) TextButton(onClick = { editing = picked.first() }) { Text("Edit") }
-            if (showDone) TextButton(onClick = { change("Reopened", "edit", ids, "status" to "open") }) { Text("Reopen") }
+            if (picked.size == 1) Outline("Edit") { editing = picked.first() }
+            if (showDone) Outline("Reopen") { change("Reopened", "edit", ids, "status" to "open") }
             else {
                 MenuButton("Priority", listOf("high" to "High", "normal" to "Normal", "low" to "Low")) {
                     change("Priority saved", "edit", ids, "priority" to it)
@@ -242,29 +249,23 @@ private fun TaskQueue() {
                     change("Status saved", "edit", ids, "status" to it)
                 }
             }
-            TextButton(onClick = { deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            Danger("Delete") { deleting = true }
         }
         DragList(
             groups, label = { byId[it]?.title.orEmpty() }, canDrag = !showDone, onHold = ::toggle,
             onDrop = { drop -> change("Moved", "place", listOf(drop.key), "priority" to drop.group, "before" to drop.before) },
             top = {
-                item {
-                    Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("New task") }
-                }
-                if (tasks == null) item { Loading() }
+                Primary("New task", Modifier.fillMaxWidth().padding(top = 8.dp)) { adding = true }
+                if (tasks == null) Loading()
                 else {
-                    item {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(!showDone, { showDone = false; selected.clear() }, label = { Text("To do ${todo.size}") })
-                            FilterChip(showDone, { showDone = true; selected.clear() }, label = { Text("Finished ${done.size}") })
-                            FilterChip(mineOnly, { mineOnly = !mineOnly; selected.clear() }, label = { Text("Added by me") })
-                        }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip(!showDone, "To do ${todo.size}") { showDone = false; selected.clear() }
+                        Chip(showDone, "Finished ${done.size}") { showDone = true; selected.clear() }
+                        Chip(mineOnly, "Added by me") { mineOnly = !mineOnly; selected.clear() }
                     }
-                    item {
-                        Muted(if (showDone) "Hold a task to select it."
-                            else "Hold a task to select it. Hold and move to drag it up, down or into another priority.")
-                    }
-                    if (shown.isEmpty()) item { Muted("No tasks here.") }
+                    Muted(if (showDone) "Hold a task to select it."
+                        else "Hold a task to select it. Hold and move to drag it up, down or into another priority.")
+                    if (shown.isEmpty()) Muted("No tasks here.")
                 }
             },
         ) { id ->
@@ -288,40 +289,28 @@ private fun TaskQueue() {
 @Composable
 private fun QueueCard(
     t: QueueTask, expanded: Boolean, selected: Boolean, toggle: () -> Unit, edit: () -> Unit, delete: () -> Unit,
-) = StripeCard(priorityColor(t), onClick = toggle, selected = selected) {
+) = ListRow(onClick = toggle, selected = selected) {
     fun rank(field: String, value: String) = AppState.change("Ranking saved") {
         Api.post("/api/task", "id" to t.id, field to value)
     }
-    ExpandTitle(t.title, expanded)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Pill(statusWord(t.status).replaceFirstChar { it.uppercase() },
-            when (t.status) { "done" -> Green; "in_progress" -> Blue; "blocked" -> Red; else -> Grey })
-        if (t.assignee.isNotBlank()) Pill(t.assignee, Blue)
-        if (t.pinned) Pill("Ranked by you", Amber)
-    }
-    Muted(listOf(t.id, if (t.createdBy.isBlank()) "" else "added by ${t.createdBy}")
-        .filter { it.isNotBlank() }.joinToString(" \u00b7 "))
-    if (!expanded) return@StripeCard
+    val note = listOf(t.id, statusWord(t.status), t.assignee, if (t.pinned) "ranked by you" else "",
+        if (t.createdBy.isBlank()) "" else "added by ${t.createdBy}")
+        .filter { it.isNotBlank() }.joinToString(" \u00b7 ")
+    ExpandTitle(t.title, expanded, note, if (t.status == "blocked") Amber else Color.Unspecified)
+    if (!expanded) return@ListRow
     if (t.details.isNotBlank()) Text(t.details, style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = edit) { Text("Edit") }
-        TextButton(onClick = delete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        Outline("Edit", onClick = edit)
+        Danger("Delete", delete)
     }
-    if (t.status == "done") return@StripeCard
+    if (t.status == "done") return@ListRow
     HorizontalDivider()
     Muted("Priority")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf("high" to "High", "normal" to "Normal", "low" to "Low").forEach { (level, word) ->
-            FilterChip(t.priority == level, { rank("priority", level) }, label = { Text(word) })
+            Chip(t.priority == level, word) { rank("priority", level) }
         }
     }
-}
-
-private fun priorityColor(t: QueueTask) = when {
-    t.status == "done" -> Green
-    t.priority == "high" -> Red
-    t.priority == "low" -> Grey
-    else -> Blue
 }
 
 /** Automizer's own chat. "/wake ..." opens the wake page instead of sending. */
@@ -386,17 +375,19 @@ private fun Chat() {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 channels.forEach { (id, name) ->
-                    FilterChip(id == AppState.channel, { AppState.channel = id }, label = { Text(name) })
+                    Chip(id == AppState.channel, name) { AppState.channel = id }
                 }
             }
-            TextButton(onClick = { creatingChannel = true }) { Text("+ New channel") }
+            Spacer(Modifier.width(8.dp))
+            Outline("+ New channel") { creatingChannel = true }
         }
         failed?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(messages) { m ->
                 Box(Modifier.fillMaxWidth(), contentAlignment = if (m.mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                    Surface(shape = RoundedCornerShape(14.dp), color =
+                    Surface(shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), color =
                         if (m.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
                         Column(Modifier.widthIn(max = 310.dp).padding(10.dp)) {
                             if (!m.mine) Text(m.from, style = MaterialTheme.typography.labelMedium,
@@ -418,11 +409,12 @@ private fun Chat() {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(AppState.draft, { AppState.draft = it }, modifier = Modifier.weight(1f), maxLines = 4,
-                placeholder = { Text("Message, @everyone or /wake") })
-            TextButton(enabled = !uploading, onClick = { imagePicker.launch("image/*") }) {
-                Text(if (uploading) "Uploading…" else "Image")
+                placeholder = { Text("Message, @everyone or /wake") }, colors = fieldColors())
+            Spacer(Modifier.width(8.dp))
+            Outline(if (uploading) "Uploading…" else "Image", enabled = !uploading) {
+                imagePicker.launch("image/*")
             }
-            IconButton(onClick = {
+            FilledIconButton(shape = RoundedCornerShape(8.dp), onClick = {
                 val text = AppState.draft.trim()
                 if (text.startsWith("/wake") && pendingAttachment.isBlank()) {
                     AppState.draft = ""

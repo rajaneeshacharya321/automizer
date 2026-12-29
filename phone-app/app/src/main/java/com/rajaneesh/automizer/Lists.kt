@@ -8,8 +8,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,7 +43,7 @@ private class Spot(val drop: Drop, val line: Int)
 @Composable
 fun DragList(
     groups: List<DragGroup>, label: (String) -> String, canDrag: Boolean, onHold: (String) -> Unit,
-    onDrop: (Drop) -> Unit, modifier: Modifier = Modifier, top: LazyListScope.() -> Unit,
+    onDrop: (Drop) -> Unit, modifier: Modifier = Modifier, top: @Composable ColumnScope.() -> Unit,
     card: @Composable (String) -> Unit,
 ) {
     val state = rememberLazyListState()
@@ -121,18 +120,19 @@ fun DragList(
         }
     }) {
         LazyColumn(Modifier.fillMaxSize(), state = state,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            top()
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+            item { Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = top) }
             visible().forEach { g ->
                 item(key = "g:${g.id}") { g.header() }
-                items(g.shown, key = { "c:$it" }) { card(it) }
+                itemsIndexed(g.shown, key = { _, it -> "c:$it" }) { index, it ->
+                    Segment(index == 0, index == g.shown.lastIndex) { card(it) }
+                }
             }
         }
         val key = held
         if (moved && key != null) {
             spot()?.let { s ->
-                Box(Modifier.offset { IntOffset(0, s.line - 6.dp.roundToPx()) }.padding(horizontal = 16.dp)
+                Box(Modifier.offset { IntOffset(0, s.line - 2.dp.roundToPx()) }.padding(horizontal = 16.dp)
                     .fillMaxWidth().height(4.dp).background(MaterialTheme.colorScheme.primary))
             }
             Surface(Modifier.offset { IntOffset(0, finger.toInt() - 24.dp.roundToPx()) }.padding(horizontal = 32.dp)
@@ -151,7 +151,7 @@ fun SelectionBar(count: Int, clear: () -> Unit, actions: @Composable () -> Unit)
         Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("$count selected · tap to add more", Modifier.weight(1f))
-                TextButton(onClick = clear) { Text("Cancel") }
+                Outline("Cancel", onClick = clear)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) { actions() }
         }
@@ -162,7 +162,7 @@ fun SelectionBar(count: Int, clear: () -> Unit, actions: @Composable () -> Unit)
 fun MenuButton(text: String, options: List<Pair<String, String>>, pick: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) { Text("$text ▾") }
+        Outline("$text ▾") { open = true }
         DropdownMenu(open, onDismissRequest = { open = false }) {
             options.forEach { (value, word) ->
                 DropdownMenuItem(text = { Text(word) }, onClick = { open = false; pick(value) })
@@ -174,8 +174,8 @@ fun MenuButton(text: String, options: List<Pair<String, String>>, pick: (String)
 @Composable
 fun ConfirmDelete(text: String, close: () -> Unit, delete: () -> Unit) = AlertDialog(
     onDismissRequest = close, title = { Text("Delete?") }, text = { Text(text) },
-    confirmButton = { TextButton(onClick = { close(); delete() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-    dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+    confirmButton = { Danger("Delete") { close(); delete() } },
+    dismissButton = { Outline("Cancel", onClick = close) })
 
 /** Edit one or two lines of text. A null second label hides the second field. */
 @Composable
@@ -193,6 +193,6 @@ fun EditDialog(
                     modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { TextButton(enabled = a.trim().length >= 3, onClick = { close(); save(a.trim(), b.trim()) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
+        confirmButton = { Primary("Save", enabled = a.trim().length >= 3) { close(); save(a.trim(), b.trim()) } },
+        dismissButton = { Outline("Cancel", onClick = close) })
 }

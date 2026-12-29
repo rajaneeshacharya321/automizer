@@ -2,6 +2,7 @@
 
 package com.rajaneesh.automizer
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -11,7 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -21,12 +22,9 @@ const val WAKE_MESSAGE = "{agent}, log in to Automizer as {agent}, check your in
 /** A card like the ones in the PC window. */
 @Composable
 fun Panel(onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    val inner: @Composable ColumnScope.() -> Unit = {
+    Sheet(onClick) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
-    if (onClick == null) Card(Modifier.fillMaxWidth(), colors = colors, content = inner)
-    else Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = colors, content = inner)
 }
 
 /** A scrolling screen with the usual spacing. */
@@ -37,7 +35,7 @@ fun PageList(content: LazyListScope.() -> Unit) = LazyColumn(
 )
 
 @Composable
-fun PanelTitle(text: String) = Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+fun PanelTitle(text: String) = Text(text, style = MaterialTheme.typography.titleMedium)
 
 @Composable
 fun HomeScreen() {
@@ -71,28 +69,28 @@ fun HomeScreen() {
             if (data.wake.running || data.wake.results.isNotEmpty()) item { WakeProgress(data.wake) }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { AppState.push(Page.WakePage(WAKE_MESSAGE)) }) { Text("Wake agents") }
-                    FilledTonalButton(onClick = { AppState.push(Page.WakePage("")) }) { Text("Message all") }
-                    FilledTonalButton(onClick = { newTask = true }) { Text("New task") }
-                    FilledTonalButton(onClick = { AppState.go(Section.Screen) }) { Text("PC screen") }
-                    FilledTonalButton(onClick = { AppState.push(Page.FindPhonePage) }) { Text("Find phone") }
-                    FilledTonalButton(onClick = {
+                    Primary("Wake agents") { AppState.push(Page.WakePage(WAKE_MESSAGE)) }
+                    Outline("Message all") { AppState.push(Page.WakePage("")) }
+                    Outline("New task") { newTask = true }
+                    Outline("PC screen") { AppState.go(Section.Screen) }
+                    Outline("Find phone") { AppState.push(Page.FindPhonePage) }
+                    Outline("Check status") {
                         AppState.change { Api.post("/api/chat", "channel" to AppState.channel, "message" to "/check") }
                         AppState.go(Section.Agents)
-                    }) { Text("Check status") }
+                    }
                 }
             }
             item { ModesPanel(data.modes) }
             item { SectionTitle("Agents", "See all") { AppState.agentTab = 0; AppState.go(Section.Agents) } }
             item {
-                Panel(onClick = { AppState.agentTab = 0; AppState.go(Section.Agents) }) {
-                    if (data.agents.isEmpty()) Muted("No agents yet.")
-                    data.agents.sortedWith(compareBy<Agent>({ agentSortGroup(it) }, { agentSortNumber(it) },
-                        { agentSortProvider(it) }, { agentSortTitle(it) })).take(4).forEach { AgentRow(it) }
+                if (data.agents.isEmpty()) Panel { Muted("No agents yet.") }
+                else Group(data.agents.sortedWith(compareBy<Agent>({ agentSortGroup(it) }, { agentSortNumber(it) },
+                    { agentSortProvider(it) }, { agentSortTitle(it) })).take(4), { it.name }) {
+                    ListRow(onClick = { AppState.agentTab = 0; AppState.go(Section.Agents) }) { AgentRow(it) }
                 }
             }
             item { SectionTitle("Projects", "See all") { AppState.go(Section.Projects) } }
-            items(data.projects.take(3)) { ProjectCard(it) }
+            if (data.projects.isNotEmpty()) item { Group(data.projects.take(3), { it.name }) { ProjectRow(it) } }
             if (data.log.isNotEmpty()) {
                 item { SectionTitle("Activity") }
                 item { Panel { data.log.take(5).forEach { Muted(it) } } }
@@ -119,9 +117,10 @@ fun ModesPanel(modes: Modes) = Panel {
 
 @Composable
 private fun ModeSwitch(title: String, about: String, on: Boolean, key: String) {
+    HorizontalDivider()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title)
+            PanelTitle(title)
             Muted(about)
         }
         Switch(on, { value -> AppState.change { Api.post("/api/modes", key to value) } })
@@ -132,10 +131,10 @@ private fun ModeSwitch(title: String, about: String, on: Boolean, key: String) {
 fun WakeProgress(wake: WakeRun) = Panel {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(if (wake.running) "Waking: ${wake.results.size} of ${wake.total} done" else "Last wake run",
-            Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        if (wake.running) TextButton(onClick = {
+            Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if (wake.running) Outline("Stop") {
             AppState.change("Stopping after this agent") { Api.post("/api/wake/stop") }
-        }) { Text("Stop") }
+        }
     }
     if (wake.running && wake.total > 0)
         LinearProgressIndicator(progress = { wake.results.size.toFloat() / wake.total }, modifier = Modifier.fillMaxWidth())
@@ -149,7 +148,7 @@ fun AgentRow(agent: Agent) {
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Dot(when (state) { "Working" -> Blue; "Limit reached" -> Red; "Near limit" -> Amber; else -> Green })
         Column(Modifier.weight(1f)) {
-            Text(agent.name, fontWeight = FontWeight.Medium)
+            RowTitle(agent.name, 1)
             Text(listOf(state, agentDetail(agent)).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -187,7 +186,7 @@ fun WakeScreen(page: Page.WakePage) {
         }
         item {
             OutlinedTextField(message, { message = it }, label = { Text("Message") }, minLines = 3,
-                modifier = Modifier.fillMaxWidth())
+                modifier = Modifier.fillMaxWidth(), colors = fieldColors())
         }
         if (wake != null && (wake.running || wake.results.isNotEmpty())) item { WakeProgress(wake) }
         val list = targets
@@ -195,32 +194,31 @@ fun WakeScreen(page: Page.WakePage) {
             item { if (failed == null) Loading() else Text(failed.orEmpty(), color = MaterialTheme.colorScheme.error) }
         } else {
             item {
-                Panel {
-                    if (list.isEmpty()) Muted("No agent has a Chrome profile set yet.")
-                    list.forEach { t ->
-                        Row(Modifier.fillMaxWidth().toggleable(t.name in picked) { on ->
-                            if (on) picked.add(t.name) else picked.remove(t.name)
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(t.name in picked, null)
-                            Column(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
-                                Text(t.name)
-                                Muted(listOf(t.profile, t.note).filter { it.isNotBlank() }.joinToString(" · "))
-                            }
+                if (list.isEmpty()) Panel { Muted("No agent has a Chrome profile set yet.") }
+                else Group(list, { it.name }) { t ->
+                    Row(Modifier.fillMaxWidth()
+                        .background(if (t.name in picked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .toggleable(t.name in picked) { on -> if (on) picked.add(t.name) else picked.remove(t.name) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(t.name in picked, null)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            RowTitle(t.name, 1)
+                            Muted(listOf(t.profile, t.note).filter { it.isNotBlank() }.joinToString(" · "))
                         }
                     }
                 }
             }
             if (skipped.isNotEmpty()) item { Muted("Cannot be woken: " + skipped.joinToString(", ")) }
             item {
-                Button(
+                Primary(
+                    if (picked.size == 1) "Send to 1 agent" else "Send to ${picked.size} agents",
+                    Modifier.fillMaxWidth(),
                     enabled = picked.isNotEmpty() && message.isNotBlank() && wake?.running != true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        AppState.change("Waking started") {
-                            Api.post("/api/wake", "agents" to picked.toList(), "message" to message.trim())
-                        }
-                    },
-                ) { Text(if (picked.size == 1) "Send to 1 agent" else "Send to ${picked.size} agents") }
+                ) {
+                    AppState.change("Waking started") {
+                        Api.post("/api/wake", "agents" to picked.toList(), "message" to message.trim())
+                    }
+                }
             }
         }
     }

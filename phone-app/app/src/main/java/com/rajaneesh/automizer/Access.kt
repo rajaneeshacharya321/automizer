@@ -18,8 +18,7 @@ import android.service.notification.NotificationListenerService
 import android.view.accessibility.AccessibilityEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 
@@ -46,7 +45,7 @@ private val basics = buildList {
     if (Build.VERSION.SDK_INT >= 31) addAll(listOf("android.permission.BLUETOOTH_CONNECT"))
 }
 
-private class Special(val label: String, val granted: Boolean, val open: Intent)
+private class Special(val label: String, val granted: Boolean?, val open: Intent)   // null: nothing to grant
 
 private fun specials(c: Context): List<Special> {
     val me = Uri.parse("package:" + c.packageName)
@@ -74,7 +73,7 @@ private fun specials(c: Context): List<Special> {
         add(Special("Device administrator (lock the phone)",
             (c.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager).isAdminActive(admin),
             Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)))
-        add(Special("App info (restricted settings, background location)", false,
+        add(Special("App info (restricted settings, background location)", null,
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me)))
     }
 }
@@ -86,15 +85,20 @@ fun AccessPanel() {
     LiveEffect(Unit) { tick++ }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { tick++ }
     val missing = remember(tick) { basics.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED } }
-    Panel {
-        PanelTitle("Phone access")
-        OutlinedButton(enabled = missing.isNotEmpty(), onClick = { ask.launch(missing.toTypedArray()) }) {
-            Text(if (missing.isEmpty()) "App permissions granted" else "Grant app permissions (${missing.size} left)")
+    Sheet {
+        ListRow {
+            PanelTitle("Phone access")
+            Outline(if (missing.isEmpty()) "App permissions granted" else "Grant app permissions (${missing.size} left)",
+                enabled = missing.isNotEmpty()) { ask.launch(missing.toTypedArray()) }
         }
         remember(tick) { specials(context) }.forEach { item ->
-            OutlinedButton(onClick = {
+            HorizontalDivider()
+            ListRow(onClick = {
                 try { context.startActivity(item.open) } catch (e: Exception) { AppState.notice = "This phone has no screen for that." }
-            }) { Text((if (item.granted) "[on] " else "") + item.label) }
+            }) {
+                RowTitle(item.label)
+                Muted(when (item.granted) { true -> "On"; false -> "Off · tap to open"; null -> "Tap to open" })
+            }
         }
     }
 }

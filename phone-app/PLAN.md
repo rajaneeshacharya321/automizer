@@ -97,6 +97,18 @@ Contract: `S:\auralis\docs\integration\PLAN.md`. Only `phone-app/` is edited. No
 - [x] `build.ps1` builds (29 Dec: 49 proxy tests pass, version code 106). Code landed in commit `539b8d0`.
 - [ ] Follow-up: review lane C, write `S:\auralis\docs\integration\REVIEW-C.md`; fix what lane C finds in D.
 
+## UI rework: task t631 (Rajaneesh9926-Claude)
+
+Goal: the phone looks like the PC (`..\UI_REWORK.md`). Only `phone-app/` is edited.
+
+State (29 Dec 19:05): screen edits are written in 11 `.kt` files, not yet committed or built.
+
+- [ ] Review `git diff` of `phone-app/` against the PC look (rows, cards, one filled button per view).
+- [ ] `build.ps1` builds; fix errors.
+- [ ] Commit `phone-app/` by path only, push (t631 asks for it; `app.py` belongs to t629, leave it).
+- [ ] Build again from that commit, publish release `phone-<versionCode>` like phone-112.
+- [ ] Mark t631 done.
+
 ## State and how to run
 
 - Server: running hidden (`..\pcbridge\.venv\Scripts\pythonw.exe server.py`, from this folder; log in

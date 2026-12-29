@@ -126,7 +126,7 @@ fun FindPhoneScreen() {
                         val about = listOf(if (at.accuracy >= 0) "within about ${at.accuracy.toInt()} m" else "",
                             at.freshness).filter { it.isNotBlank() }
                         if (about.isNotEmpty()) Muted(about.joinToString(" · "))
-                        Button(onClick = { openMap(context, at) }) { Text("Open in maps") }
+                        Outline("Open in maps") { openMap(context, at) }
                     }
                 }
             }
@@ -134,15 +134,15 @@ fun FindPhoneScreen() {
                 Panel {
                     val ready = !sending && failed == null
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = ready, onClick = {
+                        Primary("Ring", enabled = ready) {
                             send("RING", "Ring sent. The phone rings when it next checks in.")
-                        }) { Text("Ring") }
-                        OutlinedButton(enabled = ready, onClick = {
+                        }
+                        Outline("Stop ring", enabled = ready) {
                             send("RING_STOP", "Stop sent.")
-                        }) { Text("Stop ring") }
-                        OutlinedButton(enabled = ready, onClick = {
+                        }
+                        Outline("Refresh", enabled = ready) {
                             send("STATUS_NOW", "Asked the phone for a new status.")
-                        }) { Text("Refresh") }
+                        }
                     }
                     Muted("A command waits for the phone’s next check-in, and is dropped after 10 minutes.")
                 }

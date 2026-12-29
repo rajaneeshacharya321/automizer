@@ -1,7 +1,9 @@
 package com.rajaneesh.automizer
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,25 +15,33 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// ---- colours (the PC window's) --------------------------------------------------------------------
+// ---- colours (pcbridge overlay/theme.py: change both together) ------------------------------------
 val Navy = Color(0xFF17212F)
 val Blue = Color(0xFF2457D6)
-val Green = Color(0xFF1E8E5A)
-val Amber = Color(0xFFC77700)
+val Green = Color(0xFF1F8A5B)
+val Amber = Color(0xFFA85F00)
 val Red = Color(0xFFC62F2F)
 val Grey = Color(0xFF667085)
 
@@ -40,7 +50,8 @@ private val light = lightColorScheme(
     secondaryContainer = Color(0xFFDFE9FD), onSecondaryContainer = Navy, background = Color(0xFFF4F6FA),
     onBackground = Navy, surface = Color.White, onSurface = Navy, onSurfaceVariant = Color(0xFF667085),
     surfaceContainerLow = Color.White, surfaceContainer = Color.White, surfaceContainerHigh = Color(0xFFF4F6FA),
-    surfaceContainerHighest = Color.White, outline = Color(0xFFC9D1DE), outlineVariant = Color(0xFFE3E8F0), error = Red)
+    surfaceContainerHighest = Color.White, outline = Color(0xFFC9D1DE), outlineVariant = Color(0xFFE3E8F0), error = Red,
+    errorContainer = Color(0xFFFDECEC), onErrorContainer = Navy)
 private val dark = darkColorScheme(
     primary = Color(0xFF8FB0FF), onPrimary = Navy, primaryContainer = Color(0xFF23345C),
     onPrimaryContainer = Color(0xFFDCE6FF), secondaryContainer = Color(0xFF23345C),
@@ -72,8 +83,9 @@ object Glyphs {
 
 // ---- shared pieces ----------------------------------------------------------------------------------
 val groupColors = linkedMapOf(
-    "Blocked" to Red, "In progress" to Blue, "In review" to Color(0xFF6B4FD8), "Not started" to Grey,
-    "At launch" to Color(0xFF00838F), "Done" to Green, "Progress not recorded" to Color(0xFFB8C1D1))
+    "Blocked" to Color(0xFFD64545), "In progress" to Blue, "In review" to Color(0xFF7A5AF5),
+    "Not started" to Color(0xFFC3CAD6), "At launch" to Color(0xFF0E7490), "Done" to Green,
+    "Progress not recorded" to Color(0xFFE3E7EE))
 
 fun statusColor(status: String) = when (status) {
     "busy" -> Blue
@@ -105,11 +117,127 @@ fun StackBar(counts: Map<String, Int>) {
     }
 }
 
+// Radius 8 for controls, 10 for cards, as on the PC.
+private val ControlShape = RoundedCornerShape(8.dp)
+private val CardShape = RoundedCornerShape(10.dp)
+private val shapes = Shapes(extraSmall = ControlShape, small = ControlShape, medium = CardShape, large = CardShape,
+    extraLarge = CardShape)
+private val type = Typography().run {
+    copy(
+        headlineSmall = headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+        titleMedium = titleMedium.copy(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+            letterSpacing = 0.sp),
+        bodySmall = bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
+    )
+}
+private val buttonPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+
+/** The one filled button of a view. */
+@Composable
+fun Primary(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
+    Button(onClick, modifier, enabled, shape = ControlShape, contentPadding = buttonPadding) { Text(text) }
+
+/** Every other button. */
+@Composable
+fun Outline(
+    text: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Color.Unspecified,
+    onClick: () -> Unit,
+) {
+    val ink = if (color.isSpecified) color else MaterialTheme.colorScheme.onSurface
+    OutlinedButton(onClick, modifier, enabled, shape = ControlShape, contentPadding = buttonPadding,
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = ink),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) { Text(text) }
+}
+
+@Composable
+fun Danger(text: String, onClick: () -> Unit) = Outline(text, color = MaterialTheme.colorScheme.error, onClick = onClick)
+
+/** A choice or filter: pale blue with a blue edge when on. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Chip(selected: Boolean, text: String, onClick: () -> Unit) = FilterChip(
+    selected, onClick, label = { Text(text) },
+    colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = FilterChipDefaults.filterChipBorder(enabled = true, selected = selected,
+        borderColor = MaterialTheme.colorScheme.outline, selectedBorderColor = MaterialTheme.colorScheme.primary,
+        selectedBorderWidth = 1.dp),
+)
+
+/** A text box on the page itself: white, like the PC's. */
+@Composable
+fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface)
+
+/** A white card with a thin edge. */
+@Composable
+fun Sheet(onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    val edge = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    if (onClick == null) Card(Modifier.fillMaxWidth(), CardShape, colors, border = edge, content = content)
+    else Card(onClick, Modifier.fillMaxWidth(), shape = CardShape, colors = colors, border = edge, content = content)
+}
+
+/** Rows in one card with a line between them. */
+@Composable
+fun <T> Group(items: List<T>, id: (T) -> Any, row: @Composable (T) -> Unit) = Sheet {
+    items.forEachIndexed { index, item ->
+        key(id(item)) {
+            if (index > 0) HorizontalDivider()
+            row(item)
+        }
+    }
+}
+
+/** One row of such a card when the rows are separate items of a lazy list. */
+@Composable
+fun Segment(first: Boolean, last: Boolean, content: @Composable () -> Unit) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val top = if (first) 10.dp else 0.dp
+    val bottom = if (last) 10.dp else 0.dp
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom))
+        .background(MaterialTheme.colorScheme.surface)
+        .drawWithContent {
+            drawContent()
+            val w = 1.dp.toPx()
+            val r = 10.dp.toPx()
+            // Past the first and last row the outline runs off the edge and is clipped away.
+            val y0 = if (first) w / 2 else -2 * r
+            val y1 = if (last) size.height - w / 2 else size.height + 2 * r
+            drawRoundRect(line, Offset(w / 2, y0), Size(size.width - w, y1 - y0), CornerRadius(r), Stroke(w))
+            if (!last) drawLine(line, Offset(0f, size.height - w / 2), Offset(size.width, size.height - w / 2), w)
+        }) { content() }
+}
+
+/** A list row: pale blue when selected. */
+@Composable
+fun ListRow(onClick: (() -> Unit)? = null, selected: Boolean = false, content: @Composable ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxWidth()
+        .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+
+@Composable
+fun RowTitle(text: String, lines: Int = 2) =
+    Text(text, style = MaterialTheme.typography.titleMedium, maxLines = lines, overflow = TextOverflow.Ellipsis)
+
+/** A list heading that folds its group. */
+@Composable
+fun GroupHeading(text: String, count: Int, open: Boolean, color: Color? = null, toggle: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(onClick = toggle).heightIn(min = 48.dp).padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Glyphs.Chevron, if (open) "Hide" else "Show", Modifier.size(20.dp).rotate(if (open) 90f else 0f))
+        if (color != null) Dot(color)
+        Text(text, style = MaterialTheme.typography.titleMedium)
+        Muted("$count")
+    }
+
 @Composable
 fun Header(title: String, back: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         if (back) IconButton(onClick = { AppState.back() }) { Icon(Glyphs.Back, "Back") }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         actions()
     }
@@ -118,8 +246,8 @@ fun Header(title: String, back: Boolean = false, actions: @Composable RowScope.(
 @Composable
 fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        if (action != null) TextButton(onClick = onAction) { Text(action) }
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if (action != null) Outline(action, onClick = onAction)
     }
 }
 
@@ -127,22 +255,23 @@ fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}
 fun Loading() = Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 
 @Composable
-fun Muted(text: String) =
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun Muted(text: String, color: Color = Color.Unspecified) =
+    Text(text, style = MaterialTheme.typography.bodySmall,
+        color = if (color.isSpecified) color else MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 fun TextDialog(title: String, label: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var value by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
         text = { OutlinedTextField(value, { value = it.take(160) }, label = { Text(label) }, modifier = Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton(enabled = value.trim().length >= 3, onClick = { onConfirm(value.trim()) }) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+        confirmButton = { Primary(confirm, enabled = value.trim().length >= 3) { onConfirm(value.trim()) } },
+        dismissButton = { Outline("Cancel", onClick = onDismiss) })
 }
 
 // ---- the app ------------------------------------------------------------------------------------------
 @Composable
 fun App() {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light, shapes = shapes, typography = type) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             when {
                 AppState.checkingOldPairing -> Loading()
@@ -191,7 +320,9 @@ private fun Shell() {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar {
+            Column {
+              HorizontalDivider()
+              NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 Section.entries.forEach { section ->
                     val icon = when (section) {
                         Section.Home -> Glyphs.Home
@@ -203,6 +334,7 @@ private fun Shell() {
                     NavigationBarItem(selected = AppState.section == section, onClick = { AppState.go(section) },
                         icon = { Icon(icon, section.label) }, label = { Text(section.label) })
                 }
+              }
             }
         },
     ) { padding ->
@@ -242,12 +374,13 @@ private fun ConnectScreen() {
         Text("Automizer", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
         Text("Pair with your PC. Both need to be on the same Wi-Fi, with the phone server running on the PC.")
         OutlinedTextField(host, { host = it.trim() }, label = { Text("PC address, like 192.168.1.5") },
-            singleLine = true, modifier = Modifier.fillMaxWidth())
+            singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors())
         OutlinedTextField(code, { code = it.trim() }, label = { Text("Pairing code") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth())
+            modifier = Modifier.fillMaxWidth(), colors = fieldColors())
         Muted("The code is in the file .automizer\\pair.txt in your user folder on the PC.")
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(enabled = !busy && host.isNotEmpty() && code.isNotEmpty(), modifier = Modifier.fillMaxWidth(), onClick = {
+        Primary(if (busy) "Connecting…" else "Connect", Modifier.fillMaxWidth(),
+            enabled = !busy && host.isNotEmpty() && code.isNotEmpty()) {
             scope.launch {
                 busy = true
                 error = null
@@ -265,9 +398,8 @@ private fun ConnectScreen() {
                 }
                 busy = false
             }
-        }) { Text(if (busy) "Connecting…" else "Connect") }
-        if (Store.pin != null) TextButton(onClick = { Store.pin = null; error = null }) {
-            Text("Forget the old certificate (only if you reinstalled the PC side)")
         }
+        if (Store.pin != null) Outline("Forget the old certificate (only if you reinstalled the PC side)",
+            onClick = { Store.pin = null; error = null })
     }
 }
