@@ -47,11 +47,13 @@ Every connected chat shares one local hub: accounts, chat, a task queue and stat
 
 ### Agent Watch (chat states from your real Chrome)
 
-The extension in `../agent-watch-extension/` reads each claude.ai and chatgpt.com tab (replying, quiet, waiting for approval, limit, login) and reports to Automizer on this PC. It never clicks or types.
+The extension in `../agent-watch-extension/` reads each claude.ai and chatgpt.com tab (replying, quiet, waiting for approval, limit, login) and reports to Automizer on this PC. It never clicks or types. It also captures the latest conversation incrementally while a chat page is open: user and assistant turns are merged by stable message/virtual-row identity, and snapshots update the same assistant turn while it streams. Transcripts are stored locally by profile/provider, up to 100,000 characters per tracked conversation, with up to 15 recent chat links per profile/provider.
 
-- Set up, once per Chrome profile: open `chrome://extensions`, switch on Developer mode, press **Load unpacked** and pick the `agent-watch-extension` folder. A newer version on disk is loaded by the extension itself, and open chat tabs pick it up without a refresh. The extension uses the Scout port, so Scout must be on.
+- Set up, once per Chrome profile: open `chrome://extensions`, switch on Developer mode, press **Load unpacked** and pick the `agent-watch-extension` folder. Keep site access enabled for `claude.ai` and `chatgpt.com`. After editing the unpacked extension, reload it from `chrome://extensions` and refresh existing chat tabs. The extension uses the Scout port, so Scout must be on.
 - Each report names the profile's Google account e-mail, which is matched to the agents bound to that profile. A profile with no signed-in account is listed but matched to no agent.
 - `chats_status` and `/chats` add these states for hidden tabs too. A wake to everyone leaves out agents whose chat is replying.
+- `agent_chat_context(token, usernames, max_chars)` retrieves the latest saved transcript, its URL/title and up to 15 recent chat links for exact usernames. It is read-only; transcripts are local to this PC. **Wake all agents** can append each selected agent's latest transcript and link to the wake prompt; the option is enabled and checked when saved context is available.
+- Capture is limited to content the provider renders. The extension retains turns observed while the page is open and can add older turns when scrolling causes the provider to mount them. Content never exposed in the DOM, already removed before the extension observed it, or omitted from the provider's rendered page cannot be recovered automatically. Pasted-text attachments in Claude are captured from their enclosing transcript row.
 - A limit notice that appears while the chat is being watched, and names its reset time, marks the agent limited on the roster (releasing its tasks). A notice already there when first seen is only listed, since it may be old. Once the time passes the agent can be woken again.
 - `python -m pcbridge.watch` prints the last reports.
 

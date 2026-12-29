@@ -89,6 +89,29 @@ def test_wakes_each_agent_in_its_own_window_with_its_own_prompt():
     assert ops.log[0] == ("launch", "Profile 1", "https://claude.ai/new")
 
 
+def test_wake_includes_previous_chat_title_link_and_transcript():
+    ops = FakeOps()
+    results = []
+    saved = {
+        "title": "Previous planning chat",
+        "url": "https://claude.ai/chat/previous-123",
+        "context": "user: Keep the queue ordering stable\\n\\nassistant: Use the sidebar rank.",
+    }
+    targets = [dict(username="Ann", profile_dir="Profile 1", url="https://claude.ai/new")]
+    for delay in wake_all.wake_steps(
+        targets, "Continue, {agent}.", ops, results, load_wait=0,
+        context_by_agent={"Ann": saved},
+    ):
+        assert delay >= 0
+    assert results == [("Ann", "started")]
+    pasted = next(item[1] for item in ops.log if item[0] == "clip")
+    assert pasted.startswith("Continue, Ann.")
+    assert "CONTINUATION CONTEXT FROM YOUR PREVIOUS CHAT" in pasted
+    assert "Previous planning chat" in pasted
+    assert saved["url"] in pasted
+    assert saved["context"] in pasted
+
+
 def test_nothing_is_pasted_when_the_window_does_not_appear():
     ops = FakeOps(appear=False)
     results = run(two(), ops)

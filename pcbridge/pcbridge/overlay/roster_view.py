@@ -87,6 +87,9 @@ def row_for(agent: dict, now: float | None = None) -> dict:
         state, detail = "free", "In chat · Ready for a prompt"
     else:
         state, detail = "free", "No active chat" if never or status in ("offline", "unknown") else (activity or "No active chat")
+    minutes = int(agent.get("work_minutes_5h") or 0)
+    if agent.get("work_seconds_5h") is not None:
+        detail = (detail + " · " if detail else "") + f"{minutes}m generating / 5h"
     return {"title": title, "ai": ai, "state": state, "detail": detail}
 
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Agent Watch",
-  "version": "0.3.6",
+  "version": "0.3.12",
   "description": "Reads the state of Claude and ChatGPT chats and reports it to Automizer on this PC. Never clicks or types.",
   "permissions": ["alarms", "scripting", "identity", "identity.email"],
   "host_permissions": ["https://claude.ai/*", "https://chatgpt.com/*"],

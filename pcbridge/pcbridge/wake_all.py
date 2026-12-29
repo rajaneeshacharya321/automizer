@@ -157,7 +157,8 @@ def _resend(ops, hwnd, mark, should_stop):
     return f"pasted, but it did not send after {RESENDS} more tries; press Send in its window"
 
 
-def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=lambda: False, ready_wait=READY_WAIT):
+def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=lambda: False, ready_wait=READY_WAIT,
+               context_by_agent=None):
     """Generator that wakes `targets` one after another. Appends (username, outcome) to `results`.
 
     `ops` provides: chrome_windows() -> set of hwnds, launch(profile_dir, url), pick_new(new_hwnds) -> hwnd,
@@ -171,10 +172,11 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
         if not mine:
             results.extend((t["username"], input_lock.BUSY) for t in targets)
             return
-        yield from _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait)
+        yield from _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait, context_by_agent or {})
 
 
-def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait):
+def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait, context_by_agent=None):
+    context_by_agent = context_by_agent or {}
     queue = list(targets)
     # Looked at once, before anything is opened: chats this run starts must not block agents sharing a profile.
     look = getattr(ops, "working_windows", None)
@@ -232,7 +234,15 @@ def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait
             if page_url and not is_new_chat(page_url(hwnd)):
                 results.append((name, "its window left the new-chat page; nothing was pasted"))
                 continue
-            results.append((name, (yield from _send_checked(ops, hwnd, box, prompt_for(prompt, name), should_stop))))
+            message = prompt_for(prompt, name)
+            context = context_by_agent.get(name) or {}
+            if context.get("context"):
+                message += ("\n\n--- CONTINUATION CONTEXT FROM YOUR PREVIOUS CHAT ---\n"
+                            f"Previous chat: {context.get('title') or context.get('url', '')}\n"
+                            f"Link: {context.get('url', '')}\n\n{context['context']}\n"
+                            "--- END PREVIOUS CHAT CONTEXT ---\n"
+                            "Continue from this context, preserving decisions and unfinished work.")
+            results.append((name, (yield from _send_checked(ops, hwnd, box, message, should_stop))))
             yield 2.0
             continue
         yield load_wait
@@ -242,7 +252,15 @@ def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait
         if not ops.foreground(hwnd):
             results.append((name, "could not bring its window to the front; nothing was pasted"))
             continue
-        ops.set_clipboard(prompt_for(prompt, name))
+        message = prompt_for(prompt, name)
+        context = context_by_agent.get(name) or {}
+        if context.get("context"):
+            message += ("\n\n--- CONTINUATION CONTEXT FROM YOUR PREVIOUS CHAT ---\n"
+                        f"Previous chat: {context.get('title') or context.get('url', '')}\n"
+                        f"Link: {context.get('url', '')}\n\n{context['context']}\n"
+                        "--- END PREVIOUS CHAT CONTEXT ---\n"
+                        "Continue from this context, preserving decisions and unfinished work.")
+        ops.set_clipboard(message)
         yield 0.3
         if ops.foreground_window() != hwnd:
             results.append((name, "focus moved to another window; nothing was pasted"))

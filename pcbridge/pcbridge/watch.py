@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import input_lock
 from .limit_switch import provider_key
+from .agents import parse_reset_time
 from .scout import HELLO_TIMEOUT_S, ScoutHub
 
 EXTENSION = Path(__file__).resolve().parents[2] / "agent-watch-extension"
@@ -116,6 +117,12 @@ def _shape(text: str) -> str:
 class Store:
     def __init__(self, path: Path):
         self.path = path
+        self.history_path = path.with_name("watch_history.json")
+        try:
+            saved = json.loads(self.history_path.read_text(encoding="utf-8"))
+            self.history = saved if isinstance(saved, dict) else {}
+        except (OSError, ValueError, AttributeError):
+            self.history = {}
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))
             self.chats = {k: c for k, c in loaded.items() if isinstance(c, dict) and "url" in c}
@@ -153,14 +160,76 @@ class Store:
             reset and LIVE.search(notice) and 0 < datetime.fromisoformat(reset).timestamp() - now <= SESSION_S))
         if state == "limited" and reset and datetime.fromisoformat(reset).timestamp() <= now:
             state = "quiet"                         # an old notice still on the page: that limit is over
+        # Track actual generation time in rolling five-hour windows. A segment is
+        # extended only while the tab continues reporting `replying`.
+        segments = list(old.get("work_segments", []))
+        if state == "replying":
+            if segments and now - float(segments[-1][1]) <= STALE_S:
+                segments[-1][1] = now
+            else:
+                segments.append([now, now])
+        elif segments and now - float(segments[-1][1]) <= STALE_S:
+            segments[-1][1] = min(now, float(segments[-1][1]) + STALE_S)
+        cutoff = now - 5 * 3600
+        segments = [[max(cutoff, float(a)), min(now, float(b))] for a, b in segments
+                    if float(b) > cutoff and float(b) >= float(a)]
         chat = {"url": url, "email": email, "site": site, "state": state, "notice": notice, "reset_at": reset, "seen": now,
                 "last": str(m.get("last", ""))[-300:], "last_notice": notice or last, "last_reset": found, "fresh": fresh,
                 "trusted": trusted, "clean_since": clean_since,
+                "title": str(m.get("title", ""))[:180],
+                "work_segments": segments,
                 # a heads-up such as "90% used": shown with its reset time, never treated as a limit
                 "near": str(m.get("near", ""))[:300],
                 "near_reset": reset_time(str(m.get("near", ""))[:300], datetime.fromtimestamp(now))}
         self.chats = {k: c for k, c in self.chats.items() if now - c.get("seen", 0) <= KEEP_S}
         self.chats[key] = chat
+        if m.get("chat_page") and ("/chat/" in url or "/c/" in url):
+            profile_key = f"{email} {site}"
+            history = self.history.setdefault(profile_key, [])
+            previous = next((item for item in history if item.get("url") == url), None)
+            started = float(previous.get("started_at", now)) if previous else now
+            # The content script sends context="" on unchanged reports to avoid
+            # retransmitting a large transcript every few seconds. Preserve the
+            # last non-empty transcript instead of replacing it with that blank.
+            context = str(m.get("context", ""))[-100000:]
+            if not context and previous:
+                context = str(previous.get("context", ""))[-100000:]
+            item = {"url": url, "title": str(m.get("title", ""))[:180], "started_at": started,
+                    "seen": now, "context": context}
+            history[:] = [h for h in history if h.get("url") != url]
+            history.append(item)
+            history.sort(key=lambda h: float(h.get("started_at", 0)), reverse=True)
+            del history[15:]
+            # The provider's sidebar is ordered newest-first. It lets us recognise
+            # an old conversation opened later without promoting it to latest.
+            links = m.get("chat_links") if isinstance(m.get("chat_links"), list) else []
+            for saved_link in history:
+                saved_link.pop("sidebar_rank", None)
+            for rank, link in enumerate(links[:15]):
+                if not isinstance(link, dict):
+                    continue
+                link_url = str(link.get("url", ""))[:300]
+                if not ("/chat/" in link_url or "/c/" in link_url):
+                    continue
+                found_link = next((h for h in history if h.get("url") == link_url), None)
+                if found_link:
+                    found_link["sidebar_rank"] = rank
+                    if link.get("title"):
+                        found_link["title"] = str(link["title"])[:180]
+                else:
+                    history.append({"url": link_url, "title": str(link.get("title", ""))[:180],
+                                    "started_at": 0, "seen": 0, "context": "", "sidebar_rank": rank})
+            latest_url = str(links[0].get("url", ""))[:300] if links and isinstance(links[0], dict) else url
+            # Keep the transcript for every conversation we actually observe, not only
+            # the sidebar's newest item. Sidebar rank still decides which conversation
+            # is returned as latest; opening an older chat must not promote it.
+            history.sort(key=lambda h: (h.get("sidebar_rank", 999), -float(h.get("started_at", 0))))
+            del history[15:]
+            try:
+                self.history_path.parent.mkdir(parents=True, exist_ok=True)
+                self.history_path.write_text(json.dumps(self.history, ensure_ascii=False, indent=1), encoding="utf-8")
+            except OSError:
+                pass
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.chats, indent=1), encoding="utf-8")
@@ -234,7 +303,38 @@ def annotate(rows: list[dict], data_dir) -> list[dict]:
             row["reset_at"] = next((c.get("reset_at") for c in live
                                     if c["state"] == "limited" and c.get("reset_at") and owners(c, [row])), "")
         _mark_near(row, store)
+        mine = [c for c in store.chats.values() if owners(c, [row])]
+        cutoff = time.time() - 5 * 3600
+        reset = parse_reset_time(row.get("reset_at"))
+        if row.get("limited") and (reset is None or reset > time.time()):
+            work = 0
+        else:
+            baseline = max(cutoff, reset or 0)
+            work = sum(max(0.0, min(time.time(), float(b)) - max(baseline, float(a)))
+                       for c in mine for a, b in c.get("work_segments", []) if float(b) > baseline)
+        row["work_seconds_5h"] = int(work)
+        row["work_minutes_5h"] = int(work // 60)
     return rows
+
+
+def latest_context(data_dir, agent: dict) -> dict | None:
+    """Most recently started tracked conversation for this provider/profile, plus its history."""
+    site = provider_key(agent.get("provider") or "")
+    email = str(agent.get("chrome_email") or "").casefold()
+    if not site or not email:
+        return None
+    store = Store(Path(data_dir) / "watch.json")
+    history = store.history.get(f"{email} {site}", [])
+    candidates = sorted(history, key=lambda h: (h.get("sidebar_rank", 999), -float(h.get("started_at", 0))))
+    if not candidates:
+        return None
+    latest = dict(candidates[0])
+    latest["recent_links"] = [
+        {"url": item.get("url", ""), "title": item.get("title", ""),
+         "started_at": item.get("started_at", 0)}
+        for item in candidates[:15]
+    ]
+    return latest
 
 
 def _mark_near(row: dict, store: Store) -> None:

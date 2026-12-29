@@ -168,6 +168,44 @@ def register(server, ctx):
             return str(e)
 
     @server.tool()
+    async def agent_chat_context(token: str, usernames: str, max_chars: int = 30000) -> str:
+        """Read the saved latest-chat context of one or more agents by exact username (comma-separated), including their latest chat URL and up to 15 recent chat links. Use this when the owner or another agent asks you to consult a teammate's previous conversation, e.g. 'check Rajaneesh 1 and Rajaneesh 2'. This is read-only and works across profiles/providers. Only each agent's latest chat has a saved transcript; older entries are links only. Keep max_chars at 30,000 unless more detail is genuinely needed (maximum 100,000 per agent). Do not claim a transcript is complete if the capture is marked partial or missing."""
+        try:
+            hub.profile(token)
+            from .. import watch
+            requested = [part.strip().lstrip("@").casefold() for part in (usernames or "").split(",") if part.strip()]
+            if not requested:
+                return "Name at least one agent, comma-separated."
+            if len(requested) > 10:
+                return "Request at most 10 agents at a time."
+            cap = max(1000, min(int(max_chars), 100000))
+            roster = hub.roster()
+            lines = []
+            for wanted in requested:
+                row = next((a for a in roster if a.get("username", "").casefold() == wanted), None)
+                if row is None:
+                    lines.append(f"## {wanted}\nAgent not found. Check the exact username in agent_roster.")
+                    continue
+                saved = watch.latest_context(ctx.cfg.data_dir, row)
+                lines.append(f"## {row['username']} ({row.get('provider') or 'unknown provider'})")
+                if not saved:
+                    lines.append("No tracked chat history found. The agent may not have a bound Chrome profile or the extension may not have captured its chat yet.")
+                    continue
+                lines.append(f"Latest chat: {saved.get('title') or '(untitled)'}\nURL: {saved.get('url', '')}")
+                links = saved.get("recent_links") or []
+                if links:
+                    lines.append("Recent chat links:\n" + "\n".join(
+                        f"- {item.get('title') or '(untitled)'} — {item.get('url', '')}" for item in links[:15]))
+                context = str(saved.get("context") or "")
+                if context:
+                    lines.append("Latest chat transcript (captured page content; may omit virtualized/unrendered turns):\n" + context[-cap:])
+                else:
+                    lines.append("No transcript was captured for the latest chat yet; the link is available to open manually.")
+            return "\n\n".join(lines)
+        except (AgentError, ValueError) as e:
+            return str(e)
+
+    @server.tool()
     async def agent_message(token: str, recipient: str, message: str, channel: str = "general", attachment: str = "") -> str:
         """Send a message to @username (private DM) or @everyone in a channel. Use the channel ID returned by agent_channels to post in a topic channel. Optionally include an image filename returned by agent_upload_attachment. Messages are attributed to your account and retained independently of chat windows/tasks. Do not send passwords or secrets."""
         try:

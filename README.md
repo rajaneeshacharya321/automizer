@@ -14,6 +14,7 @@ When the user says **the phone app**, they mean `phone-app/` (Android). Read `ph
 | `pcbridge/` | The MCP server: screen, mouse, keyboard and window tools, file, git and command tools for folders you approve, and a tray overlay with approval prompts and an emergency stop. See [setup and details](pcbridge/README.md). |
 | `phone-app/` | Native Android companion: Home, Projects, Agents, task queue, channel chat with image attachments, wake/status checks, Agent Watch limits and reset times, PC screen/keyboard/mouse, popup teaching and automation settings. See [phone app plan](phone-app/PLAN.md). |
 | `scout-extension/` | Manga Scout, a Chrome extension. It records a manga site, explores it by itself, and hands the recording to pcbridge on `127.0.0.1`. See [details](scout-extension/README.md). |
+| `agent-watch-extension/` | Agent Watch, a passive Chrome extension for Claude and ChatGPT. It reports chat state and incrementally saves recent conversation context for Automizer. See [setup](pcbridge/README.md#agent-watch-chat-states-from-your-real-chrome). |
 | `scout_sites/` | Helper scripts for the scouting work. |
 
 ## Why this exists
@@ -27,6 +28,7 @@ A chat assistant can tell you how to do something on your computer, but it canno
 - Tray overlay with approval prompts, an audit log and an emergency-stop hotkey
 - Starts in dry-run mode, so nothing real happens until you switch it on
 - Manga Scout, a Chrome extension that records how a manga site works
+- Agent Watch, a passive Claude/ChatGPT monitor that incrementally saves conversation transcripts locally and exposes them to agents for handovers
 - Android companion for the PC's owner-facing workflows; its Screen section provides direct remote access to the Windows desktop
 
 ## Install
@@ -47,6 +49,8 @@ python -m venv .venv
 Add that URL in claude.ai as a custom connector. Treat it like a password.
 
 **Manga Scout:** open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick `scout-extension`.
+
+**Agent Watch:** in each Chrome profile used by an AI agent, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick `agent-watch-extension`. Keep it enabled and allow access to `claude.ai` and `chatgpt.com`. It passively reads rendered chat turns; transcripts are stored locally by pcbridge and can be retrieved by exact agent username with `agent_chat_context`. It preserves turns while a page is open and can add older turns when the provider loads them into the page during scrolling; it cannot recover content the provider never renders.
 
 ## How to use
 

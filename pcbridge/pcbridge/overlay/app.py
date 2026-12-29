@@ -1928,6 +1928,17 @@ class AgentChatWindow(QDialog):
         prompt_box = QPlainTextEdit()
         prompt_box.setPlainText(prompt or QGuiApplication.clipboard().text())
         lay.addWidget(prompt_box, 1)
+        from .. import watch
+        context_by_agent = {}
+        by_name = {a.get("username"): a for a in agents}
+        for target in targets:
+            saved = watch.latest_context(self.app.cfg.data_dir, by_name.get(target["username"], {}))
+            if saved and saved.get("context"):
+                context_by_agent[target["username"]] = saved
+        resume_box = QCheckBox(f"Include each agent's latest chat context and link ({len(context_by_agent)} available)")
+        resume_box.setChecked(bool(context_by_agent))
+        resume_box.setEnabled(bool(context_by_agent))
+        lay.addWidget(resume_box)
         lay.addWidget(QLabel("Agents to wake (a new Chrome window opens in each one's profile; nothing is closed):"))
         lst = QListWidget()
         lst.setObjectName("picker")
@@ -1968,13 +1979,15 @@ class AgentChatWindow(QDialog):
         chosen = [t for t in targets if t["username"] in names]
         if not prompt or not chosen:
             QMessageBox.information(self, "Wake all agents", "Nothing to do: the prompt is empty or no agent is ticked."); return
-        self._run_wake(wake_all, chosen, prompt)
+        selected_context = context_by_agent if resume_box.isChecked() else {}
+        self._run_wake(wake_all, chosen, prompt, selected_context)
 
-    def _run_wake(self, wake_all, chosen, prompt):
+    def _run_wake(self, wake_all, chosen, prompt, context_by_agent=None):
         clipboard = QGuiApplication.clipboard()
         ops = wake_all.WindowsOps(lambda text: clipboard.setText(text))
         results, state = [], {"stop": False}
-        gen = wake_all.wake_steps(chosen, prompt, ops, results, should_stop=lambda: state["stop"])
+        gen = wake_all.wake_steps(chosen, prompt, ops, results, should_stop=lambda: state["stop"],
+                                  context_by_agent=context_by_agent or {})
         self._wake_running = True
         status = QDialog(self)
         status.setWindowTitle("Waking agents")

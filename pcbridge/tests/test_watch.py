@@ -1,5 +1,6 @@
 """Agent Watch: reset times, stored chat states, matching to agents and the automatic limit mark."""
 import re
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -161,11 +162,21 @@ def test_notice_patterns():
     assert blocked("Your usage limit has been reached. Try again after 3:00 PM.")
     assert blocked("You've run out of free messages. Messages return at 3 PM.")
     assert blocked("You're out of extra usage \u00b7 resets 3pm")
+    # Claude renders "messages" as an inline support link, splitting DOM text nodes.
+    split_link_notice = "You are out of free " + "messages" + " until tomorrow at 12:15 AM"
+    assert blocked(split_link_notice)
+    assert 'location.hostname === "claude.ai"' in src
+    assert 'document.querySelectorAll("p, span, div, [role=\'alert\'], [role=\'dialog\']")' in src
+    assert "(el.innerText || \"\")" in src
     assert not blocked("You've used 90% of your limit. Your limit will reset at 3 PM")
     assert not blocked("5 messages left until your limit resets at 3 PM")
     assert not blocked("You've reached your file upload limit. Resets at 3 PM")
     assert '[data-message-author-role="user"]' in src
-    assert '[data-message-author-role]' not in src
+    # ChatGPT's current DOM uses prompt bubbles/search keys and DIL response IDs.
+    assert '[data-user-message-bubble="true"]' in src
+    assert '[data-dil-message-id][data-dil-response]' in src
+    assert 'data-content-search-unit-key' in src
+    assert 'compareDocumentPosition' in src
 
 
 def test_chatgpt_specific_limit_parser_patterns_and_scope():
@@ -241,3 +252,63 @@ def test_annotate_ignores_plugin_tabs_as_open_chats(tmp_path):
     annotated = watch.annotate(rows, tmp_path)[0]
     assert annotated["open_chat"] is False
     assert annotated["chat_state"] == ""
+
+
+def test_chat_history_keeps_recent_links_and_does_not_promote_old_chat(tmp_path):
+    path = tmp_path / "watch.json"
+    store = Store(path)
+    newest = "https://claude.ai/chat/newest"
+    older = "https://claude.ai/chat/older"
+    t = SEEN.timestamp()
+    store.report({"url": newest, "email": "a@x.com", "state": "quiet", "chat_page": True,
+                  "title": "Newest", "context": "new conversation", "chat_links": [
+                      {"url": newest, "title": "Newest"}, {"url": older, "title": "Older"}]}, t)
+    store.report({"url": older, "email": "a@x.com", "state": "quiet", "chat_page": True,
+                  "title": "Older", "context": "old conversation", "chat_links": [
+                      {"url": newest, "title": "Newest"}, {"url": older, "title": "Older"}]}, t + 300)
+    latest = watch.latest_context(tmp_path, agent("A-Claude", "a@x.com"))
+    assert latest["url"] == newest
+    assert latest["context"] == "new conversation"
+    assert [item["url"] for item in latest["recent_links"]] == [newest, older]
+    history = Store(path).history["a@x.com claude"]
+    assert len(history) == 2
+    assert {item["url"] for item in history} == {newest, older}
+    # Opening an older conversation captures its transcript without promoting it.
+    older_saved = next(item for item in history if item["url"] == older)
+    assert older_saved["context"] == "old conversation"
+
+
+def test_chat_history_preserves_context_when_unchanged_report_is_empty(tmp_path):
+    path = tmp_path / "watch.json"
+    store = Store(path)
+    url = "https://chatgpt.com/c/incremental-context"
+    t = SEEN.timestamp()
+    base = {"url": url, "email": "a@x.com", "state": "quiet", "chat_page": True,
+            "title": "Incremental", "chat_links": [{"url": url, "title": "Incremental"}]}
+
+    store.report({**base, "context": "user: prompt\n\nassistant: response", "context_changed": True}, t)
+    # Agent Watch intentionally blanks context on unchanged reports to save bandwidth.
+    store.report({**base, "context": "", "context_changed": False}, t + 5)
+    history = Store(path).history["a@x.com chatgpt"]
+    assert history[0]["context"] == "user: prompt\n\nassistant: response"
+
+    updated = "user: prompt\n\nassistant: revised response"
+    store.report({**base, "context": updated, "context_changed": True}, t + 10)
+    history = Store(path).history["a@x.com chatgpt"]
+    assert history[0]["context"] == updated
+
+
+def test_work_time_tracks_replying_and_resets_at_limit_reset(tmp_path, monkeypatch):
+    now = time.time()
+    path = tmp_path / "watch.json"
+    store = Store(path)
+    store.report({"url": URL, "email": "a@x.com", "state": "replying"}, now)
+    store.report({"url": URL, "email": "a@x.com", "state": "replying"}, now + 60)
+    store.report({"url": URL, "email": "a@x.com", "state": "quiet"}, now + 120)
+    monkeypatch.setattr(watch.time, "time", lambda: now + 120)
+    row = agent("A-Claude", "a@x.com", status="available")
+    measured = watch.annotate([row], tmp_path)[0]
+    assert measured["work_seconds_5h"] == 120
+    row.update(limited=True, reset_at=datetime.fromtimestamp(now + 600).isoformat())
+    measured = watch.annotate([row], tmp_path)[0]
+    assert measured["work_seconds_5h"] == 0
