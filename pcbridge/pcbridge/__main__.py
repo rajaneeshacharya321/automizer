@@ -75,6 +75,9 @@ def main():
         if a.browser:
             cfg.browser.enabled = True
         from .server import serve
+        if not a.dry_run:
+            from . import phone_keeper
+            phone_keeper.start()
         try:
             asyncio.run(serve(cfg, a.dry_run))
         except KeyboardInterrupt:
