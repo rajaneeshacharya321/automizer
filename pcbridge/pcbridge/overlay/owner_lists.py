@@ -3,7 +3,7 @@ right-click to edit, re-prioritise, change status or delete."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence, QPainter, QPen, QShortcut, QTextLayout
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QStyle, QStyledItemDelegate, QStyleFactory, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -165,56 +165,94 @@ class SelectionBar(QWidget):
 
 
 class _QueueRow(QStyledItemDelegate):
-    """A task: up to two lines of title, a status line, an expand arrow, and a line under it."""
+    """Drawn with the Projects list's values (projects_view.py): the same font, colours, pale highlight,
+    line under each row and arrow. A task has up to two lines of title and a status line."""
 
     def __init__(self, tree):
         super().__init__(tree)
         self.tree = tree
 
-    def title_height(self, metrics, text, width):
-        full = metrics.boundingRect(QRect(0, 0, width, 10000), Qt.TextWordWrap, text).height()
-        return min(full, 2 * metrics.lineSpacing())
+    @staticmethod
+    def fonts(option):
+        title, small = QFont(option.font), QFont(option.font)
+        title.setPixelSize(15)
+        title.setWeight(QFont.DemiBold)
+        small.setPixelSize(12)
+        small.setWeight(QFont.Normal)
+        return title, small
+
+    @staticmethod
+    def lines(title, font, width):
+        """The title as at most two lines, the second cut short with an ellipsis."""
+        layout = QTextLayout(title, font)
+        layout.beginLayout()
+        first = layout.createLine()
+        first.setLineWidth(width)
+        layout.endLayout()
+        head = title[:first.textLength()]
+        rest = title[first.textLength():].strip()
+        out = [head.strip()]
+        if rest:
+            out.append(QFontMetrics(font).elidedText(rest, Qt.ElideRight, width))
+        return out
+
+    def text_width(self):
+        return max(80, self.tree.viewport().width() - self.tree.indentation() - 40)
 
     def sizeHint(self, option, index):
+        title, small = self.fonts(option)
+        height = QFontMetrics(title).lineSpacing()
         task = index.data(ITEM)
-        if not task:
+        if task:
+            rows = len(self.lines(task.get("title", ""), title, self.text_width()))
+            return QSize(self.text_width(), rows * height + QFontMetrics(small).lineSpacing() + 20)
+        if index.data(GROUP) is None:      # an opened task's details
             return super().sizeHint(option, index)
-        width = max(80, self.tree.viewport().width() - self.tree.indentation() - 44)
-        metrics = option.fontMetrics
-        return QSize(width, self.title_height(metrics, task.get("title", ""), width) + metrics.lineSpacing() + 20)
+        return QSize(self.text_width(), height + 20)
+
+    @staticmethod
+    def chevron(painter, centre, open_):
+        points = ((-5, -2.5), (0, 2.5), (5, -2.5)) if open_ else ((-2.5, -5), (2.5, 0), (-2.5, 5))
+        painter.setPen(QPen(QColor("#475467"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.drawPolyline([centre + QPointF(x, y) for x, y in points])
 
     def paint(self, painter, option, index):
-        task = index.data(ITEM)
-        if not task:
+        task, group = index.data(ITEM), index.data(GROUP)
+        if not task and group is None:
             return super().paint(painter, option, index)
-        rect, metrics = option.rect, option.fontMetrics
-        selected = bool(option.state & QStyle.State_Selected)
+        rect = option.rect
+        title, small = self.fonts(option)
+        height = QFontMetrics(title).lineSpacing()
+        open_ = bool(option.state & QStyle.State_Open)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(rect, option.palette.base())
+        painter.fillRect(rect, QColor("white"))
+        selected = task and option.state & QStyle.State_Selected
         if selected or option.state & QStyle.State_MouseOver:
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor("#2457d6" if selected else "#f1f5fd"))
-            painter.drawRoundedRect(rect.adjusted(0, 2, -2, -3), 8, 8)
-        text = rect.adjusted(10, 8, -34, -8)
-        height = self.title_height(metrics, task.get("title", ""), text.width())
-        colour = index.data(Qt.ForegroundRole)
-        painter.setPen(QColor("white") if selected else colour.color() if colour else QColor("#111a2b"))
-        painter.save()
-        painter.setClipRect(text.x(), text.y(), text.width(), height)
-        painter.drawText(QRect(text.x(), text.y(), text.width(), 10000), Qt.TextWordWrap, task.get("title", ""))
-        painter.restore()
-        painter.setPen(QColor("#dbe6ff" if selected else "#667085"))
-        status = str(task.get("status", "open")).replace("_", " ").capitalize()
-        meta = f"{status} \u00b7 {task.get('assignee') or 'unclaimed'}"
-        painter.drawText(QRect(text.x(), text.y() + height, text.width(), metrics.lineSpacing()), Qt.AlignLeft,
-                         metrics.elidedText(meta, Qt.ElideRight, text.width()))
-        centre = QPointF(rect.right() - 18, rect.center().y())
-        points = ((-5, -2.5), (0, 2.5), (5, -2.5)) if option.state & QStyle.State_Open else ((-2.5, -5), (2.5, 0), (-2.5, 5))
-        painter.setPen(QPen(QColor("white" if selected else "#475467"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        painter.drawPolyline([centre + QPointF(x, y) for x, y in points])
-        painter.setPen(QPen(QColor("#d5dce8"), 1))
-        painter.drawLine(rect.left() + 4, rect.bottom(), rect.right() - 4, rect.bottom())
+            painter.setBrush(QColor("#dfe9fd" if selected else "#f1f5fd"))
+            painter.drawRoundedRect(rect.adjusted(0, 0, 0, -1), 6, 6)
+        painter.setFont(title)
+        if not task:
+            self.chevron(painter, QPointF(rect.left() + 12, rect.center().y()), open_)
+            painter.setPen(QColor({"high": "#c62f2f", "low": "#667085"}.get(group, "#17212f")))
+            painter.drawText(rect.adjusted(28, 0, 0, 0), Qt.AlignVCenter, index.data())
+        else:
+            x, y, width = rect.left() + 10, rect.top() + 9, rect.width() - 40
+            rows = self.lines(task.get("title", ""), title, width)
+            painter.setPen(QColor("#17212f"))
+            for n, row in enumerate(rows):
+                painter.drawText(QRect(x, y + n * height, width + 4, height), Qt.AlignLeft | Qt.AlignVCenter, row)
+            end = x + QFontMetrics(title).horizontalAdvance(rows[-1])      # the arrow follows the title
+            self.chevron(painter, QPointF(min(end + 14, rect.right() - 12), y + (len(rows) - 0.5) * height), open_)
+            status = str(task.get("status", "open")).replace("_", " ").capitalize()
+            painter.setFont(small)
+            painter.setPen(QColor("#a85f00" if task.get("status") == "blocked" else "#667085"))
+            painter.drawText(QRect(x, y + len(rows) * height, width, QFontMetrics(small).lineSpacing()), Qt.AlignLeft,
+                             QFontMetrics(small).elidedText(f"{status} \u00b7 {task.get('assignee') or 'unclaimed'}",
+                                                            Qt.ElideRight, width))
+        painter.setPen(QPen(QColor("#e3e8f0"), 1))
+        painter.drawLine(rect.left() + 6, rect.bottom(), rect.right() - 6, rect.bottom())
         painter.restore()
 
 
@@ -223,18 +261,24 @@ class _QueueTree(DragDrop, QTreeWidget):
         super().__init__()
         self.fusion = QStyleFactory.create("Fusion")    # no Windows 11 mark beside a selected row
         self.setStyle(self.fusion)
-        self.setStyleSheet("QTreeWidget{show-decoration-selected:0}")
+        self.setStyleSheet("QTreeWidget{background:white;color:#17212f;show-decoration-selected:0;"
+                           "border:1px solid #c9d1de;border-radius:8px}")
         self.setItemDelegate(_QueueRow(self))
         self.setExpandsOnDoubleClick(False)          # one click opens a task; a double click edits it
         self.setMouseTracking(True)
         self.opened = set()                          # ids of the opened tasks, kept across redraws
+        self.folded = set()                          # headings the owner closed
         self.itemClicked.connect(self.toggle)
         self.itemExpanded.connect(self.opened_task)
         self.itemCollapsed.connect(lambda item: item.data(0, ITEM) and self.opened.discard(item.data(0, ITEM)["id"]))
 
     def toggle(self, item, _=0):
         picking = QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier)
-        if item.data(0, ITEM) and not picking:
+        group = item.data(0, GROUP)
+        if group is not None:
+            item.setExpanded(not item.isExpanded())
+            (self.folded.discard if item.isExpanded() else self.folded.add)(group)
+        elif item.data(0, ITEM) and not picking:
             item.setExpanded(not item.isExpanded())
 
     def opened_task(self, item):
@@ -266,7 +310,7 @@ class _QueueTree(DragDrop, QTreeWidget):
         super().drawRow(painter, option, index)
 
     def drawBranches(self, painter, rect, index):
-        painter.fillRect(rect, self.palette().base())    # the indent stays, never highlighted
+        painter.fillRect(rect, QColor("white"))    # the indent stays, never highlighted
 
 
 class TaskQueue(QWidget):
@@ -283,7 +327,7 @@ class TaskQueue(QWidget):
         self.tree = _QueueTree()
         self.tree.setHeaderHidden(True)
         self.tree.setRootIsDecorated(False)
-        self.tree.setIndentation(8)
+        self.tree.setIndentation(22)
         self.tree.setWordWrap(True)
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.tree.enable_drag()
@@ -361,7 +405,7 @@ class TaskQueue(QWidget):
                 self.tree.setItemWidget(body, 0, details)
                 if task["id"] in self.tree.opened:
                     row.setExpanded(True)
-            head.setExpanded(True)
+            head.setExpanded(level not in self.tree.folded)
         self.tree.verticalScrollBar().setValue(place)
         self.bar.refresh()
 

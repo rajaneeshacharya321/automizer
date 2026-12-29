@@ -1,4 +1,4 @@
-﻿"""The PC's queue and project lists save the same changes the phone app does."""
+"""The PC's queue and project lists save the same changes the phone app does."""
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -79,7 +79,7 @@ def test_selected_row_leaves_the_indent_plain():
     a.processEvents()
     rect = queue.tree.visualItemRect(row)
     image = queue.tree.viewport().grab().toImage()
-    base = queue.tree.palette().base().color().name()
+    base = "#ffffff"
     assert rect.left() > 2
     assert {image.pixelColor(x, rect.center().y()).name() for x in range(rect.left() - 1)} == {base}
 
