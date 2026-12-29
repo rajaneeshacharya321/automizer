@@ -1,0 +1,244 @@
+"""The owner's lists on the PC, matching the phone app: drag to reorder or regroup, select several,
+right-click to edit, re-prioritise, change status or delete."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
+
+ITEM = Qt.UserRole          # a task row's dict
+GROUP = Qt.UserRole + 1     # a heading row's group id
+TASK_FLAGS = Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsDragEnabled | Qt.ItemIsDropEnabled
+HEAD_FLAGS = Qt.ItemIsEnabled | Qt.ItemIsDropEnabled
+LEVELS = (("high", "High priority"), ("normal", "Normal"), ("low", "Low"))
+STATES = (("open", "Open"), ("blocked", "Stuck"), ("done", "Finished"))
+
+
+class DragDrop:
+    """Mixed into a QTreeWidget of headings and task rows. A drop never moves rows by itself: it reports
+    `dropped(tasks, group, before, after)` and the owner of the list saves the change and redraws."""
+    dropped = None
+    dragging = False
+
+    def enable_drag(self):
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+
+    def picked(self):
+        """Selected tasks, in the order they are shown."""
+        out = []
+        for i in range(self.topLevelItemCount()):
+            head = self.topLevelItem(i)
+            out += [head.child(j).data(0, ITEM) for j in range(head.childCount()) if head.child(j).isSelected()]
+        return out
+
+    def startDrag(self, actions):
+        self.dragging = True
+        try:
+            super().startDrag(actions)
+        finally:
+            self.dragging = False
+
+    def drop_place(self, target, below):
+        """(group, before row, after row) for a drop on `target`; None where nothing can be dropped."""
+        while target is not None and target.parent() is not None and target.data(0, ITEM) is None:
+            target = target.parent()                      # an opened task's description box
+        if target is None:
+            return None
+        if target.parent() is None:                       # a heading: the top of that group
+            head, at = target, 0
+        else:
+            head = target.parent()
+            at = head.indexOfChild(target) + (1 if below else 0)
+        rows = [head.child(j) for j in range(head.childCount())]
+        stay = [r for r in rows if not r.isSelected()]
+        before = next((r for r in rows[at:] if not r.isSelected()), None)
+        after = stay[-1] if before is None and stay else None
+        return (head.data(0, GROUP), before.data(0, ITEM) if before else None, after.data(0, ITEM) if after else None)
+
+    def dropEvent(self, event):
+        event.setDropAction(Qt.IgnoreAction)              # Qt must not move or remove rows
+        event.accept()
+        point = event.position().toPoint()
+        target = self.itemAt(point)
+        below = bool(target) and point.y() > self.visualItemRect(target).center().y()
+        place = self.drop_place(target, below)
+        tasks = self.picked()
+        if place and tasks and self.dropped:
+            self.dropped(tasks, *place)
+
+
+class TextDialog(QDialog):
+    """A title, optionally a second text and a priority."""
+
+    def __init__(self, parent, heading, first_label, first="", second_label=None, second="", priority=None):
+        super().__init__(parent)
+        self.setWindowTitle(heading)
+        self.setMinimumWidth(460)
+        form = QFormLayout(self)
+        self.first = QLineEdit(first)
+        self.first.setMaxLength(500)
+        form.addRow(first_label, self.first)
+        self.second = None
+        if second_label:
+            self.second = QPlainTextEdit(second)
+            form.addRow(second_label, self.second)
+        self.priority = None
+        if priority:
+            self.priority = QComboBox()
+            for value, word in LEVELS:
+                self.priority.addItem(word, value)
+            self.priority.setCurrentIndex(max(0, self.priority.findData(priority)))
+            form.addRow("Priority", self.priority)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        save = buttons.button(QDialogButtonBox.Save)
+        save.setEnabled(len(first.strip()) >= 3)
+        self.first.textChanged.connect(lambda t: save.setEnabled(len(t.strip()) >= 3))
+        form.addRow(buttons)
+
+    def values(self):
+        return (self.first.text().strip(), self.second.toPlainText().strip()[:2000] if self.second else "",
+                self.priority.currentData() if self.priority else "")
+
+
+def confirm_delete(parent, text):
+    return QMessageBox.question(parent, "Delete?", text, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) == QMessageBox.Yes
+
+
+class _QueueTree(DragDrop, QTreeWidget):
+    pass
+
+
+class TaskQueue(QWidget):
+    """The agents' shared queue, grouped by priority. `send` takes a message for the PC server."""
+
+    def __init__(self, send):
+        super().__init__()
+        self.send = send
+        self.tasks = []
+        self._shown = None
+        self.which = QComboBox()
+        self.which.addItems(["To do", "Finished"])
+        self.mine = QCheckBox("Added by me")
+        self.tree = _QueueTree()
+        self.tree.setHeaderHidden(True)
+        self.tree.setRootIsDecorated(False)
+        self.tree.setIndentation(8)
+        self.tree.setWordWrap(True)
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tree.enable_drag()
+        self.tree.dropped = self.place
+        hint = QLabel("Drag to reorder or change priority. Right-click for more.", objectName="muted")
+        hint.setWordWrap(True)
+        top = QHBoxLayout()
+        top.addWidget(self.which)
+        top.addWidget(self.mine)
+        top.addStretch(1)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(top)
+        lay.addWidget(self.tree, 1)
+        lay.addWidget(hint)
+        self.which.currentIndexChanged.connect(lambda _: self.redraw())
+        self.mine.toggled.connect(lambda _: self.redraw())
+        self.tree.customContextMenuRequested.connect(self.menu)
+        self.tree.itemDoubleClicked.connect(lambda item, _: item.data(0, ITEM) and self.edit(item.data(0, ITEM)))
+        QShortcut(QKeySequence.Delete, self.tree, context=Qt.WidgetShortcut).activated.connect(self.delete)
+
+    def set_tasks(self, tasks):
+        self.tasks = list(tasks)
+        if not self.tree.dragging:      # redrawing under a drag would drop the rows being held
+            self.redraw()
+
+    def redraw(self):
+        finished = self.which.currentIndex() == 1
+        shown = [t for t in self.tasks if (t.get("status") == "done") == finished
+                 and (not self.mine.isChecked() or t.get("created_by") == "You")]
+        if finished:
+            shown.sort(key=lambda t: -(t.get("updated_at") or 0))
+            groups = (("done", "Recently finished"),)
+        else:
+            shown.sort(key=lambda t: t.get("order") or t.get("created_at") or 0)
+            groups = LEVELS
+        state = repr((groups, shown))
+        if state == self._shown:        # nothing changed: keep the selection and scroll as they are
+            return
+        self._shown = state
+        selected = {t["id"] for t in self.tree.picked()}
+        place = self.tree.verticalScrollBar().value()
+        self.tree.clear()
+        self.tree.setDragEnabled(not finished)
+        for level, word in groups:
+            rows = [t for t in shown if finished or (t.get("priority") or "normal") == level]
+            head = QTreeWidgetItem([f"{word}  \u00b7  {len(rows)}"])
+            head.setData(0, GROUP, level)
+            head.setFlags(HEAD_FLAGS)
+            font = head.font(0)
+            font.setBold(True)
+            head.setFont(0, font)
+            self.tree.addTopLevelItem(head)
+            for task in rows:
+                who = task.get("assignee") or "unclaimed"
+                status = str(task.get("status", "open")).replace("_", " ").capitalize()
+                row = QTreeWidgetItem(head, [f"{task.get('title', '')}\n{status} \u00b7 {who}"])
+                row.setData(0, ITEM, task)
+                row.setFlags(TASK_FLAGS)
+                notes = "".join("\n- " + str(n.get("note", "")) for n in (task.get("notes") or [])[-3:])
+                row.setToolTip(0, f"{task['id']}\n{task.get('details') or 'No details'}{notes}")
+                colour = {"high": "#c62f2f", "low": "#8b93a7"}.get(task.get("priority"), "#111a2b")
+                row.setForeground(0, QColor("#a85f00" if task.get("status") == "blocked" else colour))
+                row.setSelected(task["id"] in selected)
+            head.setExpanded(True)
+        self.tree.verticalScrollBar().setValue(place)
+
+    def change(self, op, ids, **fields):
+        self.send({"type": "chat_task_edit", "op": op, "ids": ids, **fields})
+
+    def place(self, tasks, group, before, after):
+        if self.which.currentIndex() == 1:
+            return
+        for task in tasks:      # one at a time, each in front of the same row, so they keep their order
+            self.change("place", [task["id"]], priority=group, before=before["id"] if before else "")
+
+    def edit(self, task):
+        dialog = TextDialog(self, "Edit task", "Title", task.get("title", ""), "Details", task.get("details") or "")
+        if dialog.exec():
+            title, details, _ = dialog.values()
+            self.change("edit", [task["id"]], title=title[:160], details=details)
+
+    def delete(self):
+        tasks = self.tree.picked()
+        if not tasks:
+            return
+        what = f"\u201c{tasks[0]['title']}\u201d is" if len(tasks) == 1 else f"{len(tasks)} tasks are"
+        if confirm_delete(self, f"{what} removed from the queue. A copy is kept on the PC."):
+            self.change("delete", [t["id"] for t in tasks])
+
+    def menu(self, point):
+        item = self.tree.itemAt(point)
+        if not item or not item.data(0, ITEM):
+            return
+        if not item.isSelected():
+            self.tree.clearSelection()
+            item.setSelected(True)
+        tasks = self.tree.picked()
+        ids = [t["id"] for t in tasks]
+        menu = QMenu(self)
+        if len(tasks) == 1:
+            menu.addAction("Edit\u2026", lambda: self.edit(tasks[0]))
+        if self.which.currentIndex() == 1:
+            menu.addAction("Reopen", lambda: self.change("edit", ids, status="open"))
+        else:
+            for title, options, field in (("Priority", LEVELS, "priority"), ("Status", STATES, "status")):
+                sub = menu.addMenu(title)
+                for value, word in options:
+                    sub.addAction(word, lambda f=field, v=value: self.change("edit", ids, **{f: v}))
+        menu.addAction("Delete\u2026", self.delete)
+        menu.exec(self.tree.viewport().mapToGlobal(point))

@@ -657,6 +657,66 @@ class AgentHub:
         with self._lock:
             return self._rank(task_id, priority, move, "You")
 
+    def _find_tasks(self, ids) -> list:
+        wanted = {str(i).strip().lower() for i in ids or []}
+        found = [t for t in self._tasks if t["id"] in wanted]
+        if not wanted or len(found) != len(wanted):
+            raise AgentError("Task not found. Refresh and try again.")
+        return found
+
+    def owner_edit_tasks(self, ids, title: str = "", details=None, priority: str = "", status: str = ""):
+        """The owner's edit of one task, or a priority or status change for several."""
+        with self._lock:
+            tasks = self._find_tasks(ids)
+            title = (title or "").strip()
+            priority, status = (priority or "").strip().lower(), (status or "").strip().lower()
+            if title and (len(tasks) != 1 or not 3 <= len(title) <= 160):
+                raise AgentError("Task title must be 3-160 characters.")
+            if priority and priority not in self._PRIORITY:
+                raise AgentError("Priority must be high, normal or low.")
+            if status and status not in self._TASK_STATES:
+                raise AgentError("Status must be open, in_progress, blocked or done.")
+            for t in tasks:
+                if title:
+                    t["title"] = title
+                if details is not None and len(tasks) == 1:
+                    t["details"] = str(details)[:2000]
+                if priority:
+                    t.update(priority=priority, ranked_by="You")
+                if status:
+                    t["status"] = status
+                    if status == "open":
+                        t.update(assignee="", assignee_id="")
+                t["updated_at"] = time.time()
+            self._save(self.tasks_path, self._tasks)
+
+    def owner_delete_tasks(self, ids):
+        """Removes tasks from the queue. A copy goes to tasks_deleted.json, so a mistake can be undone by hand."""
+        with self._lock:
+            gone = self._find_tasks(ids)
+            bin_path = self.tasks_path.with_name("tasks_deleted.json")
+            self._save(bin_path, (self._load(bin_path, []) + gone)[-500:])
+            self._tasks[:] = [t for t in self._tasks if t not in gone]
+            self._save(self.tasks_path, self._tasks)
+
+    def owner_place_task(self, task_id: str, priority: str, before: str = ""):
+        """Drag and drop: put a task in a priority group, in front of `before` (empty: at the end)."""
+        with self._lock:
+            task = self._find_tasks([task_id])[0]
+            if priority not in self._PRIORITY:
+                raise AgentError("Priority must be high, normal or low.")
+            if task["status"] == "done":
+                raise AgentError("A finished task cannot be moved.")
+            task.update(priority=priority, ranked_by="You", updated_at=time.time())
+            peers = sorted((t for t in self._tasks if t is not task and t["status"] != "done" and t["priority"] == priority),
+                           key=self._task_key)
+            at = next((i for i, t in enumerate(peers) if t["id"] == before), len(peers))
+            peers.insert(at, task)
+            keys, last = sorted(t.get("order", t["created_at"]) for t in peers), float("-inf")
+            for t, key in zip(peers, keys):
+                t["order"] = last = max(key, last + 0.001)
+            self._save(self.tasks_path, self._tasks)
+
     def _new_task(self, title: str, details: str, priority: str, created_by: str):
         title = (title or "").strip()
         if not 3 <= len(title) <= 160:

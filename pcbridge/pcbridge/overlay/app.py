@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (QTabWidget, QApplication, QCheckBox, QComboBox, Q
                                 QTabWidget, QTabBar, QSlider, QColorDialog, QGroupBox, QGridLayout)
 
 from .. import admin, config
+from .owner_lists import TaskQueue, TextDialog
 from . import fx
 from ..hotkey_spec import resolve
 from ..launcher import ServerProcess, TunnelProcess
@@ -1473,8 +1474,7 @@ class AgentChatWindow(QDialog):
             listing.setObjectName("agents")
             listing.setItemDelegate(AgentRowDelegate(listing))
             listing.setMouseTracking(True)
-        self.tasks = QListWidget()
-        self.tasks.setWordWrap(True); self.tasks.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tasks = TaskQueue(lambda message: self.app.client.send(message))
         self.task_btn = QPushButton("Add task")
         self.task_btn.clicked.connect(self.add_task)
         self.register_btn = QPushButton("+ Register AI")
@@ -1682,7 +1682,7 @@ class AgentChatWindow(QDialog):
         self.channels.setCurrentIndex(max(0, idx)); self.channels.blockSignals(old)
         # Preserve the selected username across the 3.5-second snapshot refresh. Clearing
         # either list otherwise drops selection and makes owner actions appear unreliable.
-        places = [(w, w.verticalScrollBar().value()) for w in (self.roster, self.roster_off, self.tasks)]
+        places = [(w, w.verticalScrollBar().value()) for w in (self.roster, self.roster_off)]
         selected = self._selected_agent_item()
         selected_username = selected.data(Qt.UserRole) if selected else None
         roster_signals = self.roster.blockSignals(True)
@@ -1752,16 +1752,7 @@ class AgentChatWindow(QDialog):
                     try: self.app.tray.showMessage("Automizer agents", text, QSystemTrayIcon.Warning, 8000)
                     except Exception: pass
         self._flagged = flagged
-        self.tasks.clear()
-        for t in data.get("tasks", []):
-            who = t.get("assignee") or "unclaimed"
-            urgent = "High priority \u00b7 " if str(t.get("priority", "")).lower() == "high" else ""
-            state = str(t.get("status", "open")).replace("_", " ").capitalize()
-            row = QListWidgetItem(f"{t.get('title', '')}\n{urgent}{state} \u00b7 {who}")
-            row.setToolTip(str(t.get("id", "")) + "\n" + (t.get("details") or "No details") + "".join("\n- " + str(n.get("note", "")) for n in t.get("notes", [])[-3:]))
-            row.setForeground(QColor({'high': '#c62f2f', 'low': '#8b93a7'}.get(str(t.get('priority', 'normal')).lower(), '#111a2b')))
-            if str(t.get('status', '')) == 'blocked': row.setForeground(QColor('#a85f00'))
-            self.tasks.addItem(row)
+        self.tasks.set_tasks(data.get("tasks", []))
         for w, place in places:
             w.doItemsLayout(); w.verticalScrollBar().setValue(place)
         lines = []
@@ -2047,9 +2038,11 @@ class AgentChatWindow(QDialog):
             self.app.client.send({"type": "chat_delete_agent", "username": username})
 
     def add_task(self):
-        title, ok = QInputDialog.getText(self, "New task", "Task for the agents' shared queue:")
+        dialog = TextDialog(self, "New task", "Task", "", "Details", "", priority="normal")
+        ok = bool(dialog.exec())
+        title, details, priority = dialog.values()
         if ok and title.strip():
-            self.app.client.send({"type": "chat_add_task", "title": title.strip(), "priority": "normal"})
+            self.app.client.send({"type": "chat_add_task", "title": title[:160], "details": details, "priority": priority})
 
     def open_dm(self, *_):
         item = self._selected_agent_item()

@@ -205,6 +205,21 @@ def overlay_app(ctx: Ctx) -> Starlette:
                             await sock.send_text(json.dumps({"type":"chat_agent_registered", **made}))
                         except Exception as exc:
                             await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
+                elif kind == "chat_task_edit":
+                    hub = getattr(ctx, "agents", None)
+                    if hub is not None:
+                        try:
+                            op, ids = str(msg.get("op") or ""), msg.get("ids") or []
+                            if op == "delete":
+                                hub.owner_delete_tasks(ids)
+                            elif op == "place":
+                                hub.owner_place_task(str(ids[0]), str(msg.get("priority") or ""), str(msg.get("before") or ""))
+                            else:
+                                hub.owner_edit_tasks(ids, str(msg.get("title") or ""), msg.get("details"),
+                                                     str(msg.get("priority") or ""), str(msg.get("status") or ""))
+                            ctx.bus.publish("chat_update", tasks=True)
+                        except Exception as exc:
+                            await sock.send_text(json.dumps({"type":"chat_error","message":str(exc)}))
                 elif kind == "chat_delete_agent":
                     hub = getattr(ctx, "agents", None)
                     if hub is not None:

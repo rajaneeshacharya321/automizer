@@ -1,0 +1,53 @@
+﻿"""The PC's queue and project lists save the same changes the phone app does."""
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from pcbridge.overlay import projects, projects_view
+from pcbridge.overlay.owner_lists import TaskQueue
+
+
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def queue_task(n, priority):
+    return {"id": f"t{n}", "title": f"Task {n}", "priority": priority, "status": "open", "order": n}
+
+
+def test_queue_groups_and_drop():
+    app()
+    sent = []
+    queue = TaskQueue(sent.append)
+    queue.set_tasks([queue_task(1, "normal"), queue_task(2, "high"), queue_task(3, "normal")])
+    heads = [queue.tree.topLevelItem(i) for i in range(queue.tree.topLevelItemCount())]
+    assert [h.childCount() for h in heads] == [1, 2, 0]
+    heads[0].child(0).setSelected(True)                 # drag t2 above t3
+    group, before, after = queue.tree.drop_place(heads[1].child(1), False)
+    queue.place(queue.tree.picked(), group, before, after)
+    assert sent == [{"type": "chat_task_edit", "op": "place", "ids": ["t2"], "priority": "normal", "before": "t3"}]
+
+
+def test_project_drag_and_status(tmp_path, monkeypatch):
+    app()
+    plan = tmp_path / "Shop" / "BACKLOG.md"
+    plan.parent.mkdir()
+    plan.write_text("| T-001 | todo | One | S | - | x |\n| T-002 | todo | Two | S | - | x |\n", encoding="utf-8")
+    monkeypatch.setattr(projects, "ROOT", tmp_path)
+    monkeypatch.setattr(projects_view, "find_projects", lambda: projects.find_projects(tmp_path))
+    view = projects_view.ProjectsView()
+    view.reload()
+
+    def rows():
+        tree = view.tree
+        return [tree.topLevelItem(i).child(j).data(0, 0x100)["id"] for i in range(tree.topLevelItemCount())
+                for j in range(tree.topLevelItem(i).childCount())]
+
+    head = view.tree.topLevelItem(0)
+    head.child(1).setSelected(True)                     # drag T-002 to the top
+    view.move_tasks(view.tree.picked(), *view.tree.drop_place(head.child(0), False))
+    assert rows() == ["T-002", "T-001"]
+    view.apply("status", [view.tree.topLevelItem(0).child(0).data(0, 0x100)], group="Done")
+    assert "| T-002 | done |" in plan.read_text(encoding="utf-8")
