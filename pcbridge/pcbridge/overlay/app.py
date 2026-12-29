@@ -1581,7 +1581,25 @@ class AgentChatWindow(QDialog):
         compose_row.addWidget(self.compose, 1); compose_row.addWidget(self.attach_btn); compose_row.addWidget(self.send_btn)
         chat_lay.addLayout(compose_row)
         left_lay.setContentsMargins(8, 8, 8, 8)
-        top = QHBoxLayout(); top.addWidget(self.header, 1); top.addWidget(self.manage_toggle); left_lay.addLayout(top)
+        self.agent_more = QPushButton("\u22ef")
+        self.agent_more.setToolTip("Actions for the selected agent")
+        self.agent_more.setFixedWidth(44)
+        self.agent_none = QPushButton("Unselect")
+        show_menu = lambda pos: manage_menu.exec(pos)
+        self.agent_more.clicked.connect(lambda _=False: show_menu(self.agent_more.mapToGlobal(self.agent_more.rect().bottomLeft())))
+        self.agent_none.clicked.connect(lambda _=False: (self.roster.clearSelection(), self.roster_off.clearSelection()))
+
+        def _sync_agent_dots():
+            chosen = bool(self.roster.selectedItems() or self.roster_off.selectedItems())
+            self.agent_more.setVisible(chosen); self.agent_none.setVisible(chosen)
+        self._sync_agent_dots = _sync_agent_dots
+        for listing in (self.roster, self.roster_off):
+            listing.itemSelectionChanged.connect(_sync_agent_dots)
+            listing.setContextMenuPolicy(Qt.CustomContextMenu)
+            listing.customContextMenuRequested.connect(
+                lambda point, w=listing: w.itemAt(point) and (w.setCurrentItem(w.itemAt(point)), show_menu(w.viewport().mapToGlobal(point))))
+        _sync_agent_dots()
+        top = QHBoxLayout(); top.addWidget(self.header, 1); top.addWidget(self.agent_none); top.addWidget(self.agent_more); top.addWidget(self.manage_toggle); left_lay.addLayout(top)
         left_lay.addWidget(self.provider_tabs); left_lay.addWidget(self.roster, 2); left_lay.addWidget(self.off_toggle); left_lay.addWidget(self.roster_off, 1)
         check_btn = QPushButton("Scan chats")
         keep_tabs = manage_menu.addAction("Keep tabs open after a status check")
@@ -1739,6 +1757,7 @@ class AgentChatWindow(QDialog):
                         break
         self.roster.blockSignals(roster_signals)
         self.roster_off.blockSignals(inactive_signals)
+        self._sync_agent_dots()
         self._set_off_toggle_text(0)
         self.roster.setVisible(True)
         if inactive and not online and not getattr(self, "_auto_shown", False):

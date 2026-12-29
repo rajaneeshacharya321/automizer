@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QTreeWidget,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 ITEM = Qt.UserRole          # a task row's dict
@@ -35,6 +35,23 @@ class DragDrop:
             head = self.topLevelItem(i)
             out += [head.child(j).data(0, ITEM) for j in range(head.childCount()) if head.child(j).isSelected()]
         return out
+
+    def select_rows(self, head):
+        for j in range(head.childCount()):
+            head.child(j).setSelected(True)
+
+    def selectAll(self):
+        """Every task under an open heading. Folded ones are left out, so nothing unseen gets changed."""
+        for i in range(self.topLevelItemCount()):
+            if self.topLevelItem(i).isExpanded():
+                self.select_rows(self.topLevelItem(i))
+
+    def group_menu(self, head):
+        """Right-click on a heading."""
+        menu = QMenu(self)
+        menu.addAction("Select all in this group", lambda: (head.setExpanded(True), self.select_rows(head)))
+        menu.addAction("Unselect all", self.clearSelection)
+        return menu
 
     def startDrag(self, actions):
         self.dragging = True
@@ -112,6 +129,41 @@ def confirm_delete(parent, text):
                                 QMessageBox.No) == QMessageBox.Yes
 
 
+class SelectionBar(QWidget):
+    """Above a list: how many are selected, Select all, Unselect all, and a three-dot menu of what can be done."""
+
+    def __init__(self, tree, menu):
+        super().__init__()
+        self.tree, self.menu = tree, menu
+        self.count = QLabel(objectName="muted")
+        self.all = QPushButton("Select all")
+        self.none = QPushButton("Unselect all")
+        self.more = QPushButton("\u22ef")
+        self.more.setToolTip("Actions for the selected tasks")
+        self.more.setFixedWidth(44)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.count, 1)
+        for button in (self.all, self.none, self.more):
+            lay.addWidget(button)
+        self.all.clicked.connect(lambda _=False: tree.selectAll())
+        self.none.clicked.connect(lambda _=False: tree.clearSelection())
+        self.more.clicked.connect(lambda _=False: self.open())
+        tree.itemSelectionChanged.connect(self.refresh)
+        QShortcut(QKeySequence(Qt.Key_Escape), tree, context=Qt.WidgetShortcut).activated.connect(tree.clearSelection)
+        self.refresh()
+
+    def refresh(self):
+        n = len(self.tree.picked())
+        self.count.setText(f"{n} selected" if n else "")
+        self.none.setVisible(bool(n))
+        self.more.setVisible(bool(n))
+
+    def open(self):
+        if self.tree.picked():
+            self.menu().exec(self.more.mapToGlobal(self.more.rect().bottomLeft()))
+
+
 class _QueueTree(DragDrop, QTreeWidget):
     pass
 
@@ -144,6 +196,8 @@ class TaskQueue(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(top)
+        self.bar = SelectionBar(self.tree, self.actions_menu)
+        lay.addWidget(self.bar)
         lay.addWidget(self.tree, 1)
         lay.addWidget(hint)
         self.which.currentIndexChanged.connect(lambda _: self.redraw())
@@ -197,6 +251,7 @@ class TaskQueue(QWidget):
                 row.setSelected(task["id"] in selected)
             head.setExpanded(True)
         self.tree.verticalScrollBar().setValue(place)
+        self.bar.refresh()
 
     def change(self, op, ids, **fields):
         self.send({"type": "chat_task_edit", "op": op, "ids": ids, **fields})
@@ -223,11 +278,17 @@ class TaskQueue(QWidget):
 
     def menu(self, point):
         item = self.tree.itemAt(point)
-        if not item or not item.data(0, ITEM):
+        if not item:
+            return
+        if not item.data(0, ITEM):
+            self.tree.group_menu(item).exec(self.tree.viewport().mapToGlobal(point))
             return
         if not item.isSelected():
             self.tree.clearSelection()
             item.setSelected(True)
+        self.actions_menu().exec(self.tree.viewport().mapToGlobal(point))
+
+    def actions_menu(self):
         tasks = self.tree.picked()
         ids = [t["id"] for t in tasks]
         menu = QMenu(self)
@@ -241,4 +302,4 @@ class TaskQueue(QWidget):
                 for value, word in options:
                     sub.addAction(word, lambda f=field, v=value: self.change("edit", ids, **{f: v}))
         menu.addAction("Delete\u2026", self.delete)
-        menu.exec(self.tree.viewport().mapToGlobal(point))
+        return menu

@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QS
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QMessageBox, QPushButton, QStyleFactory, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget, QApplication)
 
-from .owner_lists import GROUP, HEAD_FLAGS, TASK_FLAGS, DragDrop, TextDialog, confirm_delete
+from .owner_lists import GROUP, HEAD_FLAGS, TASK_FLAGS, DragDrop, SelectionBar, TextDialog, confirm_delete
 from .project_picture import LOOK
 from .projects import GROUPS, WAITS, find_projects
 from .smooth import Smooth
@@ -146,7 +146,8 @@ class ProjectsView(QWidget):
         self.counts = QLabel()
         self.counts.setTextFormat(Qt.RichText)
         right = QVBoxLayout()
-        for widget in (self.title, self.counts, self.bar, self.search, self.tree, self.detail):
+        self.selection = SelectionBar(self.tree, self.actions_menu)
+        for widget in (self.title, self.counts, self.bar, self.search, self.selection, self.tree, self.detail):
             right.addWidget(widget, 1 if widget is self.tree else 0)
         Smooth(self.tree)
         self.tree_style = QStyleFactory.create("Fusion")  # no Windows 11 marks beside the selected row
@@ -227,6 +228,7 @@ class ProjectsView(QWidget):
                 self.tree.setItemWidget(body, 0, self.task_box(name, task))
             head.setExpanded(bool(term) or not folded.get(group, group == "Done"))
         self.tree.verticalScrollBar().setValue(place)
+        self.selection.refresh()
 
     def current(self):
         return self.names.currentItem().text()
@@ -273,11 +275,17 @@ class ProjectsView(QWidget):
 
     def menu(self, point):
         item = self.tree.itemAt(point)
-        if not item or not item.data(0, Qt.UserRole):
+        if not item or not item.flags() & Qt.ItemIsDropEnabled:    # not on an opened task's description
+            return
+        if not item.data(0, Qt.UserRole):
+            self.tree.group_menu(item).exec(self.tree.viewport().mapToGlobal(point))
             return
         if not item.isSelected():
             self.tree.clearSelection()
             item.setSelected(True)
+        self.actions_menu().exec(self.tree.viewport().mapToGlobal(point))
+
+    def actions_menu(self):
         tasks = self.tree.picked()
         menu = QMenu(self)
         if len(tasks) == 1:
@@ -291,7 +299,7 @@ class ProjectsView(QWidget):
             for wait, word in WAIT_WORDS:
                 later.addAction(word, lambda w=wait: self.apply("status", tasks, group="At launch", wait=w))
         menu.addAction("Delete\u2026", self.delete)
-        menu.exec(self.tree.viewport().mapToGlobal(point))
+        return menu
 
     def task_box(self, project, task):
         """What an opened task shows: its description, then the buttons that hand it to an agent."""

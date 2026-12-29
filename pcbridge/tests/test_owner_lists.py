@@ -51,3 +51,19 @@ def test_project_drag_and_status(tmp_path, monkeypatch):
     assert rows() == ["T-002", "T-001"]
     view.apply("status", [view.tree.topLevelItem(0).child(0).data(0, 0x100)], group="Done")
     assert "| T-002 | done |" in plan.read_text(encoding="utf-8")
+
+
+def test_selection_bar():
+    app()
+    queue = TaskQueue(lambda _: None)
+    queue.set_tasks([queue_task(1, "normal"), queue_task(2, "high")])
+    bar = queue.bar
+    assert bar.more.isHidden() and bar.none.isHidden()
+    bar.all.click()
+    assert bar.count.text() == "2 selected" and not bar.more.isHidden()
+    assert any("Delete" in a.text() for a in queue.actions_menu().actions())
+    bar.none.click()
+    assert not queue.tree.picked() and bar.more.isHidden()
+    queue.tree.topLevelItem(0).setExpanded(False)       # folded tasks are not selected
+    bar.all.click()
+    assert [t["id"] for t in queue.tree.picked()] == ["t1"]
