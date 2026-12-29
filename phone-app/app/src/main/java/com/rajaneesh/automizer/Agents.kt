@@ -226,7 +226,7 @@ private fun TaskQueue() {
             levels.forEach { (level, title) ->
                 val rows = shown.filter { showDone || it.priority == level }
                 if (rows.isNotEmpty()) {
-                    item { SectionTitle("$title (${rows.size})") }
+                    item { SectionTitle("$title · ${rows.size}") }
                     items(rows) { t -> QueueCard(t, open == t.id) { open = if (open == t.id) null else t.id } }
                 }
             }
@@ -236,20 +236,23 @@ private fun TaskQueue() {
 }
 
 @Composable
-private fun QueueCard(t: QueueTask, expanded: Boolean, toggle: () -> Unit) = Panel(onClick = toggle) {
+private fun QueueCard(t: QueueTask, expanded: Boolean, toggle: () -> Unit) = StripeCard(priorityColor(t), onClick = toggle) {
     fun rank(field: String, value: String) = AppState.change("Ranking saved") {
         Api.post("/api/task", "id" to t.id, field to value)
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Dot(when (t.status) { "done" -> Green; "in_progress" -> Blue; "blocked" -> Red; else -> Grey })
-        Text(t.title, Modifier.weight(1f), fontWeight = FontWeight.Medium,
-            maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+    Text(t.title, fontWeight = FontWeight.Medium,
+        maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Pill(statusWord(t.status).replaceFirstChar { it.uppercase() },
+            when (t.status) { "done" -> Green; "in_progress" -> Blue; "blocked" -> Red; else -> Grey })
+        if (t.assignee.isNotBlank()) Pill(t.assignee, Blue)
+        if (t.pinned) Pill("Ranked by you", Amber)
     }
-    Muted(listOf(t.id, statusWord(t.status), t.assignee, if (t.createdBy.isBlank()) "" else "added by ${t.createdBy}",
-        if (t.pinned) "ranked by you" else "").filter { it.isNotBlank() }.joinToString(" \u00b7 "))
-    if (!expanded) return@Panel
+    Muted(listOf(t.id, if (t.createdBy.isBlank()) "" else "added by ${t.createdBy}")
+        .filter { it.isNotBlank() }.joinToString(" \u00b7 "))
+    if (!expanded) return@StripeCard
     if (t.details.isNotBlank()) Text(t.details, style = MaterialTheme.typography.bodySmall)
-    if (t.status == "done") return@Panel
+    if (t.status == "done") return@StripeCard
     HorizontalDivider()
     Muted("Priority")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -262,6 +265,13 @@ private fun QueueCard(t: QueueTask, expanded: Boolean, toggle: () -> Unit) = Pan
             OutlinedButton(onClick = { rank("move", move) }) { Text(word) }
         }
     }
+}
+
+private fun priorityColor(t: QueueTask) = when {
+    t.status == "done" -> Green
+    t.priority == "high" -> Red
+    t.priority == "low" -> Grey
+    else -> Blue
 }
 
 /** Automizer's own chat. "/wake ..." opens the wake page instead of sending. */

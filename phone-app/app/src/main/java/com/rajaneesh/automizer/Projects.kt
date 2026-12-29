@@ -95,10 +95,11 @@ fun ProjectScreen(name: String) {
             item {
                 val counts = all.groupingBy { it.group }.eachCount()
                 Panel {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${counts["Done"] ?: 0}", style = MaterialTheme.typography.displaySmall,
+                    val done = counts["Done"] ?: 0
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("${if (all.isEmpty()) 0 else done * 100 / all.size}%", style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.Bold, color = Green)
-                        Text("of ${all.size} tasks finished", Modifier.padding(bottom = 6.dp))
+                        Muted("$done of ${all.size} tasks finished")
                     }
                     StackBar(counts)
                     CountLegend(counts)
@@ -140,13 +141,16 @@ fun ProjectScreen(name: String) {
 private fun TaskCard(
     project: String, t: ProjectTask, expanded: Boolean, toggle: () -> Unit,
     edit: (String, Array<out Pair<String, Any>>) -> Unit,
-) = Panel(onClick = toggle) {
+) = StripeCard(groupColors[t.group] ?: Grey, onClick = toggle) {
     Text(t.title, fontWeight = FontWeight.Medium,
         maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
-    val facts = listOf(t.id, if (t.steps.isEmpty()) "" else "${t.steps.count { it.done }} of ${t.steps.size} steps")
+    val stepsDone = t.steps.count { it.done }
+    val facts = listOf(t.id, if (t.steps.isEmpty()) "" else "$stepsDone of ${t.steps.size} steps")
         .filter { it.isNotEmpty() }.joinToString(" · ")
     if (facts.isNotEmpty()) Muted(facts)
-    if (!expanded) return@Panel
+    if (t.steps.isNotEmpty()) LinearProgressIndicator(progress = { stepsDone.toFloat() / t.steps.size },
+        modifier = Modifier.fillMaxWidth(), color = Green, trackColor = MaterialTheme.colorScheme.outlineVariant)
+    if (!expanded) return@StripeCard
     HorizontalDivider()
     if (t.about.isNotEmpty()) Text(t.about, style = MaterialTheme.typography.bodyMedium)
     if (t.why.isNotEmpty() && t.why != "-") Muted("Finished when: ${t.why}")

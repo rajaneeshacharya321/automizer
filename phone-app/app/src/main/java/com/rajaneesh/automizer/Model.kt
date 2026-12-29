@@ -74,7 +74,12 @@ private fun nearText(agent: Agent) = "Near limit" +
     (if (agent.nearReset.isNotBlank()) ", resets ${formatReset(agent.nearReset)}" else "")
 
 fun agentDetail(agent: Agent): String = when (agentState(agent)) {
-    "Near limit" -> nearText(agent) + if (agent.openChat) " · In chat" else ""
+    // The state word is already shown in front of this, so don't say "Near limit" twice.
+    "Near limit" -> listOfNotNull(
+        if (agent.nearPercent > 0) "${agent.nearPercent}% used" else null,
+        if (agent.nearReset.isNotBlank()) "resets ${formatReset(agent.nearReset)}" else null,
+        if (agent.openChat) "In chat" else null,
+    ).joinToString(" · ")
     "Limit reached" -> when {
         agent.resetPassed -> "Reset time passed · waiting for check-in"
         agent.resetAt.isBlank() -> "Reset time unknown"
