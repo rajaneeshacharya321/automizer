@@ -32,6 +32,13 @@ BROWSER_HINT = (
     "and browser_snapshot gives a cheap text outline instead of a screenshot. The Claude chat website is allowed."
 )
 UIA_HINT = " For native apps, window_controls lists buttons and fields with exact click points; try it before a screenshot."
+WAKE_HINT = (
+    " For AI-agent coordination, call chats_status first for a read-only text summary of open chats; do not take screenshots just to check "
+    "whether an agent is working, cut off, waiting, limited or idle. It reads only the visible tab of each browser window; Agent Watch can "
+    "supplement hidden-tab state, so treat UIA/Agent Watch conflicts as uncertain rather than guessing. Use wake_status to poll an existing "
+    "wake run. Only call wake_agents when the owner has requested/approved a wake; it opens a new chat and never reuses an existing chat, "
+    "and working or limited agents are skipped. Never send a test prompt to a real agent."
+)
 WORKSPACE_HINT = (
     " For coding work use the workspace tools instead of the screen: fs_roots shows the allowed folders, then fs_list/fs_read/fs_search to look, "
     "fs_edit (small changes), fs_patch (several files) or fs_write to change, fs_undo to revert; git_* for git, run_tests and run_command for "
@@ -61,7 +68,7 @@ def display_rules() -> str:
 
 def instructions(cfg) -> str:
     has_workspace = any(str(r).strip() for r in cfg.workspace.roots)
-    return (INSTRUCTIONS + UIA_HINT + WINDOW_HINT + (WORKSPACE_HINT if has_workspace else "")
+    return (INSTRUCTIONS + UIA_HINT + WINDOW_HINT + WAKE_HINT + (WORKSPACE_HINT if has_workspace else "")
             + (BROWSER_HINT if cfg.browser.enabled else "") + display_rules())
 
 

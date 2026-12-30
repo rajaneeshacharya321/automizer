@@ -16,7 +16,7 @@ def register(server, ctx):
 
     @server.tool()
     async def wake_agents(token: str, message: str, agents: list[str] | None = None) -> str:
-        """Wake other AI agents without using screenshots: opens each one's chat page in its bound Chrome profile, waits for the message box, types `message` ({agent} becomes that agent's name), sends it and checks it left. agents: usernames (default: every agent that can be woken, except you, limited ones and never-open profiles). The owner approves first. Returns at once: call wake_status later for the outcome."""
+        """Owner-approved wake only: open a NEW chat in each selected agent's bound Chrome profile, wait for its composer, type `message` (`{agent}` becomes that agent's username), send, then verify it left the composer. Existing chats are never reused; agents already replying/working, limited, unavailable or without a usable bound profile are skipped. `agents` is an optional username allow-list (default: all currently eligible agents except the caller). This sends real provider messages, so do not use it for tests or without the owner's explicit request/approval. The run is asynchronous; poll `wake_status` for sent/skipped/failed results."""
         try:
             me = ctx.agents.profile(token)["username"].casefold()
         except Exception as exc:
@@ -41,7 +41,7 @@ def register(server, ctx):
 
     @server.tool()
     async def wake_status() -> str:
-        """How the last wake_agents run went."""
+        """Read-only progress and final sent/skipped/failed report for the current or most recent `wake_agents` run. Poll this instead of taking screenshots to check a wake operation."""
         return runner.report()
 
     reconnector = reconnect.Runner()
@@ -68,7 +68,7 @@ def register(server, ctx):
 
     @server.tool()
     async def chats_status() -> str:
-        """Who is working, cut off or idle: reads the open AI chats as text, so no screenshot is needed. Use this instead of taking screenshots to check on other agents."""
+        """Read-only text status for open AI chats: working/replying, reply cut off (Continue available), unsent draft, limit/blocked, missing chat/composer, or idle, with Agent Watch cross-checks where available. Use this before any screenshot when checking agent state. UI Automation sees only the visible tab in each browser window; hidden-tab reports depend on Agent Watch freshness, and conflicts are reported as uncertain rather than silently resolved. This tool never sends messages, clicks Continue, or changes chat state."""
         try:
             roster = ctx.agents.roster()
             watch_rows = list(watch.Store(Path(ctx.cfg.data_dir) / "watch.json").chats.values())
