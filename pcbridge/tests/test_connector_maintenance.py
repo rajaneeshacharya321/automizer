@@ -23,6 +23,27 @@ def test_chatgpt_personal_or_legacy_refresh_is_manual_not_automatic():
     assert result["safe_action"] == "manual_review"
 
 
+def test_chatgpt_legacy_detail_with_disconnect_button_is_not_a_security_prompt():
+    result = classify_screen(
+        "chatgpt", "https://chatgpt.com/settings/plugins-settings/plugin_123", "Automizer",
+        ["Automizer", URL, "Permission", "Allow all", "Disconnect", "Refresh tools"],
+        expected_url=URL,
+    )
+    assert result["state"] == "chatgpt_legacy_or_personal_refresh"
+    assert result["safe_action"] == "manual_review"
+    assert result["identity_verified"] is True
+
+
+def test_destructive_connector_confirmation_still_fails_closed():
+    result = classify_screen(
+        "chatgpt", "https://chatgpt.com/settings/plugins-settings/plugin_123", "Automizer",
+        ["Are you sure you want to disconnect this connector?"],
+        expected_url=URL,
+    )
+    assert result["state"] == "security_confirmation"
+    assert result["safe_action"] == "none"
+
+
 def test_claude_connector_tools_page_is_not_misread_as_action_approval():
     result = classify_screen(
         "claude", "https://claude.ai/settings/connectors/automizer", "Automizer",

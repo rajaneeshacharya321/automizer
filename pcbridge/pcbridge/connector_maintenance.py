@@ -14,10 +14,18 @@ AUTOMIZER = "Automizer"
 
 _LOGIN = re.compile(r"/(?:login|log-in|signin|sign-in|auth)(?:/|$)", re.I)
 _OAUTH = re.compile(r"\b(?:oauth|authorize|authorization|sign in to|connect your account)\b", re.I)
+# A standalone Disconnect/Delete control can appear on an ordinary connector details page.
+# Treat destructive actions as a security prompt only when the UI also presents confirmation
+# language; broad OS/security permission warnings remain hard stops on their own.
 _SECURITY = re.compile(
-    r"\b(?:i understand and want to continue|risk warning|delete app|remove connector|disconnect|revoke|"
-    r"grant access|allow access to all|screen recording|accessibility permission|full disk access|"
-    r"administrator permission|security confirmation)\b", re.I)
+    r"\b(?:i understand and want to continue|risk warning|grant access|allow access to all|"
+    r"screen recording|accessibility permission|full disk access|administrator permission|"
+    r"security confirmation)\b"
+    r"|\b(?:are you sure|confirm(?:ation)?|this cannot be undone|permanently)\b[\s\S]{0,120}"
+    r"\b(?:delete|remove|disconnect|revoke)\b"
+    r"|\b(?:delete|remove|disconnect|revoke)\b[\s\S]{0,120}"
+    r"\b(?:confirm(?:ation)?|are you sure|permanently|cannot be undone|will be deleted|"
+    r"will be removed|will be disconnected)\b", re.I)
 _ACTION_APPROVAL = re.compile(
     r"\b(?:allow once|allow always|always allow|approve this action|wants to use|tool call|tool approval|"
     r"needs your approval|run this tool)\b", re.I)
