@@ -191,11 +191,11 @@ fun FindPhoneScreen() {
                         Outline("Refresh", enabled = ready) {
                             send("STATUS_NOW", "Asked the phone for a new status.")
                         }
-                        Outline("Release phone blackout", enabled = ready) {
+                        Outline("Release phone blackout", enabled = ready && now.recovery) {
                             send("BLACKOUT_STOP", "Asked the protected phone to exit screen blackout.")
                         }
                     }
-                    Muted("A command waits for the phone’s next check-in, and is dropped after 10 minutes.")
+                    Muted(if (now.recovery) "A command waits for the phone’s next check-in, and is dropped after 10 minutes." else "Remote phone blackout release is available while hosted recovery is active. The phone still has its local escape and five-minute auto-exit.")
                 }
             }
         }
