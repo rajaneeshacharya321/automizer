@@ -14,8 +14,12 @@ function eventHook() {
   };
 }
 
-function makeHarness() {
+function makeHarness({ deferIdentity = false } = {}) {
   const sockets = [];
+  let resolveIdentity;
+  const identity = deferIdentity
+    ? new Promise(resolve => { resolveIdentity = resolve; })
+    : Promise.resolve({ email: "same-profile@example.com" });
   const message = eventHook();
   const removed = eventHook();
   const alarm = eventHook();
@@ -45,7 +49,7 @@ function makeHarness() {
 
   const chrome = {
     identity: {
-      getProfileUserInfo: async () => ({ email: "same-profile@example.com" }),
+      getProfileUserInfo: () => identity,
     },
     runtime: {
       onMessage: message,
@@ -81,7 +85,14 @@ function makeHarness() {
     Promise,
   });
 
-  return { sockets, message, removed, alarm, updatedTabs };
+  return {
+    sockets,
+    message,
+    removed,
+    alarm,
+    updatedTabs,
+    resolveIdentity: () => resolveIdentity?.({ email: "same-profile@example.com" }),
+  };
 }
 
 async function waitFor(predicate) {
@@ -165,4 +176,61 @@ test("per-tab reports use trusted sender IDs, replay on reconnect, and retry exa
   );
   assert.equal(sent(third).some(item => item.type === "report" && item.tab_id === 101), false);
   assert.equal(sent(third).some(item => item.type === "report" && item.tab_id === 202), false);
+});
+
+test("late identity resolution cannot send an old-socket report onto the replacement socket", async () => {
+  const h = makeHarness({ deferIdentity: true });
+  await waitFor(() => h.sockets.length === 1);
+
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/late-report", state: "replying" } },
+    { tab: { id: 303 } },
+  );
+  const first = h.sockets[0];
+  first.open();
+  first.ready(); // replay begins and waits for profile identity
+  await settle();
+
+  first.disconnect();
+  h.alarm.fire({ name: "link" });
+  await waitFor(() => h.sockets.length === 2);
+  const second = h.sockets[1];
+  second.open();
+  second.ready(); // replacement replay waits for the same identity promise
+  h.resolveIdentity();
+  await settle();
+
+  assert.equal(sent(first).filter(item => item.type === "report").length, 0);
+  const currentReports = sent(second).filter(item => item.type === "report");
+  assert.equal(currentReports.length, 1);
+  assert.equal(currentReports[0].tab_id, 303);
+});
+
+test("late identity resolution cannot send an old-socket removal onto the replacement socket", async () => {
+  const h = makeHarness({ deferIdentity: true });
+  await waitFor(() => h.sockets.length === 1);
+
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/late-removal", state: "quiet" } },
+    { tab: { id: 404 } },
+  );
+  const first = h.sockets[0];
+  first.open();
+  first.ready();
+  await settle();
+
+  h.removed.fire(404); // immediate removal send waits for profile identity
+  first.disconnect();
+  h.alarm.fire({ name: "link" });
+  await waitFor(() => h.sockets.length === 2);
+  const second = h.sockets[1];
+  second.open();
+  second.ready(); // tombstone replay waits for the same identity promise
+  h.resolveIdentity();
+  await settle();
+
+  assert.equal(sent(first).filter(item => item.type === "remove").length, 0);
+  const currentRemovals = sent(second).filter(item => item.type === "remove");
+  assert.equal(currentRemovals.length, 1);
+  assert.equal(currentRemovals[0].tab_id, 404);
 });
