@@ -26,6 +26,7 @@ STATUS = {
     "location": {"available": True, "latitude": 1.25, "longitude": 2.5, "accuracyMeters": 9, "freshness": "fresh",
                  "mapsUrl": "https://maps.example/1.25,2.5"},
     "pendingCommand": None, "remoteAddress": "10.0.0.5",
+    "activeBlackoutSession": None, "pendingBlackoutRelease": None, "lastBlackoutReleaseContactAt": None,
 }
 
 
@@ -142,6 +143,33 @@ async def test_a_waiting_command_is_shown_with_its_known_fields_only(au_env):
     assert out["pendingCommand"] == {"command": "RING", "command_id": "c1", "expires_at": 5, "actor": "ToolAgent"}
 
 
+@pytest.mark.asyncio
+async def test_blackout_release_state_is_visible_without_exposing_unlisted_fields(au_env):
+    server, _, fake, _ = au_env
+    fake.status_answer = (200, {
+        **STATUS,
+        "activeBlackoutSession": {
+            "session_id": "session-1", "started_at": "2026-12-31T00:00:00Z",
+            "expires_at": 1798761900000, "secret": "not-for-agent"
+        },
+        "pendingBlackoutRelease": {
+            "command": "BLACKOUT_STOP", "command_id": "cmd-2",
+            "session_id": "session-1", "expires_at": 1798761600000,
+            "secret": "not-for-agent"
+        },
+        "lastBlackoutReleaseContactAt": "2026-12-31T00:01:00Z",
+        "controllerToken": "must-not-escape"
+    })
+    out = json.loads(text(await call(server, "auralis_status")))
+    assert out["activeBlackoutSession"] == {
+        "session_id": "session-1", "started_at": "2026-12-31T00:00:00Z", "expires_at": 1798761900000
+    }
+    assert out["pendingBlackoutRelease"] == {
+        "command": "BLACKOUT_STOP", "command_id": "cmd-2",
+        "session_id": "session-1", "expires_at": 1798761600000
+    }
+    assert out["lastBlackoutReleaseContactAt"] == "2026-12-31T00:01:00Z"
+    assert "secret" not in str(out) and "controllerToken" not in out
 @pytest.mark.asyncio
 async def test_the_location_is_always_asked_for(au_env):
     server, ctx, fake, _ = au_env

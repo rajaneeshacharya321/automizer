@@ -2,8 +2,7 @@
 
 Nothing is registered until pcbridge.toml sets both [auralis] url and config_file. The controller token is read from
 config_file on every call, sent only to a loopback address, and never handed back: it is cut out of every answer. Only the
-contract's three commands go out (Auralis docs/integration/PLAN.md, contract v1), and the phone's location is shown only
-after the owner approves it in the overlay."""
+four allow-listed commands go out; the phone's location is shown only after the owner approves it in the overlay."""
 from __future__ import annotations
 
 import asyncio
@@ -105,12 +104,16 @@ def _only(value, keys) -> dict | None:
 def _status_view(status: dict, with_location: bool) -> dict:
     where = ("available", "freshness") + (("latitude", "longitude", "accuracyMeters") if with_location else ())
     pending = status.get("pendingCommand")
+    blackout_session = status.get("activeBlackoutSession")
+    pending_release = status.get("pendingBlackoutRelease")
     return {
-        **_only(status, ("lastContactAt", "recoveryActive", "ringActive")),
+        **_only(status, ("lastContactAt", "recoveryActive", "ringActive", "lastBlackoutReleaseContactAt")),
         "battery": _only(status.get("battery"), ("percent",)),
         "network": _only(status.get("network"), ("value", "connected")),
         "location": _only(status.get("location"), where),
         "pendingCommand": pending if isinstance(pending, str) else _only(pending, ("command", "command_id", "expires_at", "actor")),
+        "activeBlackoutSession": _only(blackout_session, ("session_id", "started_at", "expires_at")),
+        "pendingBlackoutRelease": _only(pending_release, ("command", "command_id", "session_id", "expires_at")),
     }
 
 
@@ -132,7 +135,7 @@ def register(server, ctx):
 
     @server.tool()
     async def auralis_status(include_location: bool = False) -> str:
-        """The phone protected by Auralis Protect: last contact, battery, network, ringing, recovery and any waiting command.
+        """Auralis Protect status: last contact, battery, network, ringing, recovery, blackout session/release state and pending commands.
         include_location=True also gives where it is, after the owner approves in the overlay (ask only when you need it)."""
         name, ask = "auralis_status", None
         if include_location:
@@ -142,9 +145,9 @@ def register(server, ctx):
 
     @server.tool()
     async def auralis_command(token: str, command: str) -> str:
-        """Send the phone protected by Auralis Protect one allow-listed command: RING, RING_STOP, STATUS_NOW or BLACKOUT_STOP (stopping recovery stays on
-        the Auralis web dashboard). token: your agent_login session token, so Auralis records which agent asked. A queued
-        command waits up to 10 minutes for the phone; auralis_status shows it as pendingCommand."""
+        """Send one allow-listed Auralis command: RING, RING_STOP, STATUS_NOW or BLACKOUT_STOP (stopping recovery stays on the dashboard).
+        BLACKOUT_STOP releases only the currently active, session-bound blackout and does not start recovery. token: your
+        agent_login session token. If the phone is offline, the release expires and auralis_status shows its pending state."""
         command = command.strip().upper()
         if command not in COMMANDS:
             raise ToolError(f"Only {', '.join(COMMANDS)} can be sent from here. Stopping recovery stays on the web dashboard.")
