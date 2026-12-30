@@ -240,12 +240,36 @@ fun ContinueCampaignScreen() {
                         val target = targets.optJSONObject(name) ?: continue
                         Muted("$name · ${target.optInt("sent")}/${target.optInt("max_sends")} · ${target.optString("status")}")
                         target.optString("last_error").takeIf { it.isNotBlank() }?.let { Muted(it) }
-                        target.optString("uncertain_prompt").takeIf { it.isNotBlank() }?.let {
-                            Muted("Uncertain prompt: $it")
-                            Muted("After checking that agent's chat, resolve this in the PC owner chat with /campaign review-sent @$name or /campaign review-not-sent @$name.")
+                        target.optString("uncertain_prompt").takeIf { it.isNotBlank() }?.let { uncertain ->
+                            Muted("Uncertain prompt: $uncertain")
+                            Muted("Check the agent's chat first, then confirm whether this exact prompt was sent.")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Outline("Mark sent") {
+                                    AppState.change("Recorded that $name received the prompt", after = {
+                                        progress = Api.get("/api/continue-campaigns").optJSONObject("campaigns")
+                                    }) {
+                                        Api.post("/api/chat", "channel" to "general", "message" to "/campaign review-sent @$name")
+                                    }
+                                }
+                                Outline("Mark not sent") {
+                                    AppState.change("Recorded that $name did not receive the prompt", after = {
+                                        progress = Api.get("/api/continue-campaigns").optJSONObject("campaigns")
+                                    }) {
+                                        Api.post("/api/chat", "channel" to "general", "message" to "/campaign review-not-sent @$name")
+                                    }
+                                }
+                            }
                         }
-                        if (target.optString("status") == "needs_review" && target.optString("uncertain_prompt").isBlank()) {
-                            Muted("Resolve the permission or page blocker, then use /campaign review-resolved @$name in the PC owner chat.")
+                        if (target.optString("status") in listOf("needs_review", "blocked")
+                            && target.optString("uncertain_prompt").isBlank()) {
+                            Muted("Resolve the permission, login or page blocker before resuming this agent.")
+                            Outline("Blocker resolved") {
+                                AppState.change("Recorded that the blocker for $name was resolved", after = {
+                                    progress = Api.get("/api/continue-campaigns").optJSONObject("campaigns")
+                                }) {
+                                    Api.post("/api/chat", "channel" to "general", "message" to "/campaign review-resolved @$name")
+                                }
+                            }
                         }
                     }
                 }

@@ -20,7 +20,7 @@ HELP = """/wake @name [message]  open a new chat for that agent and send it. @ev
 /popups on|off  close harmless popups.
 /nudge on|off  type "continue" into an agent chat that has stopped.
 /campaign status  show per-agent continuation campaign progress.
-/campaign @name [@name|@everyone] <max> prompt1 ||| prompt2 ||| repeat:prompt  start a sequence; repeat is optional.
+/campaign @name [@name|@everyone] <max> [delay:<seconds>] prompt1 ||| prompt2 ||| repeat:prompt  start a sequence with a 6–3600 s quiet period; repeat is optional.
 /campaign pause|resume|stop @name|@everyone  control selected campaigns.
 /campaign review-sent|review-not-sent|review-resolved @name  resolve a needs_review campaign after checking its chat.
 /campaign stop  stop all campaigns. Use a separate command for each agent's custom sequence.
@@ -193,6 +193,18 @@ def campaign(ctx, rest: str) -> str:
         return "Put a maximum send count (1–1000) after the agent names."
     if not separator or not 1 <= maximum <= 1000:
         return "Use a maximum send count from 1 to 1000, followed by the prompt sequence."
+    delay = 6
+    first_word, has_more, remainder = prompt_text.strip().partition(" ")
+    if first_word.casefold().startswith(("delay:", "quiet:")):
+        try:
+            delay = int(first_word.split(":", 1)[1])
+        except ValueError:
+            return "Quiet period must be a whole number from 6 to 3600 seconds."
+        if not 6 <= delay <= 3600:
+            return "Quiet period must be between 6 and 3600 seconds."
+        if not has_more:
+            return "Add a prompt after the quiet-period setting."
+        prompt_text = remainder
     parts = [part.strip() for part in prompt_text.split("|||") if part.strip()]
     repeat = ""
     if parts and parts[-1].casefold().startswith("repeat:"):
@@ -211,7 +223,7 @@ def campaign(ctx, rest: str) -> str:
     targets = {
         row["username"]: {
             "enabled": True, "prompts": parts, "repeat_prompt": repeat,
-            "max_sends": maximum, "delay_seconds": 6,
+            "max_sends": maximum, "delay_seconds": delay,
         }
         for row in chosen
     }

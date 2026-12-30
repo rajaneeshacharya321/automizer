@@ -107,6 +107,9 @@ def test_campaign_command_supports_sequences_repeats_and_individual_targets(ctx)
     assert targets["Bob"]["prompts"] == ["First", "Second"]
     assert targets["Bob"]["repeat_prompt"] == "Continue"
     assert targets["Bob"]["max_sends"] == 5
+    say(ctx, "/campaign @Ada 4 delay:45 First ||| Second ||| repeat:Continue")
+    assert ctx.campaign_store.snapshot()["targets"]["Ada"]["delay_seconds"] == 45
+    assert "between 6 and 3600" in say(ctx, "/campaign @Ada 2 delay:2 Continue")
 
 
 def test_campaign_everyone_targets_only_bound_agents_and_stop_is_scoped(ctx):
