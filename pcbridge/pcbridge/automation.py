@@ -20,6 +20,8 @@ import tomllib
 from pathlib import Path
 
 from . import chrome_profiles, input_lock
+from .continue_campaigns import CampaignStore
+from .limit_switch import provider_key
 
 HOME = Path.home() / ".automizer"
 MODES_FILE = HOME / "modes.json"
@@ -145,19 +147,31 @@ def blocked_screen(url: str, title: str, words: str, now=None) -> str:
     return "limit" if LIMIT_WORDS.search(drop_past_notices(words, now or time.localtime())) else ""
 
 
-def bound_profiles() -> set[str]:
-    """Names of the Chrome profiles some agent is bound to, read from the agent accounts file."""
+def bound_agents() -> list[dict]:
+    """Minimal identity/profile rows used to route a campaign to the correct agent chat."""
     project = Path(__file__).resolve().parents[1]
     try:
         try:
             settings = tomllib.loads((project / "pcbridge.toml").read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
             settings = {}
-        folder = project / settings.get("data_dir", "pcbridge_data")      # an absolute data_dir replaces `project`
+        folder = project / settings.get("data_dir", "pcbridge_data")      # an absolute data_dir replaces project
         accounts = json.loads((folder / "agents" / "accounts.json").read_text(encoding="utf-8-sig"))
-        return {str(a.get("chrome_profile_name") or "").strip() for a in accounts.values()} - {""}
+        return [
+            {"username": str(a.get("username") or "").strip(),
+             "provider": str(a.get("provider") or "").strip(),
+             "chrome_profile_name": str(a.get("chrome_profile_name") or "").strip(),
+             "limited": bool(a.get("limited")) or str(a.get("status") or "").casefold() == "limited"}
+            for a in accounts.values()
+            if isinstance(a, dict) and a.get("chrome_profile_name")
+        ] if isinstance(accounts, dict) else []
     except (OSError, ValueError, TypeError, AttributeError):
-        return set()                                # unknown: no chat counts as an agent's
+        return []                                      # unknown: no chat counts as an agent's
+
+
+def bound_profiles() -> set[str]:
+    """Names of the Chrome profiles some agent is bound to, read from the agent accounts file."""
+    return {a["chrome_profile_name"] for a in bound_agents()}
 
 
 def physical_pixels() -> None:
@@ -478,7 +492,9 @@ class Watcher:
         self.windows, self.chat_pages, self.bound = windows, chat_pages, bound
         self.presses: dict[int, list[float]] = {}
         self.busy_at: dict[str, float] = {}
+        self.campaign_busy_at: dict[tuple[int, str], float] = {}
         self.nudged: dict[str, int] = {}  # 1 means a nudge was sent for the latest observed response
+        self.campaigns = CampaignStore()
         self.clicks: dict[tuple, list[float]] = {}
         self.told: set[tuple] = set()
 
@@ -536,8 +552,77 @@ class Watcher:
                   and not self.stopped(doc, url) and chrome.press(button)):
                 self.presses[hwnd].append(time.time())
                 note("pressed Continue")
+                return
+        if chat and self.campaign(hwnd, doc, url, buttons):
+            return
         if modes["nudge"] and chat:
             self.nudge(hwnd, doc, url, buttons, modes)
+
+    def campaign(self, hwnd, doc, url, buttons) -> bool:
+        """Advance configured per-agent campaigns only after an observed response fully settles."""
+        store = self.campaigns
+        snapshot = store.snapshot()
+        if not snapshot.get("enabled"):
+            return False
+        shown = [(hwnd, self.chrome.window_name(hwnd))]
+        from . import wake_all
+        matches = [
+            row for row in bound_agents()
+            if provider_key(row.get("provider", "")) == provider_key(url)
+            and chrome_profiles.windows_in_profile(shown, {"name": row["chrome_profile_name"]})
+            and row["username"] in snapshot.get("targets", {})
+            and snapshot["targets"][row["username"]].get("enabled")
+            and snapshot["targets"][row["username"]].get("status") == "active"
+        ]
+        if not matches:
+            return False
+        if len(matches) != 1:
+            for row in matches:
+                store.pause(row["username"], "needs_review")
+            self.once((url, "ambiguous-campaign"), "paused a continuation campaign: this Chrome profile/provider is bound to multiple agents")
+            return True
+        username = matches[0]["username"]
+        if matches[0].get("limited"):
+            store.pause(username, "limited")
+            self.once((url, "account-limited"), f"paused {username}'s continuation campaign because its bound account is limited")
+            return True
+        documents = getattr(self.chrome, "documents", None)
+        if callable(documents):
+            chat_docs = [(page, address) for page, address in documents(hwnd) if on_page(address, self.chat_pages)]
+            if len(chat_docs) > 1:
+                store.pause(username, "needs_review")
+                self.once((hwnd, "multiple-chat-tabs"), f"paused {username}'s continuation campaign: multiple AI chat tabs share this Chrome window")
+                return True
+        now = time.time()
+        slot = (hwnd, url)
+        stop_visible = any(name.startswith("stop") for _, name, _ in buttons)
+        if stop_visible:
+            self.campaign_busy_at[slot] = now
+            return True
+        if slot not in self.campaign_busy_at:
+            return True                              # never prompt a chat that was already quiet when monitoring began
+        if any(enabled and name in CONTINUE for _, name, enabled in buttons):
+            return True                              # a cut-off response must be continued before the next prompt
+        if any(enabled and SEND.match(name) for _, name, enabled in buttons):
+            return True                              # preserve a pre-existing unsent draft
+        blocked = self.chrome.blocked(doc, url)
+        if blocked:
+            store.pause(username, "limited" if blocked == "limit" else "blocked")
+            self.once((url, blocked), f"paused {username}'s continuation campaign: the page shows a {blocked} screen")
+            return True
+        if idle_seconds() < 60:
+            return True
+        target = snapshot["targets"][username]
+        if now - self.campaign_busy_at[slot] < max(6, int(target.get("delay_seconds", 0))):
+            return True
+        response_key = f"{hwnd}|{url}|{self.campaign_busy_at[slot]:.3f}"
+        prompt = store.claim(username, response_key, now=now)
+        if prompt is None:
+            return True
+        outcome = wake_all.send_to(hwnd, prompt.replace("{agent}", username))
+        store.finish(username, response_key, outcome, now=now)
+        note(f"{username}: continuation campaign {target.get('sent', 0) + (1 if outcome == 'started' else 0)}/{target.get('max_sends', 0)} — {outcome}")
+        return True
 
     def nudge(self, hwnd, doc, url, buttons, modes) -> None:
         now = time.time()

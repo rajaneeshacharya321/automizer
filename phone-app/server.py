@@ -31,6 +31,7 @@ PCBRIDGE = HERE.parent / "pcbridge"
 sys.path[:0] = [str(HERE), str(PCBRIDGE)]
 
 from pcbridge import automation, wake_all, watch   # noqa: E402
+from pcbridge.continue_campaigns import CampaignStore  # noqa: E402
 from pcbridge.agents import AgentHub               # noqa: E402
 
 import auralis_proxy                               # noqa: E402
@@ -126,6 +127,7 @@ def queue_tasks() -> list[dict]:
 
 # ---- waking agents ------------------------------------------------------------------------------
 wake = {"running": False, "stop": False, "total": 0, "results": []}
+continue_campaigns = CampaignStore()
 
 
 def wake_plan() -> dict:
@@ -278,6 +280,8 @@ def get(path: str, q: dict):
     if path == "/api/wake":
         plan = wake_plan()
         return {"targets": plan["targets"], "skipped": plan["skipped"], **wake_status()}
+    if path == "/api/continue-campaigns":
+        return {"campaigns": continue_campaigns.snapshot(), "agents": roster()}
     if path == "/api/settings":
         return {"modes": automation.load_modes(), "pictures": templates(), "autostart": autostart(),
                 "log": automation.recent(30)}
@@ -345,6 +349,17 @@ def post(path: str, c: dict):
             "chat_update")
     elif path == "/api/wake":
         wake_start(c.get("agents", []), str(c.get("message", "")))
+    elif path == "/api/continue-campaigns":
+        operation = str(c.get("op") or "configure")
+        if operation == "configure":
+            return {"campaigns": continue_campaigns.configure(c.get("targets", {}), c.get("enabled", True))}
+        if operation == "start":
+            return {"campaigns": continue_campaigns.start(c.get("agents"))}
+        if operation == "stop":
+            return {"campaigns": continue_campaigns.stop(c.get("agents"))}
+        if operation == "pause":
+            return {"campaigns": continue_campaigns.pause(str(c.get("agent") or ""), str(c.get("reason") or "paused"))}
+        raise ValueError("Unknown continuation campaign operation.")
     elif path == "/api/wake/stop":
         wake["stop"] = True
     elif path == "/api/modes":

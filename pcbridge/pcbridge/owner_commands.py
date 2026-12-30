@@ -10,6 +10,7 @@ import re
 from datetime import datetime
 
 from . import automation, chats, wake_all, watch
+from .continue_campaigns import CampaignStore
 
 DEFAULT_MESSAGE = "{agent}, log in to Automizer as {agent}, check your inbox and tasks, and carry on with your work."
 SWITCHES = {"/auto": ("continue", "Auto-Continue"), "/popups": ("popups", "Popup closing"), "/nudge": ("nudge", "Nudge")}
@@ -18,7 +19,10 @@ HELP = """/wake @name [message]  open a new chat for that agent and send it. @ev
 /auto on|off  press Continue when a reply is cut off.
 /popups on|off  close harmless popups.
 /nudge on|off  type "continue" into an agent chat that has stopped.
-/stop  end the wake run. /stop all also turns auto-Continue, popups and nudge off.
+/campaign status  show per-agent continuation campaign progress.
+/campaign @name [@name|@everyone] <max> prompt1 ||| prompt2 ||| repeat:prompt  start a sequence; repeat is optional.
+/campaign stop [@name ...]  stop selected campaigns, or all when no name is given. Use a separate command for each agent's custom sequence.
+/stop  end the wake run. /stop all also turns auto-Continue, popups, nudge and campaigns off.
 /status  what is running and what is switched on.
 /limit <agent> <time>  mark a limit hit on your phone (11:45 PM, or 3h 20m). /free <agent> clears it.
 /chats  which agent chats are working, cut off or idle.
@@ -68,7 +72,8 @@ def stop(ctx, rest: str) -> str:
             else "No wake run is going."]
     if rest.strip().lower() == "all":
         automation.save_modes({key: False for key, _ in SWITCHES.values()})
-        said.append("Auto-Continue, popup closing and nudge are off.")
+        CampaignStore().stop()
+        said.append("Auto-Continue, popup closing, nudge and continuation campaigns are off.")
     return " ".join(said)
 
 
@@ -107,6 +112,74 @@ def wake(word: str, rest: str, ctx, dm_agent: str = "", on_done=None) -> str:
     lines.insert(0, f"Waking {', '.join(t['username'] for t in chosen)} (about "
                     f"{wake_all.estimate_seconds(len(chosen))} s). The PC's keyboard and mouse are busy meanwhile.")
     return "\n".join(lines)
+
+
+def campaign(ctx, rest: str) -> str:
+    """Configure and control bounded per-agent prompt sequences from the PC owner chat."""
+    store = CampaignStore()
+    command = rest.strip()
+    if command.casefold() == "status":
+        data = store.snapshot()
+        targets = data.get("targets", {})
+        if not targets:
+            return "No continuation campaigns are configured."
+        lines = [f"Continuation campaigns {'on' if data.get('enabled') else 'off'}:"]
+        for name, target in targets.items():
+            lines.append(f"{name}: {target.get('status', 'unknown')} — {target.get('sent', 0)}/{target.get('max_sends', 0)} sent")
+            if target.get("last_error"):
+                lines.append(f"  {target['last_error']}")
+        return "\n".join(lines)
+    if command.casefold().startswith("stop"):
+        names, extra = split_targets(command[4:].strip())
+        if extra:
+            return "Use /campaign stop [@name ...]."
+        store.stop(names or None)
+        return "Stopped " + (", ".join(names) if names else "all continuation campaigns") + "."
+    if ctx.safety.panicked:
+        return "Automizer is stopped by the panic hotkey. Reset it before starting a campaign."
+    names, spec = split_targets(command)
+    if not names:
+        return ("Use /campaign @name <max> prompt1 ||| prompt2 ||| repeat:prompt, "
+                "/campaign @everyone <max> prompt, /campaign status, or /campaign stop.")
+    maximum_text, separator, prompt_text = spec.partition(" ")
+    try:
+        maximum = int(maximum_text)
+    except ValueError:
+        return "Put a maximum send count (1–1000) after the agent names."
+    if not separator or not 1 <= maximum <= 1000:
+        return "Use a maximum send count from 1 to 1000, followed by the prompt sequence."
+    parts = [part.strip() for part in prompt_text.split("|||") if part.strip()]
+    repeat = ""
+    if parts and parts[-1].casefold().startswith("repeat:"):
+        repeat = parts.pop()[7:].strip()
+    if not parts and not repeat:
+        return "Add a prompt after the maximum send count."
+    roster = ctx.agents.roster()
+    by_name = {str(row.get("username") or "").casefold(): row for row in roster}
+    if any(name.casefold() == "everyone" for name in names):
+        chosen = [row for row in roster if row.get("chrome_profile_name") and not row.get("limited")]
+    else:
+        chosen = [by_name[name.casefold()] for name in names if name.casefold() in by_name]
+    skipped = [name for name in names if name.casefold() != "everyone"
+               and (name.casefold() not in by_name or by_name[name.casefold()].get("limited")
+                    or not by_name[name.casefold()].get("chrome_profile_name"))]
+    targets = {
+        row["username"]: {
+            "enabled": True, "prompts": parts, "repeat_prompt": repeat,
+            "max_sends": maximum, "delay_seconds": 6,
+        }
+        for row in chosen
+    }
+    if not targets:
+        return "No selected agent has an available, bound Chrome profile." + (
+            f" Skipped: {', '.join(skipped)}." if skipped else "")
+    store.update_targets(targets)
+    names_text = ", ".join(targets)
+    message = (f"Started a continuation campaign for {names_text}: up to {maximum} sends each, "
+               f"{len(parts)} ordered prompt(s)" + (", then a repeating prompt." if repeat else "."))
+    if skipped:
+        message += f" Skipped: {', '.join(skipped)}."
+    return message + " Use /campaign status or /campaign stop."
 
 
 def mark(ctx, word: str, rest: str) -> str:
@@ -157,6 +230,8 @@ def answer(text: str, ctx, dm_agent: str = "", on_done=None) -> str:
                                  lambda: ctx.safety.panicked, checked)
     if word == "/stop":
         return stop(ctx, rest)
+    if word == "/campaign":
+        return campaign(ctx, rest)
     if word in SWITCHES:
         return switch(word, rest)
     if word in ("/wake", "/send"):

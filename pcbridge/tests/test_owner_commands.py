@@ -6,12 +6,15 @@ from starlette.testclient import TestClient
 
 from pcbridge import automation, owner_commands, server, wake_all
 from pcbridge.agents import AgentHub
+from pcbridge.continue_campaigns import CampaignStore
 
 
 @pytest.fixture
 def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(automation, "MODES_FILE", tmp_path / "modes.json")
     monkeypatch.setattr(automation, "POPUPS", tmp_path / "popups")
+    campaign_store = CampaignStore(tmp_path / "campaigns.json")
+    monkeypatch.setattr(owner_commands, "CampaignStore", lambda: campaign_store)
     hub = AgentHub(tmp_path, passwordless=True)
     for name, folder, provider in (("Ada", "Profile 1", "Claude"), ("Bob", "Profile 2", "ChatGPT"), ("Cyd", "", "Claude")):
         hub.register(name, "a-strong-password-123", provider, "model")
@@ -30,7 +33,8 @@ def ctx(tmp_path, monkeypatch):
     return SimpleNamespace(agents=hub, limit_switch=SimpleNamespace(excluded=[]), wake_runner=wake_all.Runner(),
                            safety=SimpleNamespace(panicked=False, paused=False), runs=runs, mode_runs=mode_runs,
                            cfg=SimpleNamespace(data_dir=tmp_path), events=events,
-                           bus=SimpleNamespace(publish=lambda kind, **data: events.append(kind)))
+                           bus=SimpleNamespace(publish=lambda kind, **data: events.append(kind)),
+                           campaign_store=campaign_store)
 
 
 def say(ctx, text, dm=""):
@@ -91,6 +95,43 @@ def test_switches_stop_status_and_help(ctx):
     say(ctx, "/stop all")
     assert not any(automation.load_modes()[k] for k in ("continue", "popups", "nudge"))
     assert "/status" in say(ctx, "/help") and "not sent to any agent" in say(ctx, "/dance")
+
+
+
+def test_campaign_command_supports_sequences_repeats_and_individual_targets(ctx):
+    assert "up to 1 sends" in say(ctx, "/campaign @Ada 1 First prompt")
+    assert ctx.campaign_store.snapshot()["targets"]["Ada"]["prompts"] == ["First prompt"]
+    say(ctx, "/campaign @Bob 5 First ||| Second ||| repeat:Continue")
+    targets = ctx.campaign_store.snapshot()["targets"]
+    assert targets["Ada"]["max_sends"] == 1
+    assert targets["Bob"]["prompts"] == ["First", "Second"]
+    assert targets["Bob"]["repeat_prompt"] == "Continue"
+    assert targets["Bob"]["max_sends"] == 5
+
+
+def test_campaign_everyone_targets_only_bound_agents_and_stop_is_scoped(ctx):
+    say(ctx, "/campaign @everyone 2 Continue")
+    targets = ctx.campaign_store.snapshot()["targets"]
+    assert set(targets) == {"Ada", "Bob"}
+    say(ctx, "/campaign stop @Ada")
+    targets = ctx.campaign_store.snapshot()["targets"]
+    assert targets["Ada"]["status"] == "stopped"
+    assert targets["Bob"]["status"] == "active"
+
+
+def test_campaign_status_and_stop_all_are_available(ctx):
+    say(ctx, "/campaign @Ada 2 first ||| repeat:again")
+    assert "Ada: active" in say(ctx, "/campaign status")
+    say(ctx, "/stop all")
+    snapshot = ctx.campaign_store.snapshot()
+    assert snapshot["enabled"] is False
+    assert snapshot["targets"]["Ada"]["status"] == "stopped"
+
+
+def test_campaign_cannot_be_started_while_panic_is_active(ctx):
+    ctx.safety.panicked = True
+    assert "panic hotkey" in say(ctx, "/campaign @Ada 1 continue")
+    assert ctx.campaign_store.snapshot()["targets"] == {}
 
 
 def test_stop_skips_agents_not_reached_yet(ctx, monkeypatch):

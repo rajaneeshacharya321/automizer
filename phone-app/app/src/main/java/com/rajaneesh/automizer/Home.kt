@@ -71,6 +71,7 @@ fun HomeScreen() {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Primary("Wake agents") { AppState.push(Page.WakePage(WAKE_MESSAGE)) }
                     Outline("Message all") { AppState.push(Page.WakePage("")) }
+                    Outline("Continue campaigns") { AppState.push(Page.ContinueCampaignPage) }
                     Outline("New task") { newTask = true }
                     Outline("PC screen") { AppState.go(Section.Screen) }
                     Outline("Find phone") { AppState.push(Page.FindPhonePage) }
@@ -109,7 +110,8 @@ fun NewQueueTask(close: () -> Unit) = TextDialog("New task for the agents", "Wha
 @Composable
 fun ModesPanel(modes: Modes) = Panel {
     PanelTitle("Automation on the PC")
-    ModeSwitch("Press Continue", "Presses Continue when an AI chat stops", modes.autoContinue, "continue")
+    ModeSwitch("Auto-press Continue", "Presses Continue when a reply is cut off", modes.autoContinue, "continue")
+    Outline("Configure Continue campaigns") { AppState.push(Page.ContinueCampaignPage) }
     ModeSwitch("Close popups", "Matches the screen, no AI. Never clicks permission or payment buttons", modes.popups, "popups")
     ModeSwitch("Nudge stopped chats", "Sends “${modes.nudgeText}” after ${modes.nudgeMinutes} idle min", modes.nudge, "nudge")
     Muted("claude.ai’s terms restrict automation, so these can get an account restricted. They stay off until you turn them on.")

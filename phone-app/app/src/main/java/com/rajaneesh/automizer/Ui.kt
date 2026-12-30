@@ -347,6 +347,7 @@ private fun Shell() {
             when (val page = AppState.pages.lastOrNull()) {
                 is Page.ProjectPage -> ProjectScreen(page.name)
                 is Page.WakePage -> WakeScreen(page)
+                is Page.ContinueCampaignPage -> ContinueCampaignScreen()
                 is Page.FindPhonePage -> FindPhoneScreen()
                 null -> when (AppState.section) {
                     Section.Home -> HomeScreen()
