@@ -234,3 +234,56 @@ test("late identity resolution cannot send an old-socket removal onto the replac
   assert.equal(currentRemovals.length, 1);
   assert.equal(currentRemovals[0].tab_id, 404);
 });
+
+test("invalid sender tab IDs are ignored without tab updates or reports", async () => {
+  const h = makeHarness();
+  await waitFor(() => h.sockets.length === 1);
+
+  const report = { report: { url: "https://chatgpt.com/c/invalid", state: "replying" } };
+  h.message.fire(report, {});
+  for (const id of [-1, "505", 5.5, Number.MAX_SAFE_INTEGER + 1]) {
+    h.message.fire(report, { tab: { id } });
+  }
+
+  const socket = h.sockets[0];
+  socket.open();
+  socket.ready();
+  await settle();
+
+  assert.deepEqual(h.updatedTabs, []);
+  assert.deepEqual(sent(socket).filter(item => item.type === "report"), []);
+});
+
+test("a reused Chrome tab ID clears its stale removal tombstone", async () => {
+  const h = makeHarness();
+  await waitFor(() => h.sockets.length === 1);
+  const first = h.sockets[0];
+  first.open();
+  first.ready();
+
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/old-tab", state: "quiet" } },
+    { tab: { id: 505 } },
+  );
+  await settle();
+  assert.equal(sent(first).filter(item => item.type === "report").length, 1);
+
+  first.disconnect();
+  h.removed.fire(505); // removal is queued because the socket is disconnected
+  await waitFor(() => h.sockets.length === 2);
+
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/reused-tab", state: "approval" } },
+    { tab: { id: 505 } },
+  );
+  const second = h.sockets[1];
+  second.open();
+  second.ready();
+  await settle();
+
+  const reports = sent(second).filter(item => item.type === "report");
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].tab_id, 505);
+  assert.equal(reports[0].url, "https://chatgpt.com/c/reused-tab");
+  assert.deepEqual(sent(second).filter(item => item.type === "remove"), []);
+});
