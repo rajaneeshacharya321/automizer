@@ -23,6 +23,13 @@ def state_of(chrome, doc, url) -> str:
         return "reply cut off"
     if any(enabled and SEND.match(name) for _, name, enabled in buttons):
         return "unsent draft"
+    has_composer = getattr(chrome, "has_composer", None)
+    if callable(has_composer):
+        present = has_composer(doc)
+        if present is None:
+            return "unreadable"
+        if not present:
+            return "no chat box"
     return "idle"
 
 

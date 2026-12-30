@@ -257,15 +257,26 @@ class Chrome:
                     return name
         return ""
 
+    def has_composer(self, doc):
+        """True/False for an accessible chat composer; None when UIA could not inspect the document."""
+        try:
+            boxes = [e for e in self.find(doc, CONTROL_TYPE, EDIT)
+                     if e.CurrentIsEnabled and "search" not in (e.CurrentName or "").lower()
+                     and (COMPOSER.search(e.CurrentName or "") or e.CurrentAutomationId == "prompt-textarea")]
+            return bool(boxes)
+        except Exception:
+            return None
+
     def composer(self, hwnd):
         """The chat's message box, or None while the page is still loading (or signed out)."""
         try:
             for doc, _ in self.documents(hwnd):
-                boxes = [e for e in self.find(doc, CONTROL_TYPE, EDIT)
-                         if e.CurrentIsEnabled and "search" not in (e.CurrentName or "").lower()
-                         and (COMPOSER.search(e.CurrentName or "") or e.CurrentAutomationId == "prompt-textarea")]
-                if boxes:
-                    return boxes[-1]
+                if self.has_composer(doc):
+                    boxes = [e for e in self.find(doc, CONTROL_TYPE, EDIT)
+                             if e.CurrentIsEnabled and "search" not in (e.CurrentName or "").lower()
+                             and (COMPOSER.search(e.CurrentName or "") or e.CurrentAutomationId == "prompt-textarea")]
+                    if boxes:
+                        return boxes[-1]
         except Exception:
             pass
         return None
