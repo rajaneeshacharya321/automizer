@@ -6,6 +6,7 @@ The auto-Continue and popup modes are the owner's switches (phone app), so no to
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from .. import chats, reconnect, wake_all, watch
 
@@ -70,7 +71,8 @@ def register(server, ctx):
         """Who is working, cut off or idle: reads the open AI chats as text, so no screenshot is needed. Use this instead of taking screenshots to check on other agents."""
         try:
             roster = ctx.agents.roster()
-            text = await asyncio.to_thread(chats.look, roster)
+            watch_rows = list(watch.Store(Path(ctx.cfg.data_dir) / "watch.json").chats.values())
+            text = await asyncio.to_thread(chats.look, roster, watch_rows)
         except Exception as exc:
             return f"The chats could not be read: {type(exc).__name__}: {exc}"[:300]
         return watch.with_live(text, ctx.cfg, roster)

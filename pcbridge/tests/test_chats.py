@@ -1,3 +1,5 @@
+import time
+
 from pcbridge import chats, wake_all
 
 
@@ -34,6 +36,56 @@ def test_report_names_agents_and_never_shows_titles():
     text = chats.report(chats.survey(FakeChrome(PAGES), PAGES), agents)
     assert "Ann: claude.ai, working" in text and "no agent: claude.ai, idle" in text
     assert "No open chat seen for: Bo." in text and "Secret" not in text
+
+
+
+def test_report_exposes_exact_tab_watch_conflict_without_chat_text():
+    rows = chats.survey(FakeChrome({1: ("Work", ["stop response"], "")}), {1: 1})
+    agents = [{"username": "Ann", "chrome_profile_name": "Work",
+               "chrome_email": "ann@example.com", "provider": "anthropic"}]
+    reports = [{"email": "ann@example.com", "site": "claude", "url": "https://claude.ai/chat/abc",
+                "state": "quiet", "seen": time.time() - 10, "context": "private conversation text"}]
+    text = chats.report(rows, agents, reports)
+    assert "UIA / Agent Watch exact-tab cross-check:" in text
+    assert "UIA=working" in text and "AgentWatch=quiet" in text and "verdict=conflict" in text
+    assert "private conversation text" not in text
+
+
+
+def test_compare_watch_flags_fresh_quiet_report_against_uia_stop():
+    rows = chats.survey(FakeChrome({1: ("Work", ["stop response"], "")}), {1: 1})
+    agents = [{"username": "Ann-Claude", "chrome_profile_name": "Work",
+               "chrome_email": "ann@example.com", "provider": "anthropic"}]
+    reports = [{"email": "ANN@example.com", "site": "claude", "url": "https://claude.ai/chat/abc",
+                "state": "quiet", "seen": 990}]
+    check = chats.compare_watch(rows, agents, reports, now=1000)[0]
+    assert check["verdict"] == "conflict"
+    assert check["uia_stop_controls"] == ["stop response"]
+    assert check["watch_state"] == "quiet" and check["watch_age_seconds"] == 10
+
+
+def test_compare_watch_distinguishes_stale_and_missing_exact_tab_reports():
+    rows = chats.survey(FakeChrome({1: ("Work", ["stop response"], "")}), {1: 1})
+    agents = [{"username": "Ann-Claude", "chrome_profile_name": "Work",
+               "chrome_email": "ann@example.com", "provider": "anthropic"}]
+    stale = [{"email": "ann@example.com", "site": "claude", "url": "https://claude.ai/chat/abc",
+              "state": "quiet", "seen": 800}]
+    assert chats.compare_watch(rows, agents, stale, now=1000)[0]["verdict"] == "stale"
+    wrong_url = [{"email": "ann@example.com", "site": "claude", "url": "https://claude.ai/chat/other",
+                  "state": "quiet", "seen": 999}]
+    assert chats.compare_watch(rows, agents, wrong_url, now=1000)[0]["verdict"] == "missing"
+
+
+def test_compare_watch_keeps_fresh_replying_and_provider_isolation():
+    rows = chats.survey(FakeChrome({1: ("Work", ["stop response"], "")}), {1: 1})
+    agents = [{"username": "Ann-Claude", "chrome_profile_name": "Work",
+               "chrome_email": "ann@example.com", "provider": "anthropic"}]
+    wrong_provider = [{"email": "ann@example.com", "site": "chatgpt", "url": "https://claude.ai/chat/abc",
+                       "state": "quiet", "seen": 999}]
+    assert chats.compare_watch(rows, agents, wrong_provider, now=1000)[0]["verdict"] == "missing"
+    replying = [{"email": "ann@example.com", "site": "claude", "url": "https://claude.ai/chat/abc",
+                 "state": "replying", "seen": 999}]
+    assert chats.compare_watch(rows, agents, replying, now=1000)[0]["verdict"] == "agree-working"
 
 
 def test_wake_leaves_an_agent_with_a_working_chat_alone():
