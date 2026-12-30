@@ -57,16 +57,16 @@ Items 5 to 7 work on the PC (WAKE team). The app needs buttons, switches, teachi
 - [x] **Read code and plans**; test baseline.
 - [x] **T-021 PC server**: `server.py` and `project_edit.py`. All endpoints answered (`build/api_check.py`);
   `test_project_edit.py` passes.
-- [ ] **T-022 Kotlin project**: Gradle files under `phone-app/`, `build.ps1` builds, signs and copies the APK to
-  `build/automizer.apk`. Done when: a signed release APK builds offline. (`Main.java` is then unused.)
-- [ ] **T-023 App shell**: pair screen, pinned HTTPS, bottom navigation (Home, Projects, Agents, Screen,
-  Settings), back behaviour, light and dark theme.
-- [ ] **T-024 Home**: PC state, switches (Continue, popups, nudge), quick actions, agents, projects, activity.
-- [ ] **T-015 Projects**: progress list, tasks by status, tick steps, set status, add task, hand a task to agents.
-- [ ] **T-025 Agents**: list, task queue, chat, wake / message all with `{agent}`, progress and stop.
-- [ ] **T-026 PC screen**: zoom, tap to click, touchpad, keyboard and keys, teach a popup button.
-- [ ] **T-027 Settings and updates**: address, taught buttons, nudge settings, start server with Windows, update
-  check and in-app install.
+- [x] **T-022 Kotlin project**: Gradle files under `phone-app/`, `build.ps1` builds, signs and copies the APK to
+  `build/automizer.apk`. Done: offline release APK built as versionCode 131 and APK Signature Scheme v2 verified. (`Main.java` is then unused.)
+- [x] **T-023 App shell**: pair screen, pinned HTTPS, bottom navigation (Home, Projects, Agents, Screen,
+  Settings), back behaviour, light and dark theme. Verified by source audit and successful offline signed release build; `BackHandler` handles Android system back gestures and nested pages.
+- [x] **T-024 Home**: PC state, switches (Continue, popups, nudge), quick actions, agents, projects, activity. Source audit confirms all requested sections/actions are present; the signed offline build compiles the screen. Live switch/quick-action verification remains separate from the code-complete gate.
+- [x] **T-015 Projects**: progress list, tasks by status, tick steps, set status, add task, hand a task to agents. Source audit confirms progress ring/bar, grouped status list, search/collapse/drag, step checkboxes, status changes, add/edit/delete and Give to agent/Add to queue actions; compiled in the signed release build.
+- [x] **T-025 Agents**: list, task queue, chat, wake / message all with `{agent}`, progress and stop. Source audit confirms provider filters, agent add/manage/profile binding, DM/chat tabs, queue edit/reorder/status, wake selection with `{agent}`, progress and Stop; compiled in the signed release build.
+- [x] **T-026 PC screen**: zoom, tap to click, touchpad, keyboard and keys, teach a popup button. Source audit confirms live screenshot polling, zoom/pan, tap/double/right click, touchpad movement/click/scroll, text and key macros, and drag-to-teach popup bounds; compiled in the signed release build. Real PC control remains untested in this session.
+- [x] **T-027 Settings and updates**: address, taught buttons, nudge settings, start server with Windows, update
+  check and in-app install. Added an editable PC address with strict HTTPS authority validation; verifies the existing pairing code and pins the new certificate before saving, restoring the old host/pin on failure. Existing nudge, taught-button, autostart, unpair and updater controls remain. Offline signed build passes.
 - [ ] **T-028 Emulator test**: AVD `Medium_Phone_API_37.0`; the PC is `10.0.2.2:8790` from inside it.
 - [ ] **T-029 Ship**: start `server.py` hidden, commit `phone-app/` only, publish the APK as release `phone-<n>`
   with `gh release create` (no push), update this file, README and BACKLOG.
@@ -152,3 +152,10 @@ both, from anywhere, with several devices at once.
 - 28 Dec: added PC-chat parity on mobile: create channels and share/view image attachments. Server upload is limited
   to 8 MB image payloads, with safe attachment-name lookup. Added direct-message opening and model/plan fields to
   agent registration. Rebuilt APK and verified chat screen on handset.
+- 30 Dec (Rajaneesh72-ChatGPT): T-022 offline release build completed; `build/automizer.apk` is versionCode 131, package `com.rajaneesh.automizer`, minSdk 26/targetSdk 36, and `apksigner verify` confirms v2 signature with one signer. No password/key material printed. No PCBridge/ngrok restart or push.
+- 30 Dec (Rajaneesh72-ChatGPT): T-023 app shell source audit confirms pairing screen, first-use certificate pinning, five-section bottom navigation, nested-page/system BackHandler, and system light/dark colour schemes. The signed offline release build compiled this shell successfully. Real-phone gesture/theme verification remains under the owner's T-014 gate.
+- 30 Dec (Rajaneesh72-ChatGPT): T-024 Home source audit confirms PC status/agent counts/queue count, Continue/popups/nudge switches, wake/message/new-task/PC-screen/find-phone/status quick actions, agent and project previews, and recent activity. Signed offline release build compiles Home; no real PC settings or wake actions were triggered.
+- 30 Dec (Rajaneesh72-ChatGPT): T-015 Projects source audit confirms project progress ring/bar, status-grouped tasks, search, expand/collapse, drag/drop, step checkboxes, status/wait changes, add/edit/delete, Give to agent and Add to queue. No live project files were modified; the signed offline build compiles the screen.
+- 30 Dec (Rajaneesh72-ChatGPT): T-025 Agents source audit confirms provider-filtered agent list, add/manage/profile binding, DM/chat, task queue, wake/message selection with `{agent}`, progress and Stop. Signed offline build compiles these screens; no real agent chat message was sent.
+- 30 Dec (Rajaneesh72-ChatGPT): T-026 PC screen source audit confirms ETag screenshot polling, zoom/pan, left/double/right click, touchpad movement/click/scroll, keyboard text and key macros, and drag-to-teach popup controls. Signed offline build compiles the screen; no real PC input was sent.
+- 30 Dec (Rajaneesh72-ChatGPT): T-027 Settings now lets the owner edit the PC address. It validates HTTPS host/port input, tests the existing pairing code against the new host, pins the new certificate on success, and restores the previous host/pin on failure. Background refresh is paused during the address switch to avoid racing the pin transaction. Existing nudge, taught-button, autostart, unpair and update controls remain; signed offline build passes.

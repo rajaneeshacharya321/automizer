@@ -61,6 +61,7 @@ object AppState {
     var channel by mutableStateOf("general")
     var draft by mutableStateOf("")
     var barProgress by mutableStateOf(false)
+    var changingAddress by mutableStateOf(false)
     val pages = mutableStateListOf<Page>()
     private var started = false
 

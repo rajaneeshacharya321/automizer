@@ -12,6 +12,30 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import java.net.URI
+
+private fun normalizePcAddress(raw: String): String? {
+    var authority = raw.trim()
+    if (authority.startsWith("http://", ignoreCase = true)) return null
+    if (authority.startsWith("https://", ignoreCase = true)) authority = authority.substring(8)
+    if (authority.isBlank() || authority.any(Char::isWhitespace) ||
+        authority.any { it in "/?#@" }) return null
+    if (authority.startsWith("[")) {
+        val close = authority.indexOf(']')
+        if (close < 0) return null
+        val suffix = authority.substring(close + 1)
+        if (suffix.isEmpty()) authority += ":8790"
+        else if (!suffix.matches(Regex(":\\d+"))) return null
+    } else {
+        val colons = authority.count { it == ':' }
+        if (colons == 0) authority += ":8790"
+        else if (colons != 1) return null
+    }
+    return try {
+        val uri = URI("https://$authority")
+        authority.takeIf { uri.host != null && uri.port in 1..65535 && uri.rawPath.isNullOrEmpty() }
+    } catch (_: Exception) { null }
+}
 
 @Composable
 fun SettingsScreen() {
@@ -25,9 +49,12 @@ fun SettingsScreen() {
     var text by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<String?>(null) }
     var seen by remember { mutableStateOf(Triple("", "", "")) }   // the nudge values last read from the PC
+    var address by remember { mutableStateOf(Store.host) }
+    var addressError by remember { mutableStateOf<String?>(null) }
+    var addressSaving by remember { mutableStateOf(false) }
 
-    LiveEffect(reload) {
-        try {
+    LiveEffect(reload to addressSaving) {
+        if (!addressSaving) try {
             val j = Api.get("/api/settings")
             pictures = j.optInt("pictures")
             autostart = j.optBoolean("autostart")
@@ -49,6 +76,39 @@ fun SettingsScreen() {
             if (path == "/api/modes") seen = Triple(minutes, most, text)
             reload++
         }) { Api.post(path, *fields) }
+
+    fun saveAddress() {
+        val next = normalizePcAddress(address)
+        if (next == null) {
+            addressError = "Enter a valid HTTPS host or address, optionally with :port."
+            return
+        }
+        if (next == Store.host) {
+            addressError = null
+            return
+        }
+        val (oldHost, oldPin) = Store.host to Store.pin
+        addressSaving = true
+        AppState.changingAddress = true
+        addressError = null
+        AppState.scope.launch {
+            Store.host = next
+            Store.pin = null
+            try {
+                Api.get("/api/settings")
+                address = next
+                AppState.notice = "PC address updated and certificate pinned."
+                reload++
+            } catch (e: ApiError) {
+                Store.host = oldHost
+                Store.pin = oldPin
+                addressError = e.message
+            } finally {
+                addressSaving = false
+                AppState.changingAddress = false
+            }
+        }
+    }
 
     PageList {
         item { Header("Settings") }
@@ -92,7 +152,14 @@ fun SettingsScreen() {
         item {
             Panel {
                 PanelTitle("Connection")
-                Muted("PC at ${Store.host}. The PC’s certificate is pinned.")
+                OutlinedTextField(address, { address = it; addressError = null },
+                    label = { Text("PC address") }, placeholder = { Text("192.168.1.5 or host:8790") },
+                    singleLine = true, enabled = !addressSaving, modifier = Modifier.fillMaxWidth(), colors = fieldColors())
+                Muted("The existing pairing code verifies the new PC. Its HTTPS certificate is pinned before the address is saved.")
+                addressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Primary(if (addressSaving) "Verifying…" else "Save address", enabled = !addressSaving && address.isNotBlank()) {
+                    saveAddress()
+                }
                 Outline("Unpair") { confirm = "unpair" }
             }
         }

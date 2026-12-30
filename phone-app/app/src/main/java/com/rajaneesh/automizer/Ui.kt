@@ -303,7 +303,7 @@ private fun Shell() {
     LaunchedEffect(owner) {
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                if (AppState.section != Section.Screen) AppState.refresh()
+                if (AppState.section != Section.Screen && !AppState.changingAddress) AppState.refresh()
                 delay(if (AppState.overview?.wake?.running == true) 1500L else 5000L)
             }
         }
