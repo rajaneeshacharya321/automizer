@@ -68,7 +68,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false, failFirstI
         host_permissions: ["https://claude.ai/*", "https://chatgpt.com/*"],
         content_scripts: [
           { js: ["reset_hook.js"], world: "MAIN" },
-          { js: ["content.js"], world: "ISOLATED" },
+          { js: ["content.js"] },
         ],
       }),
       reload() { reloadCalls += 1; },
