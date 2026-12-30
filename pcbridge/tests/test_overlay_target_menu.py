@@ -39,6 +39,12 @@ def _actions(menu):
     return [a for a in menu.actions() if not a.isSeparator()]
 
 
+def test_never_open_item_label_exposes_checked_state():
+    profile = {"dir": "Profile 11", "name": "Test profile", "email": "test@example.com"}
+    assert overlay.never_open_item_label(profile, True).startswith("☑ Profile 11")
+    assert overlay.never_open_item_label(profile, False).startswith("☐ Profile 11")
+
+
 def test_target_menu_lists_windows_and_a_click_only_sends_a_mark(monkeypatch):
     me = _me(monkeypatch, marked=12)
     overlay.App.fill_target_menu(me)

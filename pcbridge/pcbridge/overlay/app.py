@@ -819,6 +819,11 @@ def profile_label(p: dict) -> str:
     return f"{p.get('dir')} · {p.get('name')}" + (f" · {p.get('email')}" if p.get("email") else "")
 
 
+def never_open_item_label(profile: dict, checked: bool) -> str:
+    """Visible state marker for a profile checkbox (some Windows styles hide QListWidget indicators)."""
+    return ("☑ " if checked else "☐ ") + profile_label(profile)
+
+
 def never_open_message(checked_dirs) -> dict:
     """The websocket message that saves the 'never open a window in these profiles' list (no duplicates, order kept)."""
     seen = []
@@ -2159,12 +2164,42 @@ class AgentChatWindow(QDialog):
         lst = QListWidget()
         lst.setObjectName("picker")
         for p in profiles:
-            row = QListWidgetItem(profile_label(p))
+            checked = p.get("dir") in self._never_profiles
+            row = QListWidgetItem(never_open_item_label(p, checked))
             row.setData(Qt.UserRole, p.get("dir"))
+            row.setData(Qt.UserRole + 1, profile_label(p))
             row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
-            row.setCheckState(Qt.Checked if p.get("dir") in self._never_profiles else Qt.Unchecked)
+            row.setCheckState(Qt.Checked if checked else Qt.Unchecked)
             lst.addItem(row)
+        selected_summary = QLabel()
+        selected_summary.setWordWrap(True)
+
+        def refresh_summary():
+            checked_dirs = [lst.item(i).data(Qt.UserRole) for i in range(lst.count())
+                            if lst.item(i).checkState() == Qt.Checked]
+            selected_summary.setText(
+                f"Selected ({len(checked_dirs)}): " + (", ".join(checked_dirs) if checked_dirs else "none")
+            )
+
+        def refresh_marker(item):
+            checked = item.checkState() == Qt.Checked
+            was_blocked = lst.blockSignals(True)
+            item.setText(("☑ " if checked else "☐ ") + str(item.data(Qt.UserRole + 1) or ""))
+            lst.blockSignals(was_blocked)
+            refresh_summary()
+
+        lst.itemChanged.connect(refresh_marker)
+        refresh_summary()
+        lay.addWidget(selected_summary)
         lay.addWidget(lst, 1)
+        clear_row = QHBoxLayout()
+        clear_button = QPushButton("Clear all")
+        clear_button.clicked.connect(
+            lambda: [lst.item(i).setCheckState(Qt.Unchecked) for i in range(lst.count())]
+        )
+        clear_row.addWidget(clear_button)
+        clear_row.addStretch()
+        lay.addLayout(clear_row)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setObjectName("primary")
         buttons.accepted.connect(dlg.accept)
