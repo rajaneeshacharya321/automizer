@@ -25,6 +25,8 @@ function makeHarness({ deferIdentity = false } = {}) {
   const alarm = eventHook();
   const installed = eventHook();
   const updatedTabs = [];
+  const tabQueries = [];
+  const injectedScripts = [];
 
   class FakeWebSocket {
     constructor(url) {
@@ -59,16 +61,24 @@ function makeHarness({ deferIdentity = false } = {}) {
       getManifest: () => ({
         version: "0.3.14",
         host_permissions: ["https://claude.ai/*", "https://chatgpt.com/*"],
-        content_scripts: [{ js: ["content.js"], world: "ISOLATED" }],
+        content_scripts: [
+          { js: ["reset_hook.js"], world: "MAIN" },
+          { js: ["content.js"], world: "ISOLATED" },
+        ],
       }),
       reload() { throw new Error("unexpected extension reload"); },
     },
     tabs: {
       onRemoved: removed,
       update: async (id, options) => updatedTabs.push({ id, options }),
-      query: async () => [],
+      query: async options => {
+        tabQueries.push(options);
+        return [{ id: 801 }, { id: 802 }];
+      },
     },
-    scripting: { executeScript: async () => {} },
+    scripting: {
+      executeScript: async options => injectedScripts.push(options),
+    },
     alarms: { create() {}, onAlarm: alarm },
   };
 
@@ -91,6 +101,9 @@ function makeHarness({ deferIdentity = false } = {}) {
     removed,
     alarm,
     updatedTabs,
+    installed,
+    tabQueries,
+    injectedScripts,
     resolveIdentity: () => resolveIdentity?.({ email: "same-profile@example.com" }),
   };
 }
@@ -286,4 +299,49 @@ test("a reused Chrome tab ID clears its stale removal tombstone", async () => {
   assert.equal(reports[0].tab_id, 505);
   assert.equal(reports[0].url, "https://chatgpt.com/c/reused-tab");
   assert.deepEqual(sent(second).filter(item => item.type === "remove"), []);
+});
+
+test("extension installation injects declared scripts into tabs matching host permissions", async () => {
+  const h = makeHarness();
+  await h.installed.fire();
+
+  assert.deepEqual(JSON.parse(JSON.stringify(h.tabQueries)), [{
+    url: ["https://claude.ai/*", "https://chatgpt.com/*"],
+  }]);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(h.injectedScripts.map(item => ({ tabId: item.target.tabId, files: item.files, world: item.world })))),
+    [
+      { tabId: 801, files: ["reset_hook.js"], world: "MAIN" },
+      { tabId: 801, files: ["content.js"], world: "ISOLATED" },
+      { tabId: 802, files: ["reset_hook.js"], world: "MAIN" },
+      { tabId: 802, files: ["content.js"], world: "ISOLATED" },
+    ],
+  );
+});
+
+test("alarm reconnects a closed websocket and replays the latest report", async () => {
+  const h = makeHarness();
+  await waitFor(() => h.sockets.length === 1);
+  const first = h.sockets[0];
+
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/alarm-replay", state: "replying" } },
+    { tab: { id: 606 } },
+  );
+  first.open();
+  first.ready();
+  await settle();
+  assert.equal(sent(first).filter(item => item.type === "report").length, 1);
+
+  first.disconnect();
+  h.alarm.fire({ name: "link" });
+  await waitFor(() => h.sockets.length === 2);
+  const second = h.sockets[1];
+  second.open();
+  second.ready();
+  await settle();
+
+  const replayed = sent(second).filter(item => item.type === "report");
+  assert.equal(replayed.length, 1);
+  assert.equal(replayed[0].tab_id, 606);
 });
