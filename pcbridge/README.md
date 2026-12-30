@@ -109,6 +109,12 @@ git (status, diff incl. staged, show, log, branch, init, add, commit, checkout; 
 (start, read output, `read_terminal`, send input, stop); the ports your dev servers listen on and HTTP requests to this PC; an environment report;
 project notes; and code intelligence (active editor, problems, symbols, definition, references, hover).
 
+### Connector refresh and tool permissions
+- Start with `connector_maintenance_status(token, dry_run=true)`. It reads only currently open tabs in profiles bound to Automizer agents, verifies the exact `Automizer` name and configured server URL, and logs per-profile state without storing page text or the connector URL. It does not open/focus windows, click, type, refresh or change permissions.
+- `connector_maintenance_apply(token, provider, agent, plan, role, dry_run=true)` previews a supported action. For ChatGPT, applying can refresh the existing tool list only when the selected bound profile is on the exact workspace **Tool control** page and the declared role is eligible; it asks the owner before clicking the single exact **Refresh** control. It does not enable new tools or change permissions. Current OpenAI guidance lists custom remote MCP connections for Business and Enterprise/Edu workspaces; Business refresh is admin/owner controlled, while Enterprise/Edu can use RBAC. Do not assume a personal Free/Go/Plus/Pro account has this custom-MCP refresh path.
+- Claude remote MCP connectors are available on personal and organization plans, but persistent tool-category controls are documented under organization **Settings > Connectors > [Automizer] > Tools**. Personal chat prompts such as **Allow always** are action-level approvals, not a global connector setting. For Team/Enterprise, an eligible owner/admin can review the exact Automizer connector's tool categories there; this assistant leaves those permission changes manual until the provider UI is safely verified. Never approve unrelated app prompts, OAuth, security warnings, destructive actions or broad OS/browser permissions.
+- `reconnect_connectors` is a legacy **remove-and-recreate** flow, not a tool refresh. Use it only when the owner explicitly wants to replace the connector URL; it may require setup/authorization again.
+
 | LocalBridge | pcbridge |
 |---|---|
 | `read_file`, `write_file` / `create_file`, `edit_file`, `apply_patch`, `undo_edit` | `fs_read`, `fs_write`, `fs_edit`, `fs_patch`, `fs_undo` |

@@ -6,7 +6,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageGrab
 
 from pcbridge import automation, wake_all
-from pcbridge.server import WAKE_HINT
+from pcbridge.server import CONNECTOR_HINT, WAKE_HINT
 
 
 def test_server_agent_hint_prefers_text_status_and_documents_wake_safety():
@@ -14,6 +14,13 @@ def test_server_agent_hint_prefers_text_status_and_documents_wake_safety():
     assert "wake_status" in WAKE_HINT and "new chat" in WAKE_HINT
     assert "never reuses an existing chat" in WAKE_HINT
     assert "Never send a test prompt to a real agent" in WAKE_HINT
+
+
+def test_connector_server_hint_is_dry_run_first_and_warns_about_legacy_replacement():
+    assert "connector_maintenance_status" in CONNECTOR_HINT
+    assert "dry_run=true" in CONNECTOR_HINT
+    assert "removes and recreates connectors" in CONNECTOR_HINT
+    assert "auto-approve" in CONNECTOR_HINT
 
 
 def test_only_harmless_popups_are_closed():

@@ -39,6 +39,12 @@ WAKE_HINT = (
     "wake run. Only call wake_agents when the owner has requested/approved a wake; it opens a new chat and never reuses an existing chat, "
     "and working or limited agents are skipped. Never send a test prompt to a real agent."
 )
+CONNECTOR_HINT = (
+    " For connector maintenance, run connector_maintenance_status with dry_run=true first. It only inspects currently open windows in bound "
+    "profiles and logs state without storing page text or secrets; it never clicks, types, refreshes or changes permissions. Never use the legacy "
+    "reconnect_connectors flow as a tool refresh: it removes and recreates connectors. Do not infer personal-plan support or auto-approve "
+    "OAuth, action-level approvals, security warnings, destructive prompts, or broad OS/browser permissions."
+)
 WORKSPACE_HINT = (
     " For coding work use the workspace tools instead of the screen: fs_roots shows the allowed folders, then fs_list/fs_read/fs_search to look, "
     "fs_edit (small changes), fs_patch (several files) or fs_write to change, fs_undo to revert; git_* for git, run_tests and run_command for "
@@ -68,7 +74,7 @@ def display_rules() -> str:
 
 def instructions(cfg) -> str:
     has_workspace = any(str(r).strip() for r in cfg.workspace.roots)
-    return (INSTRUCTIONS + UIA_HINT + WINDOW_HINT + WAKE_HINT + (WORKSPACE_HINT if has_workspace else "")
+    return (INSTRUCTIONS + UIA_HINT + WINDOW_HINT + WAKE_HINT + CONNECTOR_HINT + (WORKSPACE_HINT if has_workspace else "")
             + (BROWSER_HINT if cfg.browser.enabled else "") + display_rules())
 
 
