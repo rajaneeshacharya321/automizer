@@ -64,6 +64,7 @@ fun agentSortTitle(agent: Agent) = accountTitle(agent).lowercase()
 
 fun agentState(agent: Agent): String = when {
     agent.limited || agent.status == "limited" || agent.chatState == "limited" -> "Limit reached"
+    agent.chatState == "approval" -> "Approval needed"
     agent.chatState == "replying" -> "Working"
     agent.nearLimit -> "Near limit"
     else -> "Free"
@@ -74,6 +75,7 @@ private fun nearText(agent: Agent) = "Near limit" +
     (if (agent.nearReset.isNotBlank()) ", resets ${formatReset(agent.nearReset)}" else "")
 
 fun agentDetail(agent: Agent): String = when (agentState(agent)) {
+    "Approval needed" -> "Waiting for approval" + if (agent.openChat) " · In chat" else ""
     // The state word is already shown in front of this, so don't say "Near limit" twice.
     "Near limit" -> listOfNotNull(
         if (agent.nearPercent > 0) "${agent.nearPercent}% used" else null,

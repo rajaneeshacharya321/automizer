@@ -1,4 +1,5 @@
 """Regression coverage for Agent Watch approval state in the PC roster model."""
+from pcbridge.overlay.app import split_roster
 from pcbridge.overlay.roster_view import STATES, row_for
 
 
@@ -37,3 +38,19 @@ def test_approval_state_remains_visible_without_open_chat_flag():
 
     assert row["state"] == "approval"
     assert row["detail"] == "Waiting for approval"
+
+
+def test_split_roster_sorts_approval_between_working_and_free():
+    rows = [
+        agent(username="Z-Free", chat_state="quiet"),
+        agent(username="B-Approval", chat_state="approval"),
+        agent(username="A-Working", chat_state="replying"),
+        agent(username="Y-Limited", limited=True, chat_state="limited"),
+    ]
+
+    ordered, inactive = split_roster(rows)
+
+    assert [row["username"] for row in ordered] == [
+        "A-Working", "B-Approval", "Z-Free", "Y-Limited"
+    ]
+    assert inactive == []

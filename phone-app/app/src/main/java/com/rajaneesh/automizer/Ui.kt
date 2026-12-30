@@ -44,6 +44,7 @@ val Green = Color(0xFF1F8A5B)
 val Amber = Color(0xFFA85F00)
 val Red = Color(0xFFC62F2F)
 val Grey = Color(0xFF667085)
+val ApprovalViolet = Color(0xFF7A5AF5)
 
 private val light = lightColorScheme(
     primary = Blue, onPrimary = Color.White, primaryContainer = Color(0xFFDFE9FD), onPrimaryContainer = Navy,

@@ -891,9 +891,9 @@ def is_inactive(a):
 
 
 def split_roster(agents):
-    """One roster, ordered Working, Free, Near limit, Limit reached; never hide an account in an inactive section."""
+    """One roster, ordered Working, Approval needed, Free, Near limit, Limit reached."""
     from .roster_view import row_for
-    rank = {"working": 0, "free": 1, "near": 2, "limited": 3}
+    rank = {"working": 0, "approval": 1, "free": 2, "near": 3, "limited": 4}
     online = sorted(agents, key=lambda a: (rank[row_for(a)["state"]], str(a.get("username", "")).casefold()))
     return online, []
 

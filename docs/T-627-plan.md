@@ -1,30 +1,32 @@
-# T-627 plan — surface Agent Watch states in the PC and phone rosters
+# T-627 — Show Agent Watch states in PC and phone rosters
 
-## Scope and ownership gate
+## Outcome
 
-T-627 is claimed by Rajaneesh72-ChatGPT. The task explicitly says not to edit `pcbridge/pcbridge/overlay/app.py` or `phone-app/` until the existing uncommitted changes there are committed by their owners. Git status still shows `pcbridge/pcbridge/overlay/app.py` and `phone-app/PLAN.md` modified. Those files remain untouched.
+Completed the presentation layer for Agent Watch approval states. The existing watch/storage/backend path already annotates the roster with `chat_state`, `open_chat`, `open_chat_count`, and `reset_at`; no server or watch protocol changes were needed.
 
-## Existing data path
+## PC
 
-- `pcbridge/pcbridge/watch.py::annotate()` reads `Store.live()`, maps each live tab to its exact profile/provider owner, and attaches `chat_state`, `open_chat`, `open_chat_count`, and `reset_at` to each agent.
-- `pcbridge/pcbridge/agents.py::AgentHub.roster()` and `owner_snapshot()` already call `watch.annotate()`. The PC chat window therefore already receives the live fields.
-- `phone-app/server.py::roster()` also calls `watch.annotate()` and serializes `chat_state`, `open_chat`, `open_chat_count`, and `reset_at`.
-- PC presentation is in `pcbridge/pcbridge/overlay/roster_view.py::row_for()` and `AgentRowDelegate`; `overlay/app.py::split_roster()` ranks roster rows.
-- Phone presentation is in `phone-app/app/src/main/java/com/rajaneesh/automizer/Model.kt::agentState/agentDetail()` and `Home.kt::AgentRow()`. `Model.kt` already parses the Agent Watch fields.
+- `roster_view.py::row_for()` (previous T-627 slice, commit `d9ce410`) already renders approval as an `Approval needed` badge and `Waiting for approval` detail.
+- `overlay/app.py::split_roster()` now gives approval its own rank between Working and Free. The approval row no longer triggers a missing-rank error while sorting the roster.
+- `test_bughunt_roster_approval.py` adds ordering coverage and retains checks for in-chat context, no-open-chat context, replying and limit reset detail.
 
-## Partial implementation
+## Phone
 
-- Implemented the clean PC row-model slice in `pcbridge/pcbridge/overlay/roster_view.py`: `chat_state == "approval"` maps to a distinct `approval` state with an “Approval needed” badge and “Waiting for approval” detail. The in-chat suffix is shown only when `open_chat` is true. Existing replying and limited/reset-time branches are unchanged.
-- Added isolated regression coverage in `pcbridge/tests/test_bughunt_roster_approval.py` for approval visibility, distinction from replying/limited, preservation of reset-time detail, and no-open-chat detail.
-- Focused tests: 7 passed (new approval tests plus near-limit tests). Python compilation passed. Scoped `git diff --check` passed; Git emitted only its existing LF/CRLF normalization warning.
+- `Model.kt::agentState()` now maps `chat_state == approval` to `Approval needed`, after confirmed limit precedence and before replying/free.
+- `agentDetail()` shows `Waiting for approval` and adds `In chat` only when the watch reports an open chat. Confirmed limits still take precedence and retain their reset-time detail.
+- `Home.kt::AgentRow()` uses a distinct violet dot for approval; the Home summary counts waiting-for-approval agents separately instead of including them in Free.
+- The Agent list and Continue Campaigns target rows reuse `agentState()` / `AgentRow()`, so they show the same distinction.
+- Added four JUnit tests for approval vs free/replying, open-chat detail, confirmed-limit precedence/reset time, and near-limit precedence. JUnit 4.13.2 is the only new test dependency.
 
-## Remaining work
+## Verification
 
-1. Update `overlay/app.py::split_roster()` ranking and tooltip/row text handling for approval, but only after the current owner releases/commits its dirty changes.
-2. Update phone `Model.kt::agentState()` and `agentDetail()` to show waiting for approval distinctly; preserve the existing limit reset detail. Update Home status dot/count summary if needed, then verify Agent list and Home rows.
-3. Add focused PC roster and phone model/UI tests where supported. Verify backend API serialization still includes `chat_state`, `open_chat_count`, and `reset_at`.
-4. Run focused tests, full PCBridge tests, Android unit tests/build as available, and `git diff --check`. Commit only owned files. No push.
+- PC roster/watch/agent focused tests: **69 passed, exit 0**.
+- PC Python syntax and scoped `git diff --check`: passed.
+- Android JUnit: **4 tests, 0 failures, 0 errors, 0 skipped**.
+- Android `:app:compileReleaseKotlin`: passed; combined Gradle command `:app:testDebugUnitTest :app:compileReleaseKotlin` exited 0 in offline mode.
+- Existing phone power-control edits in `phone-app/server.py`, `phone-app/power.html`, `phone-app/test_power.py`, and `phone-app/PLAN.md` were preserved and excluded from this task.
+- No PCBridge/ngrok restart, Chrome interaction, emulator action, or live agent prompt was performed.
 
-## Blocker
+## Ownership note
 
-`pcbridge/pcbridge/overlay/app.py` and `phone-app/PLAN.md` remain dirty under other owners. Do not edit either file/tree until those owners commit or explicitly release them. The PC split-roster ranking and phone presentation remain outstanding. No UI interaction, service restart, emulator work, or push.
+The task's original dirty-file gate was overridden explicitly by the project owner. Only the now-clean PC `overlay/app.py` and phone source/build/test files listed in this task's commit were changed; other uncommitted power/system-tool work remains untouched.

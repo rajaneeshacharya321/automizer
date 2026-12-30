@@ -62,7 +62,8 @@ fun HomeScreen() {
                     val free = data.agents.count { agentState(it) == "Free" }
                     val limited = data.agents.count { agentState(it) == "Limit reached" }
                     val near = data.agents.count { agentState(it) == "Near limit" }
-                    Muted("$working working · $free free · $near near limit · $limited limit reached · " +
+                    val approval = data.agents.count { agentState(it) == "Approval needed" }
+                    Muted("$working working · $approval waiting for approval · $free free · $near near limit · $limited limit reached · " +
                         "${data.tasks.count { it.status != "done" }} queue tasks open")
                 }
             }
@@ -148,7 +149,7 @@ fun AgentRow(agent: Agent) {
     val state = agentState(agent)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Dot(when (state) { "Working" -> Blue; "Limit reached" -> Red; "Near limit" -> Amber; else -> Green })
+        Dot(when (state) { "Working" -> Blue; "Approval needed" -> ApprovalViolet; "Limit reached" -> Red; "Near limit" -> Amber; else -> Green })
         Column(Modifier.weight(1f)) {
             RowTitle(agent.name, 1)
             Text(listOf(state, agentDetail(agent)).filter { it.isNotBlank() }.joinToString(" · "),
