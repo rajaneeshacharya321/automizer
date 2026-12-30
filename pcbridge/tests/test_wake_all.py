@@ -23,6 +23,23 @@ def test_prompt_placeholder_and_estimate():
     assert wake_all.estimate_seconds(5) == 5 * wake_all.SECONDS_PER_AGENT
 
 
+def test_provider_mode_preferences_load_defaults_and_per_agent_overrides(tmp_path):
+    path = tmp_path / "provider_modes.json"
+    assert wake_all.load_mode_preferences(tmp_path) == {"claude": "auto", "chatgpt": "auto"}
+    path.write_text('{"defaults":{"claude":"high","chatgpt":"think"},'
+                    '"agents":{"Ann":"extra","Bo":"standard","Bad":"not-a-mode"}}', encoding="utf-8")
+    assert wake_all.load_mode_preferences(tmp_path) == {
+        "claude": "high", "chatgpt": "think", "Ann": "extra", "Bo": "standard"
+    }
+
+
+def test_provider_mode_preferences_ignore_invalid_defaults(tmp_path):
+    (tmp_path / "provider_modes.json").write_text(
+        '{"defaults":{"claude":"opus","chatgpt":"max"},"agents":[]}', encoding="utf-8"
+    )
+    assert wake_all.load_mode_preferences(tmp_path) == {"claude": "auto", "chatgpt": "auto"}
+
+
 class FakeOps:
     def __init__(self, appear=True, can_focus=True, lose_focus_at=None):
         self.appear, self.can_focus, self.lose_focus_at = appear, can_focus, lose_focus_at

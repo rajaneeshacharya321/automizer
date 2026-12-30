@@ -100,8 +100,9 @@ def wake(word: str, rest: str, ctx, dm_agent: str = "", on_done=None) -> str:
     if not chosen:
         return "\n".join(["Nobody to wake."] + lines)
     lines += [f"Note: {t['username']} {t['note']}." for t in chosen if t["note"]]
+    mode_by_agent = wake_all.load_mode_preferences(getattr(getattr(ctx, "cfg", None), "data_dir", None))
     if not ctx.wake_runner.start(chosen, message or DEFAULT_MESSAGE, stopped=lambda: ctx.safety.panicked,
-                                 on_done=on_done):
+                                 on_done=on_done, mode_by_agent=mode_by_agent):
         return "A wake run is already going. /status shows it, /stop ends it."
     lines.insert(0, f"Waking {', '.join(t['username'] for t in chosen)} (about "
                     f"{wake_all.estimate_seconds(len(chosen))} s). The PC's keyboard and mouse are busy meanwhile.")

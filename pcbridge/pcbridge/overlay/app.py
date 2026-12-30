@@ -1922,7 +1922,7 @@ class AgentChatWindow(QDialog):
         dlg = QDialog(self)
         dlg.setWindowTitle("Give to agent" if pick_none else "Wake all agents")
         dlg.setStyleSheet(CHAT_QSS)
-        dlg.resize(560, 620)
+        dlg.resize(720, 740)
         lay = QVBoxLayout(dlg)
         lay.addWidget(QLabel("Prompt to send (use {agent} for each agent's own name). It starts from your clipboard:"))
         prompt_box = QPlainTextEdit()
@@ -1939,23 +1939,100 @@ class AgentChatWindow(QDialog):
         resume_box.setChecked(bool(context_by_agent))
         resume_box.setEnabled(bool(context_by_agent))
         lay.addWidget(resume_box)
+
+        # Provider defaults and account-specific overrides are saved locally, without credentials.
+        mode_path = self.app.cfg.data_dir / "provider_modes.json"
+        try:
+            saved_modes = json.loads(mode_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            saved_modes = {}
+        saved_defaults = saved_modes.get("defaults") if isinstance(saved_modes.get("defaults"), dict) else {}
+        saved_agents = saved_modes.get("agents") if isinstance(saved_modes.get("agents"), dict) else {}
+        allowed_modes = {
+            "claude": {"auto", "low", "medium", "high", "extra", "max"},
+            "chatgpt": {"auto", "think", "standard"},
+        }
+        def valid_mode(provider, value, fallback="auto"):
+            key = str(provider or "").casefold().replace(" ", "")
+            value = str(value or "").casefold()
+            return value if value in allowed_modes.get(key, {"auto"}) else fallback
+
+        defaults_group = QGroupBox("Provider defaults")
+        defaults_layout = QHBoxLayout(defaults_group)
+        claude_default = QComboBox()
+        for label, value in (("Auto (leave as-is)", "auto"), ("Low", "low"), ("Medium", "medium"),
+                             ("High", "high"), ("Extra", "extra"), ("Max", "max")):
+            claude_default.addItem(label, value)
+        chatgpt_default = QComboBox()
+        for label, value in (("Auto (leave as-is)", "auto"), ("Think", "think"), ("Standard", "standard")):
+            chatgpt_default.addItem(label, value)
+        claude_default.setCurrentIndex(max(0, claude_default.findData(valid_mode("claude", saved_defaults.get("claude")))))
+        chatgpt_default.setCurrentIndex(max(0, chatgpt_default.findData(valid_mode("chatgpt", saved_defaults.get("chatgpt")))))
+        defaults_layout.addWidget(QLabel("Claude effort"))
+        defaults_layout.addWidget(claude_default, 1)
+        defaults_layout.addWidget(QLabel("ChatGPT"))
+        defaults_layout.addWidget(chatgpt_default, 1)
+        lay.addWidget(defaults_group)
+        lay.addWidget(QLabel("Per-agent override: Provider default inherits the setting above. Auto leaves the provider's current setting untouched."))
+
         lay.addWidget(QLabel("Agents to wake (a new Chrome window opens in each one's profile; nothing is closed):"))
         lst = QListWidget()
         lst.setObjectName("picker")
+        selection_boxes = {}
+        override_boxes = {}
         for t in targets:
-            label = f"{t['username']}  ·  {t['provider']}  ·  {t['profile_name']}" + (f"   ({t['note']})" if t["note"] else "")
-            row = QListWidgetItem(label)
-            row.setData(Qt.UserRole, t["username"])
-            row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
-            row.setCheckState(Qt.Checked if t["checked"] and not pick_none else Qt.Unchecked)
+            username = t["username"]
+            provider = str(t.get("provider") or "")
+            label_text = f"{username}  ·  {provider}  ·  {t['profile_name']}" + (f"   ({t['note']})" if t["note"] else "")
+            row = QListWidgetItem()
+            row.setData(Qt.UserRole, username)
+            row_widget = QWidget()
+            row_layout = QHBoxLayout(row_widget)
+            row_layout.setContentsMargins(8, 2, 8, 2)
+            row_layout.setSpacing(8)
+            check = QCheckBox()
+            check.setChecked(bool(t["checked"] and not pick_none))
+            name_label = QLabel(label_text)
+            name_label.setToolTip(label_text)
+            name_label.setMinimumWidth(180)
+            name_label.setWordWrap(False)
+            override = QComboBox()
+            override.addItem("Provider default", None)
+            provider_key = provider.casefold().replace(" ", "")
+            options = {
+                "claude": (("Auto", "auto"), ("Low", "low"), ("Medium", "medium"),
+                           ("High", "high"), ("Extra", "extra"), ("Max", "max")),
+                "chatgpt": (("Auto", "auto"), ("Think", "think"), ("Standard", "standard")),
+            }.get(provider_key, ())
+            for option_label, option_value in options:
+                override.addItem(option_label, option_value)
+            if not options:
+                override.addItem("Unsupported", None)
+                override.setEnabled(False)
+            stored_override = saved_agents.get(username)
+            if stored_override is not None:
+                valid_override = valid_mode(provider, stored_override, "")
+                if valid_override:
+                    index = override.findData(valid_override)
+                    if index >= 0:
+                        override.setCurrentIndex(index)
+            override.setFixedWidth(150)
+            override.setToolTip("Override the provider default for this agent only.")
+            row_layout.addWidget(check)
+            row_layout.addWidget(name_label, 1)
+            row_layout.addWidget(override)
+            row.setSizeHint(QSize(660, 38))
             lst.addItem(row)
+            lst.setItemWidget(row, row_widget)
+            selection_boxes[username] = check
+            override_boxes[username] = override
         lay.addWidget(lst, 1)
         if skipped:
             lay.addWidget(QLabel("Cannot be woken: " + "; ".join(f"{n} ({why})" for n, why in skipped)))
         eta = QLabel(); lay.addWidget(eta)
 
         def _update():
-            n = sum(1 for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked)
+            n = sum(1 for check in selection_boxes.values() if check.isChecked())
             eta.setText(f"{n} selected, about {wake_all.estimate_seconds(n)} seconds. Don't use the keyboard or mouse while it runs."
                         if n else "Tick at least one agent to continue.")
             buttons.button(QDialogButtonBox.Ok).setEnabled(bool(n and prompt_box.toPlainText().strip()))
@@ -1964,30 +2041,54 @@ class AgentChatWindow(QDialog):
         buttons.button(QDialogButtonBox.Ok).setObjectName("primary")
         buttons.accepted.connect(dlg.accept); buttons.rejected.connect(dlg.reject)
         lay.addWidget(buttons)
-        # A click on an agent's name ticks it too, not only a click on the small box.
-        before = {}
-        lst.itemPressed.connect(lambda item: before.update(state=item.checkState()))
-        lst.itemClicked.connect(lambda item: item.checkState() == before.get("state") and item.setCheckState(
-            Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked))
-        lst.itemChanged.connect(lambda _i: _update())
+        for check in selection_boxes.values():
+            check.toggled.connect(_update)
         prompt_box.textChanged.connect(_update)
         _update()
         if dlg.exec() != QDialog.Accepted:
             return
         prompt = prompt_box.toPlainText().strip()
-        names = {lst.item(i).data(Qt.UserRole) for i in range(lst.count()) if lst.item(i).checkState() == Qt.Checked}
+        names = {username for username, check in selection_boxes.items() if check.isChecked()}
         chosen = [t for t in targets if t["username"] in names]
         if not prompt or not chosen:
             QMessageBox.information(self, "Wake all agents", "Nothing to do: the prompt is empty or no agent is ticked."); return
-        selected_context = context_by_agent if resume_box.isChecked() else {}
-        self._run_wake(wake_all, chosen, prompt, selected_context)
 
-    def _run_wake(self, wake_all, chosen, prompt, context_by_agent=None):
+        mode_by_agent = {
+            "claude": str(claude_default.currentData() or "auto"),
+            "chatgpt": str(chatgpt_default.currentData() or "auto"),
+        }
+        saved_agent_overrides = dict(saved_agents)
+        for username, combo in override_boxes.items():
+            value = combo.currentData()
+            if value is None:
+                saved_agent_overrides.pop(username, None)
+            else:
+                mode_by_agent[username] = str(value)
+                saved_agent_overrides[username] = str(value)
+        try:
+            mode_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = mode_path.with_suffix(mode_path.suffix + ".tmp")
+            temp_path.write_text(json.dumps({
+                "version": 1,
+                "defaults": {
+                    "claude": mode_by_agent["claude"],
+                    "chatgpt": mode_by_agent["chatgpt"],
+                },
+                "agents": saved_agent_overrides,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp_path.replace(mode_path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Wake mode preferences", f"Could not save mode preferences: {exc}")
+            return
+        selected_context = context_by_agent if resume_box.isChecked() else {}
+        self._run_wake(wake_all, chosen, prompt, selected_context, mode_by_agent)
+
+    def _run_wake(self, wake_all, chosen, prompt, context_by_agent=None, mode_by_agent=None):
         clipboard = QGuiApplication.clipboard()
         ops = wake_all.WindowsOps(lambda text: clipboard.setText(text))
         results, state = [], {"stop": False}
         gen = wake_all.wake_steps(chosen, prompt, ops, results, should_stop=lambda: state["stop"],
-                                  context_by_agent=context_by_agent or {})
+                                  context_by_agent=context_by_agent or {}, mode_by_agent=mode_by_agent or {})
         self._wake_running = True
         status = QDialog(self)
         status.setWindowTitle("Waking agents")

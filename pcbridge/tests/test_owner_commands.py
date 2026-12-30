@@ -18,15 +18,18 @@ def ctx(tmp_path, monkeypatch):
         if folder:
             hub.owner_bind_chrome_profile(name, {"dir": folder, "name": name})
     runs = []
+    mode_runs = []
 
-    def fake_run(targets, prompt, results, should_stop=lambda: False):
+    def fake_run(targets, prompt, results, should_stop=lambda: False, mode_by_agent=None):
         runs.append(([t["username"] for t in targets], prompt))
+        mode_runs.append(mode_by_agent or {})
         results.extend((t["username"], "started") for t in targets)
 
     monkeypatch.setattr(wake_all, "run", fake_run)
     events = []
     return SimpleNamespace(agents=hub, limit_switch=SimpleNamespace(excluded=[]), wake_runner=wake_all.Runner(),
-                           safety=SimpleNamespace(panicked=False, paused=False), runs=runs, events=events,
+                           safety=SimpleNamespace(panicked=False, paused=False), runs=runs, mode_runs=mode_runs,
+                           cfg=SimpleNamespace(data_dir=tmp_path), events=events,
                            bus=SimpleNamespace(publish=lambda kind, **data: events.append(kind)))
 
 
@@ -62,6 +65,15 @@ def test_send_needs_a_message_and_a_direct_chat_names_its_agent(ctx):
     assert ctx.runs == [(["Bob"], "hello {agent}")]
 
 
+def test_slash_send_uses_saved_provider_defaults_and_per_agent_override(ctx):
+    (ctx.cfg.data_dir / "provider_modes.json").write_text(
+        '{"defaults":{"claude":"high","chatgpt":"think"},"agents":{"Ada":"extra"}}',
+        encoding="utf-8",
+    )
+    say(ctx, "/send @Ada resume the task")
+    assert ctx.mode_runs[-1] == {"claude": "high", "chatgpt": "think", "Ada": "extra"}
+
+
 def test_nothing_starts_after_the_panic_hotkey(ctx):
     ctx.safety.panicked = True
     assert "panic" in say(ctx, "/wake @everyone") and ctx.runs == []
@@ -82,7 +94,7 @@ def test_switches_stop_status_and_help(ctx):
 
 
 def test_stop_skips_agents_not_reached_yet(ctx, monkeypatch):
-    def slow_run(targets, prompt, results, should_stop=lambda: False):
+    def slow_run(targets, prompt, results, should_stop=lambda: False, mode_by_agent=None):
         while not should_stop():
             time.sleep(0.01)
         results.extend((t["username"], "not started (stopped)") for t in targets)

@@ -35,7 +35,9 @@ def register(server, ctx):
         names = ", ".join(t["username"] for t in chosen)
         async with ctx.action("wake_agents", detail={"agents": names[:200]},
                               approval=f"Wake {names} with this message:\n{message[:500]}"):
-            if not runner.start(chosen, message, stopped=lambda: ctx.safety.panicked):
+            mode_by_agent = wake_all.load_mode_preferences(ctx.cfg.data_dir)
+            if not runner.start(chosen, message, stopped=lambda: ctx.safety.panicked,
+                                mode_by_agent=mode_by_agent):
                 return "A wake run is already going; see wake_status."
         return f"Waking {names} (about {wake_all.estimate_seconds(len(chosen))} s). Call wake_status for the outcome."
 

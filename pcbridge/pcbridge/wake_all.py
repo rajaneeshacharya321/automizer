@@ -19,10 +19,42 @@ checks that the text arrived in it and that it was sent, and retries instead of 
 from __future__ import annotations
 
 import contextlib
+import json
+import re
 import threading
 import time
+from pathlib import Path
 
 from . import chrome_profiles, input_lock, limit_switch
+
+PROVIDER_MODE_CHOICES = {
+    "claude": {"auto", "low", "medium", "high", "extra", "max"},
+    "chatgpt": {"auto", "think", "standard"},
+}
+
+
+def load_mode_preferences(data_dir) -> dict:
+    """Read provider defaults and per-agent overrides saved by the Wake Agents dialog."""
+    try:
+        saved = json.loads((Path(data_dir) / "provider_modes.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {"claude": "auto", "chatgpt": "auto"}
+    defaults = saved.get("defaults") if isinstance(saved, dict) else {}
+    agents = saved.get("agents") if isinstance(saved, dict) else {}
+    defaults = defaults if isinstance(defaults, dict) else {}
+    agents = agents if isinstance(agents, dict) else {}
+    modes = {
+        provider: str(defaults.get(provider) or "auto").casefold()
+        if str(defaults.get(provider) or "auto").casefold() in allowed else "auto"
+        for provider, allowed in PROVIDER_MODE_CHOICES.items()
+    }
+    for username, mode in agents.items():
+        if not isinstance(username, str):
+            continue
+        value = str(mode or "").casefold()
+        if value in PROVIDER_MODE_CHOICES["claude"] | PROVIDER_MODE_CHOICES["chatgpt"]:
+            modes[username] = value
+    return modes
 
 LOAD_WAIT = 7.0           # seconds the new window gets to load when the page cannot be read
 RESENDS, RESEND_WAIT = 3, 8.0
@@ -232,6 +264,9 @@ def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait
                                       "out or blocked by a popup); nothing was pasted"))
                 continue
             yield 1.5                            # the box exists; let the page's scripts finish wiring it up
+            if ops.foreground_window() != hwnd and not ops.foreground(hwnd):
+                results.append((name, "could not bring its new-chat window to the front; nothing was sent"))
+                continue
             mode_result = _apply_requested_mode(ops, hwnd, t, mode_by_agent)
             if mode_result:
                 results.append((name, mode_result))
@@ -333,11 +368,13 @@ class WindowsOps:
         self.changed_clipboard = False
         self.lock = input_lock.held
         self.com = contextlib.nullcontext
+        self.chrome = None
         try:
             from .automation import Chrome
             chrome = Chrome()
         except Exception:
             return                                    # no UI Automation: the fixed wait is used instead
+        self.chrome = chrome
         self.com, self.composer, self.box_text, self.focus_box = chrome.com, chrome.composer, chrome.text, chrome.focus
         self.page_url, self.close_popup = chrome.page_url, chrome.close_popup
         self.blocked = lambda hwnd: next(filter(None, (chrome.blocked(d, u) for d, u in chrome.documents(hwnd))), "")
@@ -386,6 +423,130 @@ class WindowsOps:
 
     def enter(self):
         self._combo(0x0D)
+
+    def select_mode(self, hwnd, provider, mode):
+        """Select and verify a provider mode on the new chat before the wake prompt is sent.
+
+        Claude's page exposes Effort in its model popover but not through UIA's control tree.
+        Use the live model button bounds plus the new-chat popover layout, then verify the
+        resulting accessible model label. ChatGPT exposes Think as a UIA toggle with a
+        readable ToggleState. Unknown layouts and unverified selections fail closed.
+        """
+        chrome = self.chrome
+        if chrome is None or not hasattr(self, "composer"):
+            return "UI Automation is unavailable"
+        if self.foreground_window() != hwnd:
+            return "target window is not in the foreground"
+        docs = chrome.documents(hwnd)
+        if len(docs) != 1:
+            return "could not identify exactly one provider page"
+        doc, url = docs[0]
+        if not is_new_chat(url):
+            return "mode selection is restricted to a newly opened chat"
+        why = chrome.blocked(doc, url)
+        if why:
+            return f"provider page shows a {why} screen"
+        if self.composer(hwnd) is None:
+            return "new-chat composer is not ready"
+
+        from .automation import click, physical_pixels, refusal
+        physical_pixels()
+
+        def visible_click(x, y):
+            left, top, right, bottom = chrome.area(doc)
+            x, y = int(x), int(y)
+            if not (left <= x < right and top <= y < bottom):
+                return "provider control is outside the visible chat page"
+            if self.foreground_window() != hwnd:
+                return "focus moved before the provider control could be clicked"
+            blocked = refusal(chrome, x, y)
+            if blocked:
+                return blocked
+            click(x, y)
+            time.sleep(0.25)
+            if self.foreground_window() != hwnd:
+                return "focus moved during provider mode selection"
+            return ""
+
+        provider_key = str(provider or "").strip().casefold().replace(" ", "")
+        requested = str(mode or "").strip().casefold()
+
+        if provider_key in {"claude", "anthropic"}:
+            if requested not in {"low", "medium", "high", "extra", "max"}:
+                return f"unsupported Claude effort {mode!r}"
+            def model_button():
+                found = [(e, n) for e, n, enabled in chrome.buttons(doc)
+                         if enabled and n.startswith("model:")]
+                return found[0] if len(found) == 1 else (None, "")
+            button, label = model_button()
+            if button is None:
+                return "Claude model/effort control is not uniquely available"
+            if "sonnet 5.6" not in label:
+                return f"Claude effort menu layout is unverified for {label!r}"
+            current = re.search(r"\b(low|medium|high|extra|max)\s*$", label)
+            if current and current.group(1) == requested:
+                return True
+
+            rect = button.CurrentBoundingRectangle
+            problem = visible_click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            if problem:
+                return problem
+            left, top, right, bottom = chrome.area(doc)
+            width, height = right - left, bottom - top
+            if width < 1200 or height < 850:
+                return "Claude effort popover is not verified at this viewport size"
+            # On the new-chat layout the model popover is below the composer:
+            # Effort is the bottom row; the submenu opens to its right.
+            problem = visible_click(left + 0.625 * width, top + 0.83 * height)
+            if problem:
+                return problem
+            option_y = {"low": 0.685, "medium": 0.722, "high": 0.758, "extra": 0.792, "max": 0.83}[requested]
+            problem = visible_click(left + 0.80 * width, top + option_y * height)
+            if problem:
+                return problem
+            deadline = time.monotonic() + 1.5
+            expected = f"model: sonnet 5.6 {requested}"
+            while time.monotonic() < deadline:
+                _button, observed = model_button()
+                if observed == expected:
+                    return True
+                time.sleep(0.1)
+            _button, observed = model_button()
+            return f"Claude did not confirm {requested!r} effort (now shows {observed or 'no model label'})"
+
+        if provider_key in {"chatgpt", "openai"}:
+            if requested not in {"think", "standard", "off", "normal"}:
+                return f"unsupported ChatGPT reasoning mode {mode!r}"
+            target_state = 1 if requested == "think" else 0
+            controls = [(e, n) for e, n, enabled in chrome.buttons(doc) if enabled and n == "think"]
+            if len(controls) != 1:
+                return "ChatGPT Think toggle is not uniquely available"
+            button, _ = controls[0]
+            try:
+                state = int(button.GetCurrentPropertyValue(30086))  # UIA_ToggleStatePropertyId
+            except Exception:
+                return "ChatGPT Think toggle state cannot be read"
+            if state not in (0, 1):
+                return "ChatGPT Think toggle state is unknown"
+            if state == target_state:
+                return True
+            rect = button.CurrentBoundingRectangle
+            problem = visible_click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            if problem:
+                return problem
+            deadline = time.monotonic() + 1.5
+            while time.monotonic() < deadline:
+                controls = [(e, n) for e, n, enabled in chrome.buttons(doc) if enabled and n == "think"]
+                if len(controls) == 1:
+                    try:
+                        if int(controls[0][0].GetCurrentPropertyValue(30086)) == target_state:
+                            return True
+                    except Exception:
+                        pass
+                time.sleep(0.1)
+            return "ChatGPT did not confirm the requested Think toggle state"
+
+        return f"provider {provider!r} has no verified mode selector"
 
 
 def run(targets, prompt, results, should_stop=lambda: False, mode_by_agent=None):
