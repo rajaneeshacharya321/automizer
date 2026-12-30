@@ -19,9 +19,13 @@ def normalize_address(url: str) -> str:
         if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:(?!\d+(?:[/?#]|$))", url):      # 'javascript:...', 'mailto:...'; 'host:8080' is fine
             raise ValueError("only http(s) addresses can be opened")
         url = "https://" + url
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError("only http(s) addresses can be opened")
+    try:
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("only http(s) addresses can be opened")
+        parts.port  # force urllib to validate numeric/range-limited ports and bracketed IPv6 authorities
+    except ValueError as e:
+        raise ValueError("give a valid http(s) address with a valid host and port") from e
     return url
 
 
@@ -39,21 +43,27 @@ def register(server, ctx):
 
     @server.tool()
     async def window_focus(handle: int) -> str:
-        """Bring a window (by handle from window_list) to the front."""
+        """Bring a window (by handle from window_list) to the front and verify it became foreground."""
+        wins = await ctx.sync(ctx.backend.list_windows)
+        if not any(w.handle == handle for w in wins):
+            return "No such window. Call window_list for current handles."
         async with ctx.action("window_focus", is_input=True, detail={"handle": handle}):
-            await ctx.sync(ctx.backend.focus, handle)
-        return "focused"
+            focused = await bring_to_front(handle)
+        return "focused" if focused else "Windows would not bring that window to the front."
 
     @server.tool()
     async def window_minimize(handle: int | None = None) -> str:
         """Minimize a window; with no handle, minimize the focused one. Use this to clear the screen."""
-        async with ctx.action("window_minimize", detail={"handle": handle}):
-            h = handle
-            if h is None:
-                fg = await ctx.sync(ctx.backend.foreground)
-                h = fg.handle if fg else None
-            if h is None:
-                return "nothing to minimize"
+        h = handle
+        if h is None:
+            fg = await ctx.sync(ctx.backend.foreground)
+            h = fg.handle if fg else None
+        if h is None:
+            return "nothing to minimize"
+        wins = await ctx.sync(ctx.backend.list_windows)
+        if not any(w.handle == h for w in wins):
+            return "No such window. Call window_list for current handles."
+        async with ctx.action("window_minimize", detail={"handle": h}):
             await ctx.sync(ctx.backend.minimize, h)
         return f"minimized {h}"
 
@@ -84,6 +94,7 @@ def register(server, ctx):
                     return ELEVATED
                 return f"Could not read this window's controls ({type(e).__name__}). Use a screenshot instead."
         ctx.view.update(ox=0, oy=0, scale=1.0)
+        ctx.input_bounds = (mw, mh)  # window_controls reports real pixels across the active monitor
         lines = [f"{win.title[:60]} (monitor {ctx.backend.monitor_index}, real pixels; click point in brackets)"]
         for it in items:
             l, t, r, b = it["rect"]
@@ -114,6 +125,9 @@ def register(server, ctx):
     @server.tool()
     async def window_restore(handle: int) -> str:
         """Restore a minimized window."""
+        wins = await ctx.sync(ctx.backend.list_windows)
+        if not any(w.handle == handle for w in wins):
+            return "No such window. Call window_list for current handles."
         async with ctx.action("window_restore", detail={"handle": handle}):
             await ctx.sync(ctx.backend.restore, handle)
         return "restored"

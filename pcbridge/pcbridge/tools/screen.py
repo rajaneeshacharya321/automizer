@@ -16,6 +16,7 @@ def register(server, ctx):
             scale = full_w / cfg.max_width
             img = img.resize((cfg.max_width, round(img.height / scale)))
         ctx.view.update(ox=region[0] if region else 0, oy=region[1] if region else 0, scale=scale)
+        ctx.input_bounds = (img.width, img.height)  # valid screenshot-coordinate extent for mouse tools
         buf = io.BytesIO()
         if cfg.format == "png":
             img.save(buf, "PNG")
@@ -33,10 +34,21 @@ def register(server, ctx):
     @server.tool()
     async def screenshot(x: int | None = None, y: int | None = None,
                          width: int | None = None, height: int | None = None) -> list:
-        """Capture the screen (or a region given in real screen pixels).
-        The image may be downscaled; all click/move/drag coordinates are in the pixels of the
-        MOST RECENT screenshot you took, so take a fresh one after anything changes."""
-        region = (x, y, width, height) if None not in (x, y, width, height) else None
+        """Capture the screen, or a region relative to the active monitor in physical pixels.
+        Give all four region values together. The image may be downscaled; all click/move/drag
+        coordinates are in the pixels of the MOST RECENT screenshot you took."""
+        values = (x, y, width, height)
+        supplied = tuple(value is not None for value in values)
+        if any(supplied) and not all(supplied):
+            return ["A screenshot region needs all four values: x, y, width and height."]
+        region = None
+        if all(supplied):
+            left, top, monitor_width, monitor_height = await ctx.sync(ctx.backend.monitor_rect)
+            if x < 0 or y < 0 or width <= 0 or height <= 0:
+                return ["A screenshot region must start at non-negative coordinates and have positive width and height."]
+            if x + width > monitor_width or y + height > monitor_height:
+                return [f"The screenshot region must fit inside the active monitor ({monitor_width}x{monitor_height})."]
+            region = (x, y, width, height)
         return await shoot(region)
 
     @server.tool()
@@ -92,6 +104,7 @@ def register(server, ctx):
         except ValueError as e:
             return str(e)
         ctx.view.update(ox=0, oy=0, scale=1.0)       # old screenshot coordinates no longer mean anything
+        ctx.input_bounds = (0, 0)                   # require a fresh screenshot on the newly selected monitor
         ctx.announce_monitor()
         ctx.safety.audit("ok", tool="select_monitor", monitor=number)
         w, h = await ctx.sync(ctx.backend.screen_size)
