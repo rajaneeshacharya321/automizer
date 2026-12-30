@@ -1,6 +1,7 @@
 // Passes reports from the chat tabs to Automizer (local websocket only).
 let ws = null, ready = false, connecting = false;
 const latest = new Map();   // tab id -> last report, re-sent after a reconnect
+const removed = new Set();  // tab-close tombstones, retried after a websocket reconnect
 // Which Chrome profile this copy runs in: Automizer matches the e-mail to the agents bound to that profile.
 const profile = chrome.identity.getProfileUserInfo({ accountStatus: "ANY" }).then(u => u.email || "", () => "");
 
@@ -19,6 +20,7 @@ async function connect() {
       if (msg.type === "ready") {
         ready = true;
         latest.forEach(post);
+        removed.forEach(postRemoval);
       }
     };
     ws.onclose = () => { ready = false; };
@@ -34,12 +36,23 @@ const post = async report => {
   if (ready && ws.readyState === 1) ws.send(JSON.stringify({ type: "report", ...report, email }));
 };
 
+const postRemoval = async tabId => {
+  const email = await profile;
+  if (ready && ws.readyState === 1) {
+    ws.send(JSON.stringify({ type: "remove", email, tab_id: tabId }));
+    removed.delete(tabId);
+  }
+};
+
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (!msg.report || !sender.tab) return;
-  if (!latest.has(sender.tab.id)) chrome.tabs.update(sender.tab.id, { autoDiscardable: false }).catch(() => {});
-  latest.set(sender.tab.id, msg.report);
+  const tabId = sender.tab?.id;
+  if (!msg.report || !Number.isSafeInteger(tabId) || tabId < 0) return;
+  if (!latest.has(tabId)) chrome.tabs.update(tabId, { autoDiscardable: false }).catch(() => {});
+  const report = { ...msg.report, tab_id: tabId }; // never trust an ID supplied by a content script
+  latest.set(tabId, report);
+  removed.delete(tabId);
   connect();
-  post(msg.report);
+  post(report);
 });
 // Tabs already open when the extension loads or reloads have no working copy of the scripts: give them one.
 chrome.runtime.onInstalled.addListener(async () => {
@@ -48,7 +61,13 @@ chrome.runtime.onInstalled.addListener(async () => {
       chrome.scripting.executeScript({ target: { tabId: tab.id }, files: s.js, world: s.world || "ISOLATED" }).catch(() => {});
   }
 });
-chrome.tabs.onRemoved.addListener(id => latest.delete(id));
+chrome.tabs.onRemoved.addListener(id => {
+  if (!latest.has(id)) return;
+  latest.delete(id);
+  removed.add(id);
+  connect();
+  postRemoval(id);
+});
 
 setInterval(() => ready && ws.readyState === 1 && ws.send('{"type":"ping"}'), 20000);   // keeps the worker awake
 chrome.alarms.create("link", { periodInMinutes: 0.5 });

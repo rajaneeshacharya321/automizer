@@ -300,17 +300,26 @@ class Store:
                     result.setdefault(profile_key, []).append(item)
         return result
 
+    @staticmethod
+    def valid_tab_id(value) -> bool:
+        # Chrome tab IDs are non-negative 32-bit integers. Reject bools and coercible strings.
+        return type(value) is int and 0 <= value <= 2_147_483_647
+
     def report(self, m: dict, now: float | None = None) -> dict | None:
         """Record one tab's report; return it when this chat's state or reset time changed."""
         url = str(m.get("url", ""))[:300]
         site = next((s for page, s in SITES.items() if url.startswith(page)), "")
         if not site:
             return None
+        has_tab_id = "tab_id" in m
+        tab_id = m.get("tab_id")
+        if has_tab_id and not self.valid_tab_id(tab_id):
+            return None
         now = time.time() if now is None else now
         email = str(m.get("email", "")).strip().casefold()[:120]
         state = m.get("state") if m.get("state") in STATES else "unknown"
         notice = str(m.get("notice", ""))[:300]
-        key = f"{email} {url}"                      # every profile has its own /new page
+        key = f"{email} {url}" if tab_id is None else f"{email} {url} tab:{tab_id}"
         old = self.chats.get(key, {})
         watched = bool(old) and now - old["seen"] <= STALE_S                  # the reports kept coming
         last, found, fresh = old.get("last_notice", ""), old.get("last_reset", ""), old.get("fresh", False)
@@ -352,7 +361,14 @@ class Store:
                 # a heads-up such as "90% used": shown with its reset time, never treated as a limit
                 "near": str(m.get("near", ""))[:300],
                 "near_reset": reset_time(str(m.get("near", ""))[:300], datetime.fromtimestamp(now))}
-        self.chats = {k: c for k, c in self.chats.items() if now - c.get("seen", 0) <= KEEP_S}
+        if tab_id is not None:
+            chat["tab_id"] = tab_id
+        self.chats = {
+            k: c for k, c in self.chats.items()
+            if now - c.get("seen", 0) <= KEEP_S
+            and not (tab_id is not None and str(c.get("email", "")).casefold() == email
+                     and c.get("tab_id") == tab_id and c.get("url") != url)
+        }
         self.chats[key] = chat
         if m.get("chat_page") and ("/chat/" in url or "/c/" in url):
             profile_key = f"{email} {site}"
@@ -403,6 +419,28 @@ class Store:
         except OSError:
             pass
         return chat if (old.get("state"), old.get("reset_at"), old.get("trusted")) != (state, reset, trusted) else None
+
+    def remove_tab(self, email: str, tab_id) -> bool:
+        """Remove only the exact identified tab; legacy records without IDs are untouched."""
+        if not self.valid_tab_id(tab_id):
+            return False
+        email = str(email or "").strip().casefold()[:120]
+        if not email:
+            return False
+        matches = [
+            key for key, chat in self.chats.items()
+            if str(chat.get("email", "")).casefold() == email and chat.get("tab_id") == tab_id
+        ]
+        if not matches:
+            return False
+        for key in matches:
+            self.chats.pop(key, None)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self.chats, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+        return True
 
     def live(self, now: float | None = None) -> list[dict]:
         """Chats reported in the last STALE_S seconds."""
@@ -829,6 +867,8 @@ class WatchHub(ScoutHub):
                     await sock.send_text(json.dumps({"type": "version", "version": now}))
             if isinstance(m, dict) and m.get("type") == "report":
                 self.report(m)
+            elif isinstance(m, dict) and m.get("type") == "remove":
+                self.store.remove_tab(m.get("email", ""), m.get("tab_id"))
 
 
 if __name__ == "__main__":
