@@ -29,6 +29,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
   const updatedTabs = [];
   const tabQueries = [];
   const injectedScripts = [];
+  const intervals = [];
 
   class FakeWebSocket {
     constructor(url) {
@@ -92,7 +93,10 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
       return { text: async () => "test-token 8767" };
     },
     WebSocket: FakeWebSocket,
-    setInterval() {},
+    setInterval(callback, delay) {
+      intervals.push({ callback, delay });
+      return intervals.length;
+    },
     console: { warn() {} },
     Number,
     Map,
@@ -110,6 +114,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
     installed,
     tabQueries,
     injectedScripts,
+    intervals,
     resolveIdentity: () => resolveIdentity?.({ email: "same-profile@example.com" }),
     fetchCalls: () => fetchCalls,
     reloadCalls: () => reloadCalls,
@@ -433,4 +438,27 @@ test("matching and versionless ready messages do not request reload", async () =
     assert.equal(reports.length, 1);
     assert.equal(reports[0].tab_id, 809);
   }
+});
+
+test("keepalive is registered at 20 seconds and pings only an open ready socket", async () => {
+  const h = makeHarness();
+  await waitFor(() => h.sockets.length === 1);
+  assert.equal(h.intervals.length, 1);
+  assert.equal(h.intervals[0].delay, 20_000);
+
+  const socket = h.sockets[0];
+  h.intervals[0].callback();
+  assert.deepEqual(sent(socket), []);
+
+  socket.open();
+  socket.ready();
+  h.intervals[0].callback();
+  assert.deepEqual(
+    sent(socket).filter(item => item.type === "ping"),
+    [{ type: "ping" }],
+  );
+
+  socket.disconnect();
+  h.intervals[0].callback();
+  assert.equal(sent(socket).filter(item => item.type === "ping").length, 1);
 });
