@@ -17,6 +17,7 @@ function eventHook() {
 function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
   const sockets = [];
   let fetchCalls = 0;
+  let reloadCalls = 0;
   let resolveIdentity;
   const identity = deferIdentity
     ? new Promise(resolve => { resolveIdentity = resolve; })
@@ -67,7 +68,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
           { js: ["content.js"], world: "ISOLATED" },
         ],
       }),
-      reload() { throw new Error("unexpected extension reload"); },
+      reload() { reloadCalls += 1; },
     },
     tabs: {
       onRemoved: removed,
@@ -111,6 +112,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
     injectedScripts,
     resolveIdentity: () => resolveIdentity?.({ email: "same-profile@example.com" }),
     fetchCalls: () => fetchCalls,
+    reloadCalls: () => reloadCalls,
   };
 }
 
@@ -391,4 +393,44 @@ test("websocket sends one hello with the token and manifest version only after o
     token: "test-token",
     version: "0.3.14",
   }]);
+});
+
+test("a mismatched server version requests reload and does not process ready replay", async () => {
+  const h = makeHarness();
+  await waitFor(() => h.sockets.length === 1);
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/version-mismatch", state: "replying" } },
+    { tab: { id: 808 } },
+  );
+
+  const socket = h.sockets[0];
+  socket.open();
+  socket.onmessage({ data: JSON.stringify({ type: "ready", version: "0.3.15" }) });
+  await settle();
+
+  assert.equal(h.reloadCalls(), 1);
+  assert.equal(sent(socket).filter(item => item.type === "report").length, 0);
+});
+
+test("matching and versionless ready messages do not request reload", async () => {
+  for (const version of ["0.3.14", undefined]) {
+    const h = makeHarness();
+    await waitFor(() => h.sockets.length === 1);
+    h.message.fire(
+      { report: { url: "https://chatgpt.com/c/version-ok", state: "replying" } },
+      { tab: { id: 809 } },
+    );
+
+    const socket = h.sockets[0];
+    socket.open();
+    const ready = { type: "ready" };
+    if (version) ready.version = version;
+    socket.onmessage({ data: JSON.stringify(ready) });
+    await settle();
+
+    assert.equal(h.reloadCalls(), 0);
+    const reports = sent(socket).filter(item => item.type === "report");
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].tab_id, 809);
+  }
 });
