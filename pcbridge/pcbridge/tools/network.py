@@ -42,8 +42,17 @@ MAX_SHOWN_HEADERS = 40
 REDIRECTS = (301, 302, 303, 307, 308)
 SET_BY_PCBRIDGE = {"host", "content-length", "transfer-encoding", "connection", "upgrade", "expect", "te",
                    "proxy-authorization", "proxy-connection"}
-SENSITIVE_ACROSS_HOSTS = {"authorization", "cookie"}
+SENSITIVE_ACROSS_ORIGINS = (
+    "authorization", "auth", "cookie", "token", "secret", "credential", "session", "signature",
+    "apikey", "password", "passwd", "bearer", "jwt",
+)
 SECRET_MSG = "{what} contains pcbridge's connector secret. It is never sent anywhere."
+
+
+def sensitive_header_across_origins(name: str) -> bool:
+    """Conservatively identify credential-bearing custom headers before a cross-origin redirect."""
+    compact = re.sub(r"[^a-z0-9]", "", str(name).casefold())
+    return any(part in compact for part in SENSITIVE_ACROSS_ORIGINS) or compact.endswith("key")
 
 
 def mask(text: str) -> str:
@@ -315,17 +324,19 @@ def run_http(url, method, headers, data, *, blocked, secret, allow_private, max_
             nport = n.port or (443 if n.scheme == "https" else 80)
         except ValueError:
             raise Blocked("The server sent a redirect to an address that is not valid.")
-        upgrade = scheme == "http" and n.scheme == "https" and port == 80 and nport == 443
-        same_place = (n.hostname or "").lower() == host and (nport == port or upgrade)
+        same_host = (n.hostname or "").lower() == host
+        upgrade = same_host and scheme == "http" and n.scheme == "https" and port == 80 and nport == 443
+        same_origin = same_host and n.scheme == scheme and nport == port
+        same_origin_or_upgrade = same_origin or upgrade
         if status == 303 and method != "HEAD" or status in (301, 302) and method == "POST":
             method, data = "GET", b""                       # what browsers do: the body is not repeated
             headers = {k: v for k, v in headers.items() if k.lower() not in ("content-type", "content-length")}
-        if not same_place:
+        if not same_origin_or_upgrade:
             if data or method not in READ_METHODS:
                 note = (f"Not followed: the redirect to {nxt[:200]} would send a body or a write to a place you did not approve. "
                         "Call again with that URL if you want it (it needs approval too).")
                 break
-            headers = {k: v for k, v in headers.items() if k.lower() not in SENSITIVE_ACROSS_HOSTS}
+            headers = {k: v for k, v in headers.items() if not sensitive_header_across_origins(k)}
         url = nxt
     text = format_response(status, reason, rheaders, body, cut, max_bytes, chain, note)
     return text, {"status": status, "bytes": len(body), "redirects": len(chain) - 1, "final_host": host}
@@ -382,6 +393,14 @@ def register_git(server, ctx, ws, net, vetted):
                           "Only configured remotes can be used; URLs are not accepted.")
         return name, mask(_git(ws, top, ["remote", "get-url", name]).strip())
 
+    def push_urls(top: Path, remote: str) -> list[str]:
+        """The effective destinations git push will use, including every configured pushurl."""
+        urls = [mask(url.strip()) for url in _git(ws, top, ["remote", "get-url", "--push", "--all", remote]).splitlines()
+                if url.strip()]
+        if not urls:
+            raise Blocked(f"Remote '{remote}' has no effective push destination.")
+        return urls
+
     def has_ref(top: Path, ref: str) -> bool:
         try:
             _git(ws, top, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])
@@ -434,13 +453,14 @@ def register_git(server, ctx, ws, net, vetted):
     # ---- git_push ----
     def plan_push(remote: str, branch: str, path: str):
         top, cur = repo(path)
-        rname, url = remote_of(top, remote)
+        rname, _fetch_url = remote_of(top, remote)
+        destinations = push_urls(top, rname)
         b = branch_of(top, branch, cur)
         if not has_ref(top, f"refs/heads/{b}"):
             raise Blocked(f"There is no local branch '{b}'.")
         refuse_secrets(secret_files(top, f"refs/heads/{b}", "--not", f"--remotes={rname}"), "Not pushed: the commits to push contain")
         ahead = int(_git(ws, top, ["rev-list", "--count", f"refs/heads/{b}", "--not", f"--remotes={rname}"]).strip() or 0)
-        return top, rname, url, b, ahead, not has_ref(top, f"refs/remotes/{rname}/{b}")
+        return top, rname, destinations, b, ahead, not has_ref(top, f"refs/remotes/{rname}/{b}")
 
     @server.tool()
     async def git_push(remote: str = "origin", branch: str = "", path: str = "") -> str:
@@ -448,9 +468,10 @@ def register_git(server, ctx, ws, net, vetted):
         URLs are never accepted. Never a force push. Needs the user's approval in the overlay every time and is refused when no overlay
         answers. Commits that contain secret-looking files are refused."""
         info = {"remote": (remote or "")[:40], "branch": (branch or "")[:80]}
-        top, rname, url, b, ahead, new = await vetted("git_push", info, plan_push, remote, branch, path)
+        top, rname, destinations, b, ahead, new = await vetted("git_push", info, plan_push, remote, branch, path)
         info.update(repo=ws.rel(top), remote=rname, branch=b, commits=ahead)
-        summary = (f"Repository: {ws.rel(top)}\nRemote: {rname} ({url})\n"
+        shown_destinations = "\n".join(f"  {url}" for url in destinations)
+        summary = (f"Repository: {ws.rel(top)}\nRemote: {rname}\nPush destination(s):\n{shown_destinations}\n"
                    f"Branch: {b} -> {rname}/{b} ({ahead} commit(s) not on the remote yet{'; a new branch there' if new else ''})\n"
                    "No force push.")
         async with ctx.action("git_push", detail=info, approval=summary):
