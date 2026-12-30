@@ -498,6 +498,26 @@ test("concurrent link alarms do not start parallel token fetches or websockets",
   assert.equal(sent(socket).filter(item => item.type === "hello").length, 1);
 });
 
+test("unknown tab-close events are ignored while websocket is ready or disconnected", async () => {
+  const readyHarness = makeHarness();
+  await waitFor(() => readyHarness.sockets.length === 1);
+  const readySocket = readyHarness.sockets[0];
+  readySocket.open();
+  readySocket.ready();
+  readyHarness.removed.fire(9001);
+  await settle();
+  assert.deepEqual(sent(readySocket).filter(item => item.type === "remove"), []);
+  assert.equal(readyHarness.sockets.length, 1);
+
+  const disconnectedHarness = makeHarness();
+  await waitFor(() => disconnectedHarness.sockets.length === 1);
+  disconnectedHarness.sockets[0].disconnect();
+  disconnectedHarness.removed.fire(9002);
+  await settle();
+  assert.equal(disconnectedHarness.sockets.length, 1);
+  assert.equal(disconnectedHarness.fetchCalls(), 1);
+});
+
 test("one failed content-script injection does not abort remaining install injections", async () => {
   const h = makeHarness({ failFirstInjection: true });
   await h.installed.fire();
