@@ -66,4 +66,3 @@ The UI must expose the same capabilities on PC and Android. Existing Continue an
 - PC owner-chat command interface implemented: /campaign status, /campaign stop [@agent ...], and /campaign @agent/@everyone <max> prompt1 ||| prompt2 ||| repeat:prompt. Separate commands preserve independent per-agent settings. /stop all also stops campaigns.
 - PC overlay's dedicated graphical campaign editor remains gated because overlay/app.py has another agent's uncommitted work; it has not been edited. Existing phone-app/PLAN.md and other dirty owner files remain untouched.
 - Verification: full PCBridge suite 657 passed (before the final focused safety refinements); final focused campaign/automation/owner-command suite 55 passed; phone campaign API tests 3 passed; full phone-app suite 61 passed; Android compileReleaseKotlin completed successfully offline. Python compilation and scoped git diff --check passed.
-
