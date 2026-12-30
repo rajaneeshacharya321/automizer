@@ -14,9 +14,10 @@ function eventHook() {
   };
 }
 
-function makeHarness({ deferIdentity = false, failFirstFetch = false, failFirstInjection = false } = {}) {
+function makeHarness({ deferIdentity = false, failFirstFetch = false, failFirstInjection = false, deferFetch = false } = {}) {
   const sockets = [];
   let fetchCalls = 0;
+  let resolveFetch;
   let reloadCalls = 0;
   let resolveIdentity;
   const identity = deferIdentity
@@ -94,6 +95,11 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false, failFirstI
     chrome,
     fetch: async () => {
       fetchCalls += 1;
+      if (deferFetch) {
+        return await new Promise(resolve => {
+          resolveFetch = () => resolve({ text: async () => "test-token 8767" });
+        });
+      }
       if (failFirstFetch && fetchCalls === 1) throw new Error("simulated token fetch failure");
       return { text: async () => "test-token 8767" };
     },
@@ -122,6 +128,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false, failFirstI
     intervals,
     resolveIdentity: () => resolveIdentity?.({ email: "same-profile@example.com" }),
     fetchCalls: () => fetchCalls,
+    resolveFetch: () => resolveFetch?.(),
     reloadCalls: () => reloadCalls,
   };
 }
@@ -466,6 +473,29 @@ test("keepalive is registered at 20 seconds and pings only an open ready socket"
   socket.disconnect();
   h.intervals[0].callback();
   assert.equal(sent(socket).filter(item => item.type === "ping").length, 1);
+});
+
+test("concurrent link alarms do not start parallel token fetches or websockets", async () => {
+  const h = makeHarness({ deferFetch: true });
+  await waitFor(() => h.fetchCalls() === 1);
+
+  h.alarm.fire({ name: "link" });
+  h.alarm.fire({ name: "link" });
+  h.alarm.fire({ name: "link" });
+  await settle();
+  assert.equal(h.fetchCalls(), 1);
+  assert.equal(h.sockets.length, 0);
+
+  h.resolveFetch();
+  await waitFor(() => h.sockets.length === 1);
+  assert.equal(h.fetchCalls(), 1);
+
+  const socket = h.sockets[0];
+  socket.open();
+  socket.ready();
+  await settle();
+  assert.equal(h.sockets.length, 1);
+  assert.equal(sent(socket).filter(item => item.type === "hello").length, 1);
 });
 
 test("one failed content-script injection does not abort remaining install injections", async () => {
