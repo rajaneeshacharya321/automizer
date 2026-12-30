@@ -45,6 +45,12 @@ def test_modes_are_off_by_default_and_checked(tmp_path, monkeypatch):
     assert automation.load_modes()["nudge_max"] == 0
 
 
+def test_watcher_runs_for_campaigns_even_when_legacy_modes_are_off():
+    assert not automation.watcher_should_run(automation.DEFAULTS, campaigns_enabled=False)
+    assert automation.watcher_should_run(automation.DEFAULTS, campaigns_enabled=True)
+    assert automation.watcher_should_run({**automation.DEFAULTS, "popups": True}, campaigns_enabled=False)
+
+
 def test_taught_picture_is_found_even_with_a_small_change():
     screen = Image.new("L", (400, 300), 30)
     draw = ImageDraw.Draw(screen)

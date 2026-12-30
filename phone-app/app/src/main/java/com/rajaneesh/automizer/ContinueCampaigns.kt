@@ -93,7 +93,7 @@ fun ContinueCampaignScreen() {
         val maximum = draft.maximum.toIntOrNull() ?: (prompts.size + if (repeat.isNotEmpty()) 1 else 0).coerceAtLeast(1)
         val delay = draft.delay.toIntOrNull() ?: 6
         require(maximum in 1..1000) { "Maximum sends must be between 1 and 1000." }
-        require(delay in 0..3600) { "Delay must be between 0 and 3600 seconds." }
+        require(delay in 6..3600) { "The quiet period must be between 6 and 3600 seconds." }
         return JSONObject()
             .put("enabled", true)
             .put("prompts", JSONArray(prompts))
@@ -195,6 +195,24 @@ fun ContinueCampaignScreen() {
                 Primary(if (busy) "Saving…" else "Save and start", Modifier.weight(1f), enabled = !busy) { save(true) }
                 Outline("Save paused", Modifier.weight(1f), enabled = !busy) { save(false) }
             }
+            Outline("Resume selected", enabled = !busy && selected.isNotEmpty()) {
+                val names = selected.toList()
+                AppState.change("Selected continuation campaigns resumed", after = {
+                    progress = Api.get("/api/continue-campaigns").optJSONObject("campaigns")
+                }) {
+                    Api.post("/api/continue-campaigns", "op" to "start", "agents" to names)
+                }
+            }
+            Outline("Pause selected", enabled = !busy && selected.isNotEmpty()) {
+                val names = selected.toList()
+                AppState.change("Selected continuation campaigns paused", after = {
+                    progress = Api.get("/api/continue-campaigns").optJSONObject("campaigns")
+                }) {
+                    names.forEach { name ->
+                        Api.post("/api/continue-campaigns", "op" to "pause", "agent" to name, "reason" to "paused")
+                    }
+                }
+            }
             Outline("Stop selected", enabled = !busy && selected.isNotEmpty()) {
                 val names = selected.toList()
                 AppState.change("Selected continuation campaigns stopped", after = {
@@ -222,6 +240,13 @@ fun ContinueCampaignScreen() {
                         val target = targets.optJSONObject(name) ?: continue
                         Muted("$name · ${target.optInt("sent")}/${target.optInt("max_sends")} · ${target.optString("status")}")
                         target.optString("last_error").takeIf { it.isNotBlank() }?.let { Muted(it) }
+                        target.optString("uncertain_prompt").takeIf { it.isNotBlank() }?.let {
+                            Muted("Uncertain prompt: $it")
+                            Muted("After checking that agent's chat, resolve this in the PC owner chat with /campaign review-sent @$name or /campaign review-not-sent @$name.")
+                        }
+                        if (target.optString("status") == "needs_review" && target.optString("uncertain_prompt").isBlank()) {
+                            Muted("Resolve the permission or page blocker, then use /campaign review-resolved @$name in the PC owner chat.")
+                        }
                     }
                 }
             }
@@ -260,7 +285,7 @@ private fun DraftFields(draft: CampaignDraft) {
         OutlinedTextField(
             value = draft.delay,
             onValueChange = { draft.delay = it.filter(Char::isDigit).take(4) },
-            label = { Text("Wait after response (s)") },
+            label = { Text("Quiet period (6–3600 s)") },
             modifier = Modifier.weight(1f),
             singleLine = true,
             colors = fieldColors(),

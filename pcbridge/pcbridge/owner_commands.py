@@ -21,7 +21,9 @@ HELP = """/wake @name [message]  open a new chat for that agent and send it. @ev
 /nudge on|off  type "continue" into an agent chat that has stopped.
 /campaign status  show per-agent continuation campaign progress.
 /campaign @name [@name|@everyone] <max> prompt1 ||| prompt2 ||| repeat:prompt  start a sequence; repeat is optional.
-/campaign stop [@name ...]  stop selected campaigns, or all when no name is given. Use a separate command for each agent's custom sequence.
+/campaign pause|resume|stop @name|@everyone  control selected campaigns.
+/campaign review-sent|review-not-sent|review-resolved @name  resolve a needs_review campaign after checking its chat.
+/campaign stop  stop all campaigns. Use a separate command for each agent's custom sequence.
 /stop  end the wake run. /stop all also turns auto-Continue, popups, nudge and campaigns off.
 /status  what is running and what is switched on.
 /limit <agent> <time>  mark a limit hit on your phone (11:45 PM, or 3h 20m). /free <agent> clears it.
@@ -118,6 +120,21 @@ def campaign(ctx, rest: str) -> str:
     """Configure and control bounded per-agent prompt sequences from the PC owner chat."""
     store = CampaignStore()
     command = rest.strip()
+    action_word, _, action_rest = command.partition(" ")
+    if action_word.casefold() in ("review-sent", "review-not-sent", "review-resolved"):
+        action, rest = action_word, action_rest
+        names, extra = split_targets(rest)
+        if not names or extra or "everyone" in {n.casefold() for n in names}:
+            return f"Use /campaign {action} @name after checking the corresponding chat."
+        outcome = {"review-sent": "sent", "review-not-sent": "not_sent", "review-resolved": "resolved"}[action.casefold()]
+        lines = []
+        for name in names:
+            try:
+                store.resolve_review(name, outcome)
+                lines.append(f"{name}: review recorded ({outcome}).")
+            except ValueError as exc:
+                lines.append(f"{name}: {exc}")
+        return " ".join(lines)
     if command.casefold() == "status":
         data = store.snapshot()
         targets = data.get("targets", {})
@@ -128,13 +145,41 @@ def campaign(ctx, rest: str) -> str:
             lines.append(f"{name}: {target.get('status', 'unknown')} — {target.get('sent', 0)}/{target.get('max_sends', 0)} sent")
             if target.get("last_error"):
                 lines.append(f"  {target['last_error']}")
+            if target.get("uncertain_prompt"):
+                lines.append(f"  Verify whether this prompt was sent: {target['uncertain_prompt'][:200]}")
         return "\n".join(lines)
     if command.casefold().startswith("stop"):
         names, extra = split_targets(command[4:].strip())
         if extra:
             return "Use /campaign stop [@name ...]."
+        if any(name.casefold() in ("everyone", "all") for name in names):
+            names = list(store.snapshot().get("targets", {}))
         store.stop(names or None)
         return "Stopped " + (", ".join(names) if names else "all continuation campaigns") + "."
+    if command.casefold().startswith("pause"):
+        names, extra = split_targets(command[5:].strip())
+        if not names or extra:
+            return "Use /campaign pause @name [@name ...]."
+        if any(name.casefold() in ("everyone", "all") for name in names):
+            names = list(store.snapshot().get("targets", {}))
+        for name in names:
+            store.pause(name, "paused")
+        return "Paused " + ", ".join(names) + "."
+    if command.casefold().startswith("resume"):
+        names, extra = split_targets(command[6:].strip())
+        if not names or extra:
+            return "Use /campaign resume @name [@name ...]."
+        if any(name.casefold() in ("everyone", "all") for name in names):
+            names = list(store.snapshot().get("targets", {}))
+        limited_names = {str(row.get("username") or "") for row in ctx.agents.roster() if row.get("limited")}
+        eligible = [name for name in names if name not in limited_names]
+        data = store.start(eligible)
+        resumed = [name for name in eligible if data.get("targets", {}).get(name, {}).get("status") == "active"]
+        blocked = [name for name in names if name not in resumed]
+        lines = ["Resumed: " + ", ".join(resumed) + "." if resumed else "No selected campaign could be resumed."]
+        if blocked:
+            lines.append("Still paused or blocked: " + ", ".join(blocked) + ". Check /campaign status.")
+        return " ".join(lines)
     if ctx.safety.panicked:
         return "Automizer is stopped by the panic hotkey. Reset it before starting a campaign."
     names, spec = split_targets(command)

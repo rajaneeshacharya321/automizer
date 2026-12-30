@@ -70,6 +70,25 @@ def test_campaign_api_can_start_and_stop_selected_agents(phone_api):
     assert data["campaigns"]["targets"]["B"]["status"] == "paused"
 
 
+def test_campaign_api_pause_and_resume_one_agent_without_affecting_another(phone_api):
+    ask(phone_api, "POST", "/api/continue-campaigns", {
+        "op": "configure", "enabled": True,
+        "targets": {"A": {"prompts": ["one"]}, "B": {"prompts": ["two"]}},
+    })
+    status, data = ask(phone_api, "POST", "/api/continue-campaigns", {
+        "op": "pause", "agent": "A", "reason": "paused",
+    })
+    assert status == 200
+    assert data["campaigns"]["targets"]["A"]["status"] == "paused"
+    assert data["campaigns"]["targets"]["B"]["status"] == "active"
+    status, data = ask(phone_api, "POST", "/api/continue-campaigns", {
+        "op": "start", "agents": ["A"],
+    })
+    assert status == 200
+    assert data["campaigns"]["targets"]["A"]["status"] == "active"
+    assert data["campaigns"]["targets"]["B"]["status"] == "active"
+
+
 def test_campaign_api_rejects_unknown_operations(phone_api):
     status, data = ask(phone_api, "POST", "/api/continue-campaigns", {"op": "launch-the-moon"})
     assert status == 400

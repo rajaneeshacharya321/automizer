@@ -134,6 +134,64 @@ def test_campaign_cannot_be_started_while_panic_is_active(ctx):
     assert ctx.campaign_store.snapshot()["targets"] == {}
 
 
+def test_campaign_pause_and_resume_are_per_agent_and_preserve_blockers(ctx, monkeypatch):
+    say(ctx, "/campaign @Ada 2 first ||| repeat:again")
+    say(ctx, "/campaign @Bob 1 continue")
+    assert "Paused Ada" in say(ctx, "/campaign pause @Ada")
+    targets = ctx.campaign_store.snapshot()["targets"]
+    assert targets["Ada"]["status"] == "paused"
+    assert targets["Bob"]["status"] == "active"
+    assert "Resumed: Ada" in say(ctx, "/campaign resume @Ada")
+    assert ctx.campaign_store.snapshot()["targets"]["Ada"]["status"] == "active"
+
+    ctx.campaign_store.pause("Bob", "limited")
+    real_roster = ctx.agents.roster
+    monkeypatch.setattr(ctx.agents, "roster", lambda: [
+        {**row, "limited": row["username"] == "Bob"} for row in real_roster()
+    ])
+    assert "Still paused or blocked: Bob" in say(ctx, "/campaign resume @Bob")
+    assert ctx.campaign_store.snapshot()["targets"]["Bob"]["status"] == "limited"
+
+
+def test_campaign_pause_resume_and_stop_can_target_everyone(ctx):
+    say(ctx, "/campaign @everyone 2 Continue")
+    assert "Paused Ada, Bob" in say(ctx, "/campaign pause @everyone")
+    assert ctx.campaign_store.snapshot()["enabled"] is False
+    assert "Resumed: Ada, Bob" in say(ctx, "/campaign resume @everyone")
+    assert "Stopped Ada, Bob" in say(ctx, "/campaign stop @everyone")
+    assert ctx.campaign_store.snapshot()["enabled"] is False
+
+
+def test_pc_owner_chat_can_resolve_ambiguous_send_after_manual_inspection(ctx):
+    say(ctx, "/campaign @Ada 2 first ||| second")
+    assert ctx.campaign_store.claim("Ada", "r1") == "first"
+    ctx.campaign_store.finish("Ada", "r1", "not sure it was sent")
+    assert "Verify whether this prompt was sent" in say(ctx, "/campaign status")
+    assert "review recorded (sent)" in say(ctx, "/campaign review-sent @Ada")
+    target = ctx.campaign_store.snapshot()["targets"]["Ada"]
+    assert target["sent"] == 1 and target["status"] == "paused"
+    assert "Resumed: Ada" in say(ctx, "/campaign resume @Ada")
+    assert target["uncertain_prompt"] == ""
+
+
+def test_pc_owner_chat_can_resolve_non_send_review_blockers(ctx):
+    say(ctx, "/campaign @Ada 1 Continue")
+    ctx.campaign_store.pause("Ada", "needs_review")
+    assert "review recorded (resolved)" in say(ctx, "/campaign review-resolved @Ada")
+    assert ctx.campaign_store.snapshot()["targets"]["Ada"]["status"] == "paused"
+
+
+def test_pc_resume_requires_account_limit_to_be_cleared_first(ctx, monkeypatch):
+    say(ctx, "/campaign @Ada 1 Continue")
+    ctx.campaign_store.pause("Ada", "limited")
+    real_roster = ctx.agents.roster
+    monkeypatch.setattr(ctx.agents, "roster", lambda: [
+        {**row, "limited": row["username"] == "Ada"} for row in real_roster()
+    ])
+    assert "Still paused or blocked: Ada" in say(ctx, "/campaign resume @Ada")
+    assert ctx.campaign_store.snapshot()["targets"]["Ada"]["status"] == "limited"
+
+
 def test_stop_skips_agents_not_reached_yet(ctx, monkeypatch):
     def slow_run(targets, prompt, results, should_stop=lambda: False, mode_by_agent=None):
         while not should_stop():

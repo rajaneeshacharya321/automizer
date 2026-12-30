@@ -40,8 +40,9 @@ def setup_campaign(monkeypatch, tmp_path, names=("Rajaneesh72-ChatGPT",)):
     sent = []
     monkeypatch.setattr(wake_all, "send_to", lambda hwnd, prompt: sent.append((hwnd, prompt)) or "started")
     chrome = CampaignChrome()
-    watcher = automation.Watcher(chrome=chrome, windows=lambda: [], bound=lambda: {"Work"})
-    watcher.campaigns = CampaignStore(tmp_path / "campaigns.json")
+    campaigns = CampaignStore(tmp_path / "campaigns.json")
+    watcher = automation.Watcher(chrome=chrome, windows=lambda: [], bound=lambda: {"Work"},
+                                 campaign_store=campaigns)
     watcher.campaigns.configure({
         name: {"prompts": ["first", "second"], "repeat_prompt": "again", "max_sends": 4}
         for name in names
@@ -109,6 +110,33 @@ def test_bound_account_limit_pauses_campaign_even_without_a_page_banner(monkeypa
     watcher.page(1, "doc", url, automation.DEFAULTS)
     assert sent == []
     assert watcher.campaigns.snapshot()["targets"]["Rajaneesh72-ChatGPT"]["status"] == "limited"
+
+
+def test_approval_or_permission_controls_pause_campaign_for_review(monkeypatch, tmp_path):
+    watcher, chrome, now, sent = setup_campaign(monkeypatch, tmp_path)
+    url = "https://claude.ai/chat/one"
+    chrome.names = ["stop response"]
+    watcher.page(1, "doc", url, automation.DEFAULTS)
+    now[0] += 10
+    chrome.names = ["allow", "approve"]
+    watcher.page(1, "doc", url, automation.DEFAULTS)
+    assert sent == []
+    target = watcher.campaigns.snapshot()["targets"]["Rajaneesh72-ChatGPT"]
+    assert target["status"] == "needs_review"
+    assert "approval or permission" in target["last_error"] or target["last_error"] == "needs_review"
+
+
+def test_watcher_recovery_marks_uncertain_send_as_needs_review(monkeypatch, tmp_path):
+    path = tmp_path / "campaigns.json"
+    store = CampaignStore(path)
+    store.configure({"Rajaneesh72-ChatGPT": {"prompts": ["first"], "max_sends": 1}})
+    assert store.claim("Rajaneesh72-ChatGPT", "in-flight") == "first"
+
+    watcher = automation.Watcher(chrome=CampaignChrome(), windows=lambda: [], campaign_store=CampaignStore(path),
+                                 recover_inflight=True)
+    target = watcher.campaigns.snapshot()["targets"]["Rajaneesh72-ChatGPT"]
+    assert target["status"] == "needs_review"
+    assert target["pending_response_key"] == ""
 
 
 def test_limit_and_draft_screens_block_campaign_without_sending(monkeypatch, tmp_path):

@@ -487,14 +487,17 @@ def forget_taught() -> int:
 class Watcher:
     """One pass over the AI pages per `tick`: close popups, press Continue, nudge chats that stopped."""
 
-    def __init__(self, chrome=None, windows=chrome_windows, chat_pages: tuple = CHAT_PAGES, bound=bound_profiles):
+    def __init__(self, chrome=None, windows=chrome_windows, chat_pages: tuple = CHAT_PAGES, bound=bound_profiles,
+                 campaign_store=None, recover_inflight: bool = False):
         self.chrome = chrome or Chrome()
         self.windows, self.chat_pages, self.bound = windows, chat_pages, bound
         self.presses: dict[int, list[float]] = {}
         self.busy_at: dict[str, float] = {}
         self.campaign_busy_at: dict[tuple[int, str], float] = {}
         self.nudged: dict[str, int] = {}  # 1 means a nudge was sent for the latest observed response
-        self.campaigns = CampaignStore()
+        self.campaigns = campaign_store or CampaignStore()
+        if recover_inflight:
+            self.campaigns.recover_inflight()
         self.clicks: dict[tuple, list[float]] = {}
         self.told: set[tuple] = set()
 
@@ -585,6 +588,11 @@ class Watcher:
         if matches[0].get("limited"):
             store.pause(username, "limited")
             self.once((url, "account-limited"), f"paused {username}'s continuation campaign because its bound account is limited")
+            return True
+        risky = sorted({name for _, name, enabled in buttons if enabled and RISKY.search(name)})
+        if risky:
+            store.pause(username, "needs_review")
+            self.once((url, "approval"), f"paused {username}'s continuation campaign: approval or permission control is visible ({', '.join(risky[:3])})")
             return True
         documents = getattr(self.chrome, "documents", None)
         if callable(documents):
@@ -705,18 +713,25 @@ def _leader_lock():
         return None
 
 
+def watcher_should_run(modes: dict, campaigns_enabled: bool = False) -> bool:
+    """The campaign scheduler is independent of the legacy global Continue/Nudge switches."""
+    return bool(modes.get("continue") or modes.get("popups") or modes.get("nudge") or campaigns_enabled)
+
+
 def watch_forever(interval: float = 4.0) -> None:
     lock = watcher = None
+    campaigns = CampaignStore()
     while True:
         time.sleep(interval)
         modes = load_modes()
-        if HOLD_FILE.exists() or not (modes["continue"] or modes["popups"] or modes["nudge"]):
+        campaigns_enabled = bool(campaigns.snapshot().get("enabled"))
+        if HOLD_FILE.exists() or not watcher_should_run(modes, campaigns_enabled):
             continue                              # costs nothing while everything is off
         lock = lock or _leader_lock()
         if lock is None:
             continue
         try:
-            watcher = watcher or Watcher()
+            watcher = watcher or Watcher(recover_inflight=True)
             with watcher.chrome.com():
                 watcher.tick(modes)
         except Exception as exc:
