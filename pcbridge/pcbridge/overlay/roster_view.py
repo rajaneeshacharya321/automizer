@@ -18,6 +18,7 @@ STATES = {
     "free": ("Free", "#12703c", "#d8f3e3", (34, 170, 96)),
     "near": ("Near limit", "#8a5300", "#ffecc7", (224, 148, 20)),
     "limited": ("Limit reached", "#a32020", "#fbdfdf", (220, 70, 70)),
+    "approval": ("Approval needed", "#765000", "#fff0c2", (210, 151, 34)),
 }
 
 _BOILERPLATE = ("Registered", "Online; confirm quota", "Marked ")
@@ -79,6 +80,8 @@ def row_for(agent: dict, now: float | None = None) -> dict:
             detail = "Reset time unknown"
         if agent.get("open_chat"):
             detail += " · In chat"
+    elif agent.get("chat_state") == "approval":
+        state, detail = "approval", "Waiting for approval" + (" · In chat" if agent.get("open_chat") else "")
     elif agent.get("chat_state") == "replying":
         state, detail = "working", near or "Generating a response · In chat"
     elif near:
