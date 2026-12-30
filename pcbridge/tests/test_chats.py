@@ -19,12 +19,13 @@ class FakeChrome:
 
 
 PAGES = {1: ("Work", ["stop response"], "limit"), 2: ("Home", ["continue"], ""), 3: ("Spare", [], ""),
-         4: ("Draft", ["send message"], ""), 5: ("Out", [], "limit")}
+         4: ("Draft", ["send message"], ""), 5: ("Out", [], "limit"),
+         6: ("Voice", ["stop dictation"], ""), 7: ("Share", ["stop sharing"], "")}
 
 
 def test_states_are_read_and_a_working_chat_beats_an_old_notice():
     rows = chats.survey(FakeChrome(PAGES), PAGES)
-    assert [r["state"] for r in rows] == ["working", "reply cut off", "idle", "unsent draft", "limit screen"]
+    assert [r["state"] for r in rows] == ["working", "reply cut off", "idle", "unsent draft", "limit screen", "idle", "idle"]
     assert [h for h, _ in chats.working_windows(FakeChrome(PAGES), PAGES)] == [1]
 
 

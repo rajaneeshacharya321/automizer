@@ -5,12 +5,12 @@ Only the visible tab of each Chrome window can be read. Chat titles and chat tex
 from __future__ import annotations
 
 from . import chrome_profiles
-from .automation import CONTINUE, SEND
+from .automation import CONTINUE, SEND, STOP
 
 
 def state_of(chrome, doc, url) -> str:
     buttons = chrome.buttons(doc)
-    if any(enabled and name.startswith("stop") for _, name, enabled in buttons):
+    if any(enabled and STOP.fullmatch(name) for _, name, enabled in buttons):
         return "working"            # asked first: a working chat may still show an old limit notice
     why = chrome.blocked(doc, url)
     if why:

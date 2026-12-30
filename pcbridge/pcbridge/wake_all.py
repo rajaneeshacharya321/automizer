@@ -158,7 +158,7 @@ def _resend(ops, hwnd, mark, should_stop):
 
 
 def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=lambda: False, ready_wait=READY_WAIT,
-               context_by_agent=None):
+               context_by_agent=None, mode_by_agent=None):
     """Generator that wakes `targets` one after another. Appends (username, outcome) to `results`.
 
     `ops` provides: chrome_windows() -> set of hwnds, launch(profile_dir, url), pick_new(new_hwnds) -> hwnd,
@@ -172,11 +172,14 @@ def wake_steps(targets, prompt, ops, results, load_wait=LOAD_WAIT, should_stop=l
         if not mine:
             results.extend((t["username"], input_lock.BUSY) for t in targets)
             return
-        yield from _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait, context_by_agent or {})
+        yield from _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait,
+                              context_by_agent or {}, mode_by_agent or {})
 
 
-def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait, context_by_agent=None):
+def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait, context_by_agent=None,
+               mode_by_agent=None):
     context_by_agent = context_by_agent or {}
+    mode_by_agent = mode_by_agent or {}
     queue = list(targets)
     # Looked at once, before anything is opened: chats this run starts must not block agents sharing a profile.
     look = getattr(ops, "working_windows", None)
@@ -229,6 +232,10 @@ def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait
                                       "out or blocked by a popup); nothing was pasted"))
                 continue
             yield 1.5                            # the box exists; let the page's scripts finish wiring it up
+            mode_result = _apply_requested_mode(ops, hwnd, t, mode_by_agent)
+            if mode_result:
+                results.append((name, mode_result))
+                continue
             if close_popup:
                 close_popup(hwnd)                # some popups only appear once the page has settled
             if page_url and not is_new_chat(page_url(hwnd)):
@@ -252,6 +259,10 @@ def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait
         if not ops.foreground(hwnd):
             results.append((name, "could not bring its window to the front; nothing was pasted"))
             continue
+        mode_result = _apply_requested_mode(ops, hwnd, t, mode_by_agent)
+        if mode_result:
+            results.append((name, mode_result))
+            continue
         message = prompt_for(prompt, name)
         context = context_by_agent.get(name) or {}
         if context.get("context"):
@@ -273,6 +284,33 @@ def _wake_each(targets, prompt, ops, results, load_wait, should_stop, ready_wait
         ops.enter()
         results.append((name, "started"))
         yield 2.0
+
+
+def _apply_requested_mode(ops, hwnd, target, mode_by_agent):
+    """Apply an explicit provider mode before sending; Auto leaves the provider default untouched.
+
+    `ops.select_mode(hwnd, provider, mode)` must return True only after the live UI confirms the
+    requested selection. Missing or unverified controls fail closed: no prompt is sent.
+    """
+    username = str(target.get("username") or "")
+    provider = str(target.get("provider") or "")
+    requested = mode_by_agent.get(username)
+    if requested is None:
+        requested = mode_by_agent.get(provider.casefold(), "auto")
+    requested = str(requested or "auto").strip()
+    if requested.casefold() in {"", "auto", "default"}:
+        return ""
+    selector = getattr(ops, "select_mode", None)
+    if selector is None:
+        return f"requested mode {requested!r} is unsupported; nothing was sent (choose Auto to continue)"
+    try:
+        selected = selector(hwnd, provider, requested)
+    except Exception as exc:
+        return f"could not verify requested mode {requested!r}: {type(exc).__name__}; nothing was sent (choose Auto to continue)"
+    if selected is True:
+        return ""
+    detail = str(selected).strip() if selected else "provider control was not found or selection was not confirmed"
+    return f"requested mode {requested!r} not applied: {detail}; nothing was sent (choose Auto to continue)"
 
 
 def summary(results) -> str:
@@ -350,14 +388,15 @@ class WindowsOps:
         self._combo(0x0D)
 
 
-def run(targets, prompt, results, should_stop=lambda: False):
+def run(targets, prompt, results, should_stop=lambda: False, mode_by_agent=None):
     """Wake `targets` from a background thread (phone server, MCP tool). The clipboard is put back afterwards."""
     import pyperclip
     before = pyperclip.paste()
     ops = WindowsOps(pyperclip.copy)
     try:
         with ops.com():
-            for delay in wake_steps(targets, prompt, ops, results, should_stop=should_stop):
+            for delay in wake_steps(targets, prompt, ops, results, should_stop=should_stop,
+                                    mode_by_agent=mode_by_agent):
                 time.sleep(delay)
     finally:
         if ops.changed_clipboard:            # a run that found the keyboard busy must not touch it
@@ -376,7 +415,7 @@ class Runner:
     def busy(self) -> bool:
         return bool(self.thread and self.thread.is_alive())
 
-    def start(self, targets, message, stopped=lambda: False, on_done=None) -> bool:
+    def start(self, targets, message, stopped=lambda: False, on_done=None, mode_by_agent=None) -> bool:
         """Wake `targets` in the background. False when a run is already going. `on_done(summary)` is called at the end."""
         if self.busy():
             return False
@@ -386,7 +425,11 @@ class Runner:
 
         def work():
             try:
-                run(targets, message, results, should_stop=lambda: self.cancel.is_set() or stopped())
+                stop = lambda: self.cancel.is_set() or stopped()
+                if mode_by_agent is None:
+                    run(targets, message, results, should_stop=stop)
+                else:
+                    run(targets, message, results, should_stop=stop, mode_by_agent=mode_by_agent)
             except Exception as exc:
                 results.append(("automizer", f"the run stopped: {type(exc).__name__}: {exc}"[:200]))
             if on_done:

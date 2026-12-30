@@ -30,6 +30,7 @@ HOLD_FILE = HOME / "watcher.hold"      # there while the owner has paused or pan
 AI_PAGES = ("claude.ai/", "chatgpt.com/", "gemini.google.com/")
 CHAT_PAGES = ("claude.ai/chat/", "chatgpt.com/c/", "gemini.google.com/app/")
 CONTINUE = {"continue", "continue generating"}
+STOP = re.compile(r"^stop( (response|generating|streaming|answering))?$", re.I)
 DISMISS = {"got it", "dismiss", "not now", "maybe later", "no thanks", "no, thanks"}
 DIALOG_CLOSE = DISMISS | {"close", "skip"}
 RISKY = re.compile(r"allow|permission|approv|accept|agree|terms|privacy|delete|remove|purchase|payment|subscri|"

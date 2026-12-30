@@ -63,21 +63,26 @@ class FakeOps:
     def enter(self):
         self.log.append(("enter",))
 
+    def select_mode(self, hwnd, provider, mode):
+        self.log.append(("mode", provider, mode))
+        return True
 
-def run(targets, ops, prompt="Work on {agent}", stop_after=None):
+
+def run(targets, ops, prompt="Work on {agent}", stop_after=None, mode_by_agent=None):
     results, calls = [], {"n": 0}
 
     def stop():
         return stop_after is not None and calls["n"] >= stop_after
-    for delay in wake_all.wake_steps(targets, prompt, ops, results, load_wait=0, should_stop=stop):
+    for delay in wake_all.wake_steps(targets, prompt, ops, results, load_wait=0, should_stop=stop,
+                                      mode_by_agent=mode_by_agent):
         assert delay >= 0
         calls["n"] += 1
     return results
 
 
 def two():
-    return [dict(username="Ann", profile_dir="Profile 1", url="https://claude.ai/new"),
-            dict(username="Bo", profile_dir="Profile 2", url="https://chatgpt.com/")]
+    return [dict(username="Ann", provider="Claude", profile_dir="Profile 1", url="https://claude.ai/new"),
+            dict(username="Bo", provider="ChatGPT", profile_dir="Profile 2", url="https://chatgpt.com/")]
 
 
 def test_wakes_each_agent_in_its_own_window_with_its_own_prompt():
@@ -87,6 +92,41 @@ def test_wakes_each_agent_in_its_own_window_with_its_own_prompt():
     assert kinds == ["launch", "clip", "paste", "enter"] * 2
     assert [x[1] for x in ops.log if x[0] == "clip"] == ["Work on Ann", "Work on Bo"]
     assert ops.log[0] == ("launch", "Profile 1", "https://claude.ai/new")
+
+
+def test_explicit_mode_is_selected_before_prompt_is_pasted():
+    ops = FakeOps()
+    assert run(two()[:1], ops, mode_by_agent={"Ann": "high"}) == [("Ann", "started")]
+    kinds = [item[0] for item in ops.log]
+    assert kinds.index("mode") < kinds.index("clip") < kinds.index("paste") < kinds.index("enter")
+    assert ("mode", "Claude", "high") in ops.log
+
+
+def test_auto_mode_does_not_touch_provider_controls():
+    ops = FakeOps()
+    assert run(two()[:1], ops, mode_by_agent={"Ann": "auto"}) == [("Ann", "started")]
+    assert not any(item[0] == "mode" for item in ops.log)
+
+
+def test_explicit_mode_fails_closed_when_selector_is_unavailable():
+    ops = FakeOps()
+    ops.select_mode = None
+    assert "unsupported" in run(two()[:1], ops, mode_by_agent={"Ann": "high"})[0][1]
+    assert not any(item[0] in ("clip", "paste", "enter") for item in ops.log)
+
+
+def test_explicit_mode_fails_closed_when_selection_is_not_verified():
+    ops = FakeOps()
+    ops.select_mode = lambda hwnd, provider, mode: "visible option was not found"
+    result = run(two()[:1], ops, mode_by_agent={"Ann": "high"})[0][1]
+    assert "not applied" in result and "visible option was not found" in result
+    assert not any(item[0] in ("clip", "paste", "enter") for item in ops.log)
+
+
+def test_per_provider_default_is_used_when_agent_override_is_absent():
+    ops = FakeOps()
+    assert run(two()[:1], ops, mode_by_agent={"claude": "medium"}) == [("Ann", "started")]
+    assert ("mode", "Claude", "medium") in ops.log
 
 
 def test_wake_includes_previous_chat_title_link_and_transcript():
