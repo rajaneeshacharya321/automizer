@@ -36,6 +36,7 @@ from pcbridge.agents import AgentHub               # noqa: E402
 
 import auralis_proxy                               # noqa: E402
 
+import blackout                                    # noqa: E402
 try:
     import project_edit
 except Exception as exc:                           # the projects page is optional: the rest must still work
@@ -287,11 +288,24 @@ def get(path: str, q: dict):
                 "log": automation.recent(30)}
     if path == "/api/auralis/status":
         return auralis_proxy.status(settings().get("auralis"), PCBRIDGE)
+    if path == "/api/blackout":
+        return blackout.status()
     raise KeyError(path)
 
 
 def post(path: str, c: dict):
-    if path == "/api/act":
+    if path == "/api/blackout":
+        action = c.get("action")
+        if action == "start":
+            result = blackout.start(c.get("seconds", blackout.MAX_SECONDS))
+            automation.note("display blackout started from paired phone")
+            return result
+        if action == "stop":
+            result = blackout.stop()
+            automation.note("display blackout released from paired phone")
+            return result
+        raise ValueError("Blackout action must be start or stop.")
+    elif path == "/api/act":
         act(c)
     elif path == "/api/teach":
         automation.teach(c["x0"], c["y0"], c["x1"], c["y1"])

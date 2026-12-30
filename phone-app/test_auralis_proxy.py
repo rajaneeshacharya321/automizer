@@ -220,7 +220,7 @@ def test_values_that_make_no_sense_are_dropped(phone):
 
 
 @pytest.mark.parametrize("name", auralis_proxy.COMMANDS)
-def test_the_three_commands_are_passed_on(phone, name):
+def test_allow_listed_commands_are_passed_on(phone, name):
     assert send(phone, name) == (200, {"queued": True, "command": name, "expiresAt": EXPIRES_AT})
     method, path, _, body = phone.auralis.seen[-1]
     assert (method, path) == ("POST", "/auralis/controller/v1/command")

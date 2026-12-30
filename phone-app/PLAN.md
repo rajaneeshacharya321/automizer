@@ -96,6 +96,17 @@ Contract: `S:\auralis\docs\integration\PLAN.md`. Only `phone-app/` is edited. No
 - [x] `build.ps1` builds (29 Dec: 49 proxy tests pass, version code 106). Code landed in commit `539b8d0`.
 - [ ] Follow-up: review lane C, write `S:\auralis\docs\integration\REVIEW-C.md`; fix what lane C finds in D.
 
+## T-715: recoverable blackout controls
+
+- [x] Add paired-phone controls for the PC display: start a five-minute display-off session or request immediate wake.
+- [x] PC display blackout keeps Windows awake, does not block keyboard/mouse, and local keyboard/mouse input wakes the display. A watchdog wakes it after five minutes while the phone server remains running.
+- [x] Add the owner-only `BLACKOUT_STOP` typed command to the existing signed Auralis controller channel, so the PC can request release of the phone's app-level blackout when hosted recovery is active. Family access does not include it.
+- [x] Add a bounded local Auralis Protect blackout Activity: five-minute maximum, Back key or five Volume Up presses for local release; no system-wide touch blocking is claimed.
+- [x] Build Automizer signed APK v175 and install it over v172 on the connected OPPO CPH2285. Restarted only phone-app/server.py (not pcbridge or ngrok).
+- [x] Tests: phone-app Python suite 74 passed; PC Auralis tool tests 45 passed; hosted server tests 30 passed; Auralis Protect unit tests and assembleDebug passed.
+- [ ] Owner acceptance: test PC blackout and local wake; test phone blackout only when ready. Do not publish/release a new APK until the owner accepts the UI and recovery behavior.
+- [ ] Next: make PC-to-phone release independent of recovery mode, then add bounded input lockdown only after platform-specific recovery tests. Remote phone control across networks must stay on authenticated outbound TLS; never expose ADB or arbitrary shell.
+
 ## UI rework: task t631 (finished by Rajaneesh3-Claude)
 
 The phone uses the PC's rows, cards, buttons and headings. Commit 3fd3170, release phone-118 (29 Dec). Built and pushed; screens not yet checked on a phone.

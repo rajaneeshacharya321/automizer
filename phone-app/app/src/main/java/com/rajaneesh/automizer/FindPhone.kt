@@ -54,6 +54,7 @@ private fun commandName(command: String) = when (command) {
     "RING" -> "Ring"
     "RING_STOP" -> "Stop ring"
     "STATUS_NOW" -> "Refresh"
+    "BLACKOUT_STOP" -> "Release phone blackout"
     "STOP_RECOVERY" -> "Stop recovery"
     else -> command
 }
@@ -83,6 +84,10 @@ fun FindPhoneScreen() {
     var failed by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
+    var pcBlackoutActive by remember { mutableStateOf(false) }
+    var pcBlackoutError by remember { mutableStateOf<String?>(null) }
+    var sendingPcBlackout by remember { mutableStateOf(false) }
+    var confirmPcBlackout by remember { mutableStateOf(false) }
 
     LiveEffect(reload) {
         try {
@@ -90,6 +95,12 @@ fun FindPhoneScreen() {
             failed = null
         } catch (e: ApiError) {
             failed = if (e.status == 404) "Restart the phone server on the PC: it is older than this app." else e.message
+        }
+        try {
+            pcBlackoutActive = Api.get("/api/blackout").optBoolean("active")
+            pcBlackoutError = null
+        } catch (e: ApiError) {
+            pcBlackoutError = e.message
         }
     }
 
@@ -107,8 +118,45 @@ fun FindPhoneScreen() {
         }
     }
 
+    fun setPcBlackout(action: String) {
+        sendingPcBlackout = true
+        AppState.scope.launch {
+            try {
+                val state = Api.post("/api/blackout", "action" to action)
+                pcBlackoutActive = state.optBoolean("active")
+                pcBlackoutError = null
+                AppState.notice = if (action == "start") {
+                    "PC display is black. Windows stays awake; local keyboard or mouse wakes the display."
+                } else {
+                    "PC display wake requested."
+                }
+            } catch (e: ApiError) {
+                pcBlackoutError = e.message
+                AppState.notice = e.message
+            }
+            sendingPcBlackout = false
+            reload++
+        }
+    }
+
     PageList {
         item { Header("Find phone", back = true) }
+        item {
+            Panel {
+                PanelTitle("PC display")
+                Text(if (pcBlackoutActive) "Blackout active · Windows remains awake" else "Display awake")
+                pcBlackoutError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Primary("Black out for 5 min", enabled = !sendingPcBlackout && !pcBlackoutActive && pcBlackoutError == null) {
+                        confirmPcBlackout = true
+                    }
+                    Outline("Wake PC", enabled = !sendingPcBlackout && (pcBlackoutActive || pcBlackoutError == null)) {
+                        setPcBlackout("stop")
+                    }
+                }
+                Muted("The PC display powers off; Windows and background work continue. Keyboard or mouse input at the PC wakes it immediately. Automatic wake after five minutes is the fallback.")
+            }
+        }
         failed?.let { item { Panel { Text(it, color = MaterialTheme.colorScheme.error) } } }
         val now = phone
         if (now == null) {
@@ -143,11 +191,29 @@ fun FindPhoneScreen() {
                         Outline("Refresh", enabled = ready) {
                             send("STATUS_NOW", "Asked the phone for a new status.")
                         }
+                        Outline("Release phone blackout", enabled = ready) {
+                            send("BLACKOUT_STOP", "Asked the protected phone to exit screen blackout.")
+                        }
                     }
                     Muted("A command waits for the phone’s next check-in, and is dropped after 10 minutes.")
                 }
             }
         }
+    }
+
+    if (confirmPcBlackout) {
+        AlertDialog(
+            onDismissRequest = { confirmPcBlackout = false },
+            title = { Text("Black out the PC display?") },
+            text = { Text("Windows will remain awake. The PC's keyboard or mouse can wake the display, and it will automatically wake after five minutes even if the phone disconnects.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmPcBlackout = false
+                    setPcBlackout("start")
+                }) { Text("Start blackout") }
+            },
+            dismissButton = { TextButton(onClick = { confirmPcBlackout = false }) { Text("Cancel") } }
+        )
     }
 }
 

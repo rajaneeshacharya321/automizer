@@ -182,11 +182,20 @@ async def test_a_command_carries_the_agents_name(au_env):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("command", ["STOP_RECOVERY", "SHELL", ""])
-async def test_only_the_three_commands_go_out(au_env, command):
+async def test_blackout_release_is_available_as_a_typed_owner_command(au_env):
     server, ctx, fake, _ = au_env
     go_live(ctx)
-    with pytest.raises(Exception, match="Only RING, RING_STOP, STATUS_NOW"):
+    out = json.loads(text(await call(server, "auralis_command", token=login(ctx), command="blackout_stop")))
+    assert out["command"] == "BLACKOUT_STOP" and out["queued"] is True
+    assert json.loads(fake.seen[-1][3]) == {"command": "BLACKOUT_STOP", "actor": "ToolAgent"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["STOP_RECOVERY", "SHELL", ""])
+async def test_only_allow_listed_commands_go_out(au_env, command):
+    server, ctx, fake, _ = au_env
+    go_live(ctx)
+    with pytest.raises(Exception, match="Only RING, RING_STOP, STATUS_NOW, BLACKOUT_STOP"):
         await call(server, "auralis_command", token=login(ctx), command=command)
     assert fake.seen == []
 

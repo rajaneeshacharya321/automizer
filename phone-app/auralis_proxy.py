@@ -12,8 +12,8 @@ import time
 from datetime import datetime
 from urllib.parse import urlsplit
 
-COMMANDS = ("RING", "RING_STOP", "STATUS_NOW")        # STOP_RECOVERY stays on the web dashboard
-WAITING = COMMANDS + ("STOP_RECOVERY",)               # what can be shown as still waiting for the phone
+COMMANDS = ("RING", "RING_STOP", "STATUS_NOW", "BLACKOUT_STOP")  # stop-only safety action; no remote blackout start
+WAITING = COMMANDS + ("STOP_RECOVERY",)                             # what can be shown as still waiting for the phone
 ACTOR = "automizer-phone"
 DEFAULT_URL = "http://127.0.0.1:8787"
 API = "/auralis/controller/v1/"

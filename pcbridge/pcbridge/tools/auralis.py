@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-COMMANDS = ("RING", "RING_STOP", "STATUS_NOW")
+COMMANDS = ("RING", "RING_STOP", "STATUS_NOW", "BLACKOUT_STOP")
 API = "/auralis/controller/v1/"
 LOCATION = "auralis_location"   # the action name that always asks the owner
 TIMEOUT_S = 10.0
@@ -142,7 +142,7 @@ def register(server, ctx):
 
     @server.tool()
     async def auralis_command(token: str, command: str) -> str:
-        """Send the phone protected by Auralis Protect one command: RING, RING_STOP or STATUS_NOW (stopping recovery stays on
+        """Send the phone protected by Auralis Protect one allow-listed command: RING, RING_STOP, STATUS_NOW or BLACKOUT_STOP (stopping recovery stays on
         the Auralis web dashboard). token: your agent_login session token, so Auralis records which agent asked. A queued
         command waits up to 10 minutes for the phone; auralis_status shows it as pendingCommand."""
         command = command.strip().upper()
