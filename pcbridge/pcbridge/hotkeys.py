@@ -17,6 +17,7 @@ from .hotkey_spec import ALT, CTRL, LWIN, MEDIA_VKS, MOD_VKS, RWIN, SHIFT, Combo
 WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP = 0x100, 0x104, 0x101, 0x105
 LLKHF_INJECTED = 0x10
 VK = {"enter": 0x0D, "esc": 0x1B, "space": 0x20, "f23": 0x86}
+PROMPT_PAUSE_REASON = "user is typing a prompt"
 
 
 class Hotkeys:
@@ -28,6 +29,7 @@ class Hotkeys:
         self._why = ""
         self.prev_hwnd = 0
         self.prompt_mode = False
+        self._prompt_owns_pause = False
         self.listener: keyboard.Listener | None = None
         self.panic_combo, self.reset_combo = self._load_combos()
 
@@ -118,15 +120,43 @@ class Hotkeys:
         self.ctx.bus.publish("pin", hwnd=0, title="")
 
     # ---- actions (run on worker threads: a keyboard hook must return in a few ms) -----
+    def _release_prompt_pause(self):
+        """Resume only the pause created by this prompt, never a pre-existing/new owner pause."""
+        if not self._prompt_owns_pause:
+            return
+        self._prompt_owns_pause = False
+        if self.ctx.safety.paused and self.ctx.safety._pause_reason == PROMPT_PAUSE_REASON:
+            self.ctx.safety.resume()
+
     def _open_prompt(self):
+        if self.prompt_mode:
+            return
         hwnd = self._find_claude()
         if not hwnd:
             self._report(self._why or "Claude window not found (open claude.ai in Chrome)")
             return
         fg = winapi.foreground_handle()
-        self.prev_hwnd = fg if fg != hwnd else self.prev_hwnd
-        self.ctx.safety.pause("user is typing a prompt")
-        winapi.focus(hwnd)
+        previous = self.prev_hwnd
+        if fg != hwnd:
+            self.prev_hwnd = fg
+        self._prompt_owns_pause = not self.ctx.safety.paused
+        if self._prompt_owns_pause:
+            self.ctx.safety.pause(PROMPT_PAUSE_REASON)
+        try:
+            winapi.focus(hwnd)
+            if winapi.foreground_handle() != hwnd:
+                raise OSError("Windows did not make the selected Claude window foreground")
+        except Exception as exc:
+            self.prompt_mode = False
+            self._release_prompt_pause()
+            if fg and fg != hwnd and winapi.user32.IsWindow(fg):
+                try:
+                    winapi.focus(fg)
+                except Exception:
+                    pass
+            self.prev_hwnd = previous
+            self._report(f"Could not open the Claude prompt window: {type(exc).__name__}: {exc}")
+            return
         self.prompt_mode = True
         self.ctx.bus.publish("prompt_open", hwnd=hwnd)
 
@@ -141,7 +171,7 @@ class Hotkeys:
             else:
                 winapi.focus(self.prev_hwnd)
         finally:
-            self.ctx.safety.resume()
+            self._release_prompt_pause()
             self.ctx.bus.publish("prompt_closed", sent=sent)
 
     def _spawn(self, fn, *a, delay=0.0):

@@ -36,18 +36,40 @@ class _Ext(ctypes.Structure):
 
 
 def _make_job():
+    """Create the kill-on-close job. A partially configured job is closed, never leaked."""
     k = ctypes.windll.kernel32
     k.CreateJobObjectW.restype = ctypes.c_void_p
     k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k.SetInformationJobObject.restype = wintypes.BOOL
     k.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k.AssignProcessToJobObject.restype = wintypes.BOOL
     k.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k.CloseHandle.restype = wintypes.BOOL
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
     job = k.CreateJobObjectW(None, None)
+    if not job:
+        return None
     info = _Ext()
     info.Basic.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    if not job or not k.SetInformationJobObject(job, JobObjectExtendedLimitInformation,
-                                                ctypes.byref(info), ctypes.sizeof(info)):
+    if not k.SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                                     ctypes.byref(info), ctypes.sizeof(info)):
+        k.CloseHandle(job)
         return None
     return job
+
+
+def _stop_child(proc: subprocess.Popen) -> None:
+    """Terminate and reap a child, tolerating the race where it exits during stop."""
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def console_python() -> str:
@@ -67,7 +89,12 @@ class ChildProcess:
         self.log_path = Path(log_path)
         self.proc: subprocess.Popen | None = None
         self.error = ""                  # why the last start failed (e.g. program not found)
-        self._job = _make_job()          # lives as long as this object; closing it kills the child
+        self._job_error = ""
+        try:
+            self._job = _make_job()      # lives as long as this object; closing it kills the child
+        except Exception as exc:
+            self._job = None
+            self._job_error = f"{type(exc).__name__}: {exc}"
         self._log = None
 
     # -- subclass hooks --
@@ -91,6 +118,10 @@ class ChildProcess:
         if self.running:
             return
         self.error = ""
+        if not self._job:
+            detail = f" ({self._job_error})" if self._job_error else ""
+            self.error = "Windows could not create the child job object" + detail + "; the child was not started."
+            return
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._close_log()                # the last child may have exited by itself, leaving its log open
         self._log = open(self.log_path, "ab")
@@ -107,16 +138,23 @@ class ChildProcess:
             self._close_log()
             self.proc = None
             return
-        if self._job:
-            ctypes.windll.kernel32.AssignProcessToJobObject(self._job, int(self.proc._handle))
+        try:
+            assigned = ctypes.windll.kernel32.AssignProcessToJobObject(self._job, int(self.proc._handle))
+        except Exception as e:
+            assigned = False
+            detail = f"{type(e).__name__}: {e}"
+        else:
+            detail = "Windows refused to attach the process to its kill-on-close job"
+        if not assigned:
+            self.error = f"Child was stopped because it could not be tied to the parent's lifetime ({detail})."
+            self._log.write(f"could not contain child: {self.error}\n".encode())
+            _stop_child(self.proc)
+            self.proc = None
+            self._close_log()
 
     def stop(self) -> None:
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(3)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
+        if self.proc is not None:
+            _stop_child(self.proc)
         self.proc = None
         self._close_log()
 

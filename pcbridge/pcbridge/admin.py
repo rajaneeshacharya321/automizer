@@ -18,7 +18,7 @@ secret = "{secret}"
 allowed_hosts = ["127.0.0.1:*", "localhost:*"]
 """
 
-_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
+_HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 
 
 def _toml_str(v: str) -> str:
@@ -30,22 +30,52 @@ def _mask(url: str, secret: str) -> str:
 
 
 # ---- editing the toml (small, line-based, tested) -------------------------------------
+_TABLE_HEADER = re.compile(r"^[ \t]*\[{1,2}.*?\]{1,2}[ \t]*(?:#.*)?(?:\r?\n)?$")
+_SERVER_HEADER = re.compile(r"^[ \t]*\[\s*server\s*\][ \t]*(?:#.*)?(?:\r?\n)?$")
+
+
+def _server_table(lines: list[str]) -> tuple[int, int]:
+    starts = [i for i, line in enumerate(lines) if _SERVER_HEADER.match(line)]
+    if len(starts) != 1:
+        raise SystemExit("Expected exactly one [server] table in pcbridge.toml.")
+    start = starts[0]
+    end = next((i for i in range(start + 1, len(lines)) if _TABLE_HEADER.match(lines[i])), len(lines))
+    return start + 1, end
+
+
+def _set_server_key(text: str, key: str, value: str, *, insert_after: str | None = None) -> str:
+    lines = text.splitlines(keepends=True)
+    start, end = _server_table(lines)
+    assignment = re.compile(rf"^([ \t]*{re.escape(key)}[ \t]*=[ \t]*).*(?:\r?\n)?$")
+    matches = [i for i in range(start, end) if assignment.match(lines[i])]
+    if len(matches) > 1:
+        raise SystemExit(f"More than one `{key}` setting exists in [server]; refusing to guess.")
+    if matches:
+        index = matches[0]
+        match = assignment.match(lines[index])
+        ending = "\r\n" if lines[index].endswith("\r\n") else "\n" if lines[index].endswith("\n") else ""
+        lines[index] = match.group(1) + _toml_str(value) + ending
+        return "".join(lines)
+    if insert_after is None:
+        raise SystemExit(f"No `{key} = ...` line found in [server]. Run init first.")
+    anchor = re.compile(rf"^[ \t]*{re.escape(insert_after)}[ \t]*=")
+    positions = [i for i in range(start, end) if anchor.match(lines[i])]
+    if len(positions) != 1:
+        raise SystemExit(f"Expected one `{insert_after}` setting in [server] before adding `{key}`.")
+    index = positions[0]
+    ending = "\r\n" if lines[index].endswith("\r\n") else "\n"
+    if not lines[index].endswith(("\n", "\r")):
+        lines[index] += ending
+    lines.insert(index + 1, f"{key} = {_toml_str(value)}{ending}")
+    return "".join(lines)
+
+
 def set_secret(text: str, secret: str) -> str:
-    new, n = re.subn(r'(?m)^secret\s*=.*$', f"secret = {_toml_str(secret)}", text, count=1)
-    if n == 0:
-        raise SystemExit("No `secret = ...` line found in the config. Run init first.")
-    return new
+    return _set_server_key(text, "secret", secret)
 
 
 def set_public_host(text: str, host: str) -> str:
-    line = f"public_host = {_toml_str(host)}"
-    new, n = re.subn(r'(?m)^public_host\s*=.*$', line, text, count=1)
-    if n:
-        return new
-    new, n = re.subn(r'(?m)^(secret\s*=.*)$', lambda m: m.group(1) + "\n" + line, text, count=1)
-    if n == 0:
-        raise SystemExit("No `secret = ...` line found in the config. Run init first.")
-    return new
+    return _set_server_key(text, "public_host", host, insert_after="secret")
 
 
 def set_tunnel_command(text: str, command: list[str]) -> str:
@@ -60,7 +90,7 @@ def set_tunnel_command(text: str, command: list[str]) -> str:
 def _read(path: Path) -> str:
     if not path.exists():
         raise SystemExit(f"{path} not found. Run: python -m pcbridge init")
-    return path.read_text(encoding="utf-8")
+    return path.read_text(encoding="utf-8-sig")
 
 
 # ---- commands -----------------------------------------------------------------------
@@ -94,8 +124,10 @@ def rotate_secret(path: Path) -> None:
 
 def _checked_host(value: str) -> str:
     host = config.clean_host(value)
-    if not _HOST_RE.match(host) or ":" in host:
-        raise SystemExit(f"'{value}' does not look like a hostname (expected e.g. my-bridge.ngrok-free.dev).")
+    labels = host.split(".")
+    if (len(host) > 253 or not labels or any(
+            not label or len(label) > 63 or not _HOST_LABEL_RE.fullmatch(label) for label in labels)):
+        raise SystemExit(f"'{value}' does not look like a valid hostname.")
     return host
 
 
