@@ -36,8 +36,10 @@ WAKE_HINT = (
     " For AI-agent coordination, call chats_status first for a read-only text summary of open chats; do not take screenshots just to check "
     "whether an agent is working, cut off, waiting, limited or idle. It reads only the visible tab of each browser window; Agent Watch can "
     "supplement hidden-tab state, so treat UIA/Agent Watch conflicts as uncertain rather than guessing. Use wake_status to poll an existing "
-    "wake run. Only call wake_agents when the owner has requested/approved a wake; it opens a new chat and never reuses an existing chat, "
-    "and working or limited agents are skipped. Never send a test prompt to a real agent."
+    "wake run. Only call wake_agents when the owner has requested/approved a wake; it reuses the target agent's newest archived conversation "
+    "only when its provider URL and bound profile match and the visible chat is idle with no draft. Working chats and drafts are never "
+    "overwritten. A conversation-context limit falls back to a new chat with its archived link/transcript; account usage limits, login and "
+    "verification screens remain hard stops. Never send a test prompt to a real agent."
 )
 CONNECTOR_HINT = (
     " For connector maintenance, run connector_maintenance_status with dry_run=true first. It only inspects currently open windows in bound "

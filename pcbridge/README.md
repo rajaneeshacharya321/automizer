@@ -41,9 +41,9 @@ Every connected chat shares one local hub: accounts, chat, a task queue and stat
 
 ## Waking agents
 
-- `wake_agents` (or `/wake @name` in the chat) opens a new chat in the agent's Chrome profile, waits for the page, types and sends. It never types into an old chat, and skips an agent whose open chat is still working.
+- `wake_agents` (or `/wake @name` in the chat) reuses the agent's newest archived conversation only when the provider URL, bound Chrome profile and idle composer are verified. It never overwrites a working chat or unsent draft. A conversation-context limit falls back to a fresh chat with the archived link/transcript; account usage limits, login and verification screens remain hard stops.
 - `chats_status` (or `/chats`) is the read-only first choice for checking agents: it reports working/replying, reply cut off (Continue available), unsent draft, limit/blocked, missing chat/composer and idle, and cross-checks Agent Watch where available. Use it instead of screenshots; it never sends, clicks Continue or changes a chat. UI Automation sees only each window's visible tab, so treat stale Agent Watch data or a UIA/Agent Watch conflict as uncertain.
-- `wake_status` reports the current/last wake run's sent, skipped and failed outcomes; poll it instead of taking screenshots to check progress. `wake_agents` sends real provider messages and requires owner approval; it always opens a new chat and never reuses an existing one. Do not call it for tests or without the owner's request.
+- `wake_status` reports the current/last wake run's sent, skipped and failed outcomes; poll it instead of taking screenshots to check progress. `wake_agents` sends real provider messages and requires owner approval. It reuses a saved chat only after exact profile/URL and idle-state checks; otherwise it opens a fresh chat. Do not call it for tests or without the owner's request.
 - `/auto`, `/popups` and `/nudge` switch auto-Continue, popup closing and nudging; all are off by default.
 
 ### Agent Watch (chat states from your real Chrome)

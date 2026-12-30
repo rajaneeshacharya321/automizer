@@ -16,7 +16,7 @@ def register(server, ctx):
 
     @server.tool()
     async def wake_agents(token: str, message: str, agents: list[str] | None = None) -> str:
-        """Owner-approved wake only: open a NEW chat in each selected agent's bound Chrome profile, wait for its composer, type `message` (`{agent}` becomes that agent's username), send, then verify it left the composer. Existing chats are never reused; agents already replying/working, limited, unavailable or without a usable bound profile are skipped. `agents` is an optional username allow-list (default: all currently eligible agents except the caller). This sends real provider messages, so do not use it for tests or without the owner's explicit request/approval. The run is asynchronous; poll `wake_status` for sent/skipped/failed results."""
+        """Owner-approved wake: reuse the target agent's newest saved provider conversation when its exact URL/profile is verified and the chat is idle with no draft; otherwise open a new chat. A working chat or draft is never overwritten. If a conversation is context-full, leave it intact and continue in a fresh chat with its archived link/transcript; provider account limits, login and verification screens remain hard stops. `{agent}` becomes each agent's username. `agents` is an optional username allow-list (default: all eligible agents except the caller). This sends real provider messages, so do not use it for tests or without the owner's explicit request/approval. The run is asynchronous; poll `wake_status` for sent/skipped/failed results."""
         try:
             me = ctx.agents.profile(token)["username"].casefold()
         except Exception as exc:
@@ -33,11 +33,13 @@ def register(server, ctx):
         if not chosen:
             return f"Nobody to wake. Cannot be woken: {skipped or 'none'}"
         names = ", ".join(t["username"] for t in chosen)
+        saved_chat_by_agent, context_by_agent = wake_all.history_for_targets(ctx.cfg.data_dir, chosen, roster)
         async with ctx.action("wake_agents", detail={"agents": names[:200]},
                               approval=f"Wake {names} with this message:\n{message[:500]}"):
             mode_by_agent = wake_all.load_mode_preferences(ctx.cfg.data_dir)
             if not runner.start(chosen, message, stopped=lambda: ctx.safety.panicked,
-                                mode_by_agent=mode_by_agent):
+                                mode_by_agent=mode_by_agent, saved_chat_by_agent=saved_chat_by_agent,
+                                context_by_agent=context_by_agent):
                 return "A wake run is already going; see wake_status."
         return f"Waking {names} (about {wake_all.estimate_seconds(len(chosen))} s). Call wake_status for the outcome."
 

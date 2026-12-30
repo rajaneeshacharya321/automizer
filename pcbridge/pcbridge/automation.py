@@ -44,7 +44,14 @@ CHECK_URL = re.compile(r"/(verify|challenge|captcha)(?=[/?#]|$)|__cf_chl", re.I)
 CHECK_TITLE = re.compile(r"^(just a moment\.*|attention required!.*|security check)$", re.I)
 CHECK_WORDS = re.compile(r"verify(ing)? (that )?(you are|you['’]re) (a )?human|not a robot|checking your browser|"
                          r"complete the security check|unusual activity", re.I)
-LIMIT_WORDS = re.compile(r"out of (free )?(messages|usage)|(reached|hit) (your|the) [\w -]{0,30}limit|"
+# A full conversation context is not an account usage limit: preserve that thread and continue in a fresh one.
+CONTEXT_LIMIT_WORDS = re.compile(
+    r"(?:this |the )?(?:conversation|chat) (?:is )?(?:too long|at its (?:maximum )?length|has reached (?:the )?(?:maximum )?length)|"
+    r"(?:maximum length|context window (?:is )?(?:full|exhausted)).{0,60}(?:conversation|chat)?|"
+    r"start a new chat to continue|can't continue (?:this|the) conversation|cannot continue (?:this|the) conversation",
+    re.I,
+)
+LIMIT_WORDS = re.compile(r"out of (free )?(messages|usage)|(reached|hit) (your|the) [\w .-]{0,40}limit|"
                          r"(message|usage|rate) limit (reached|exceeded)|usage returns at|limit (will )?resets? (at|in)",
                          re.I)
 # A limit notice that names its time ("... usage returns at 11:35 PM. Continue then.") stays in the chat afterwards.
@@ -144,6 +151,8 @@ def blocked_screen(url: str, title: str, words: str, now=None) -> str:
     words = " ".join((words or "").split())
     if CHECK_URL.search(address) or CHECK_TITLE.search((title or "").strip()) or CHECK_WORDS.search(words):
         return "verification"
+    if CONTEXT_LIMIT_WORDS.search(words):
+        return "context_limit"
     return "limit" if LIMIT_WORDS.search(drop_past_notices(words, now or time.localtime())) else ""
 
 

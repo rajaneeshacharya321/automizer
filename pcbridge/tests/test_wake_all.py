@@ -1,3 +1,5 @@
+import pytest
+
 from pcbridge import wake_all
 
 
@@ -213,3 +215,238 @@ def test_summary_lists_only_problems():
     text = wake_all.summary([("Ann", "started"), ("Bo", "its Chrome window did not appear; nothing was pasted")])
     assert text.startswith("Started 1 of 2") and "Bo: its Chrome" in text and "Ann:" not in text
     assert wake_all.summary([]) == "Nothing was started."
+
+
+def test_saved_chat_urls_are_provider_specific_and_https_only():
+    assert wake_all.saved_chat_url("Claude", "https://claude.ai/chat/abc?foo=1#frag") == "https://claude.ai/chat/abc"
+    assert wake_all.saved_chat_url("ChatGPT", "https://chatgpt.com/c/abc") == "https://chatgpt.com/c/abc"
+    for provider, url in (
+        ("Claude", "https://chatgpt.com/c/abc"),
+        ("ChatGPT", "https://claude.ai/chat/abc"),
+        ("Claude", "http://claude.ai/chat/abc"),
+        ("Claude", "https://evil.example/chat/abc"),
+        ("Claude", "https://claude.ai/login"),
+        ("Claude", "https://user@claude.ai/chat/abc"),
+        ("ChatGPT", "https://chatgpt.com/"),
+    ):
+        assert wake_all.saved_chat_url(provider, url) == ""
+    assert wake_all.same_chat_url("Claude", "https://claude.ai/chat/abc?x=1", "https://claude.ai/chat/abc")
+    assert not wake_all.same_chat_url("ChatGPT", "https://chatgpt.com/c/abc", "https://chatgpt.com/c/other")
+
+
+class SavedChatOps:
+    """A tiny UIA-shaped fake for saved/new conversation routing; no real browser or input."""
+
+    SAVED = "https://claude.ai/chat/saved-123"
+
+    def __init__(self, saved_state="idle", blocked_saved="", existing=False, profile="Profile 1"):
+        self.saved_state = saved_state
+        self.blocked_saved = blocked_saved
+        self.existing = existing
+        self.existing_profile = profile
+        self.urls = {1: self.SAVED} if existing else {}
+        self.next = 10
+        self.fg = 1 if existing else 0
+        self.clip = ""
+        self.drafts = {}
+        self.launches = []
+        self.sent = []
+        self.log = []
+
+    def lock(self):
+        from contextlib import nullcontext
+        return nullcontext(True)
+
+    def chrome_windows(self):
+        return set(self.urls)
+
+    def working_windows(self):
+        return []
+
+    def find_chat(self, profile_name, url):
+        if self.existing and profile_name == self.existing_profile and url == self.SAVED:
+            return 1
+        return None
+
+    def launch(self, profile, url):
+        self.launches.append((profile, url))
+        self.next += 1
+        self.urls[self.next] = url
+        self.fg = self.next
+
+    def pick_new(self, new):
+        return sorted(new)[-1]
+
+    def page_url(self, hwnd):
+        return self.urls.get(hwnd, "")
+
+    def blocked(self, hwnd):
+        return self.blocked_saved if self.page_url(hwnd) == self.SAVED else ""
+
+    def chat_state(self, hwnd):
+        return self.saved_state if self.page_url(hwnd) == self.SAVED else "idle"
+
+    def composer(self, hwnd):
+        return hwnd if self.page_url(hwnd) else None
+
+    def send_ready(self, hwnd):
+        return bool(self.drafts.get(hwnd, ""))
+
+    def box_text(self, box):
+        return self.drafts.get(box, "")
+
+    def focus_box(self, box):
+        pass
+
+    def foreground(self, hwnd):
+        self.fg = hwnd
+        return True
+
+    def foreground_window(self):
+        return self.fg
+
+    def set_clipboard(self, text):
+        self.clip = text
+        self.log.append(("clipboard", text))
+
+    def paste(self):
+        hwnd = self.fg
+        self.drafts[hwnd] = self.clip
+        self.log.append(("paste", hwnd))
+
+    def enter(self):
+        hwnd = self.fg
+        self.sent.append((hwnd, self.drafts.get(hwnd, "")))
+        self.drafts[hwnd] = ""
+        self.log.append(("enter", hwnd))
+
+    def close_popup(self, hwnd):
+        self.log.append(("close-popup", hwnd))
+
+
+def run_saved(target, ops, saved, context=None, mode=None):
+    results = []
+    for delay in wake_all.wake_steps(
+        [target], "Continue, {agent}.", ops, results, ready_wait=2,
+        context_by_agent={"Ann": context} if context else {}, mode_by_agent=mode or {},
+        saved_chat_by_agent={"Ann": saved},
+    ):
+        assert delay >= 0
+    return results
+
+
+def test_reuses_exact_saved_chat_when_idle_and_already_open():
+    target = dict(username="Ann", provider="Claude", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://claude.ai/new")
+    ops = SavedChatOps(existing=True)
+    result = run_saved(target, ops, {"url": SavedChatOps.SAVED, "title": "Saved work"})
+    assert result == [("Ann", "started")]
+    assert ops.launches == []
+    assert ops.sent == [(1, "Continue, Ann.")]
+
+
+def test_saved_chat_is_opened_by_link_in_the_bound_profile_when_not_already_open():
+    target = dict(username="Ann", provider="Claude", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://claude.ai/new")
+    ops = SavedChatOps(existing=False)
+    result = run_saved(target, ops, {"url": SavedChatOps.SAVED, "title": "Saved work"})
+    assert result == [("Ann", "started")]
+    assert ops.launches == [("Profile 1", SavedChatOps.SAVED)]
+    assert ops.sent[0][1] == "Continue, Ann."
+
+
+def test_no_valid_history_falls_back_to_a_fresh_chat():
+    target = dict(username="Ann", provider="Claude", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://claude.ai/new")
+    ops = SavedChatOps(existing=False)
+    result = run_saved(target, ops, None)
+    assert result == [("Ann", "started")]
+    assert ops.launches == [("Profile 1", "https://claude.ai/new")]
+    assert ops.sent == [(11, "Continue, Ann.")]
+
+
+@pytest.mark.parametrize("state", ["working", "reply cut off", "unsent draft", "unreadable"])
+def test_saved_chat_that_is_busy_or_has_a_draft_is_never_overwritten(state):
+    target = dict(username="Ann", provider="Claude", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://claude.ai/new")
+    ops = SavedChatOps(saved_state=state, existing=True)
+    result = run_saved(target, ops, {"url": SavedChatOps.SAVED})
+    assert result and result[0][0] == "Ann"
+    assert "not reused" in result[0][1] or "still working" in result[0][1]
+    assert ops.sent == [] and not any(item[0] in {"paste", "enter"} for item in ops.log)
+
+
+def test_context_full_chat_falls_back_to_new_chat_with_archived_link_and_transcript():
+    target = dict(username="Ann", provider="Claude", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://claude.ai/new")
+    ops = SavedChatOps(blocked_saved="context_limit", existing=True)
+    saved = {"url": SavedChatOps.SAVED, "title": "Old project chat"}
+    context = {"url": SavedChatOps.SAVED, "title": "Old project chat",
+               "context": "user: keep the release plan\n\nassistant: preserve the task sequence"}
+    result = run_saved(target, ops, saved, context=context)
+    assert result == [("Ann", "started")]
+    assert ops.launches == [("Profile 1", "https://claude.ai/new")]
+    sent = ops.sent[0][1]
+    assert "CONTINUATION CONTEXT FROM YOUR PREVIOUS CHAT" in sent
+    assert SavedChatOps.SAVED in sent and "preserve the task sequence" in sent
+
+
+def test_chatgpt_context_full_chat_falls_back_without_touching_old_conversation():
+    target = dict(username="Ann", provider="ChatGPT", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://chatgpt.com/")
+    ops = SavedChatOps(blocked_saved="context_limit", existing=True)
+    ops.SAVED = "https://chatgpt.com/c/exhausted-context"
+    ops.urls[1] = ops.SAVED
+    saved = {"url": ops.SAVED, "title": "Old ChatGPT conversation"}
+    context = {"url": ops.SAVED, "title": "Old ChatGPT conversation", "context": "assistant: continue in a new thread"}
+    result = run_saved(target, ops, saved, context=context)
+    assert result == [("Ann", "started")]
+    assert ops.launches == [("Profile 1", "https://chatgpt.com/")]
+    assert ops.sent[0][1].startswith("Continue, Ann.")
+    assert ops.SAVED in ops.sent[0][1] and "continue in a new thread" in ops.sent[0][1]
+    assert not any(item == ("paste", 1) or item == ("enter", 1) for item in ops.log)
+
+
+def test_account_usage_limit_does_not_trigger_new_chat_or_account_switch():
+    target = dict(username="Ann", provider="Claude", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://claude.ai/new")
+    ops = SavedChatOps(blocked_saved="limit", existing=True)
+    result = run_saved(target, ops, {"url": SavedChatOps.SAVED})
+    assert "limit" in result[0][1]
+    assert ops.launches == [] and ops.sent == []
+
+
+def test_saved_chat_in_wrong_bound_profile_is_not_reused():
+    target = dict(username="Ann", provider="Claude", profile_name="Profile 1",
+                  profile_dir="Profile 1", url="https://claude.ai/new")
+    ops = SavedChatOps(existing=True, profile="Another profile")
+    result = run_saved(target, ops, {"url": SavedChatOps.SAVED})
+    assert result == [("Ann", "started")]
+    assert ops.launches == [("Profile 1", SavedChatOps.SAVED)]
+    assert ops.sent[0][0] != 1
+
+
+def test_history_for_targets_uses_agent_scoped_provider_archive(monkeypatch, tmp_path):
+    from pcbridge import watch
+
+    rows = [
+        dict(username="Ann", provider="Claude", chrome_email="ann@example.com"),
+        dict(username="Bo", provider="ChatGPT", chrome_email="bo@example.com"),
+    ]
+    targets = [
+        dict(username="Ann", provider="Claude"),
+        dict(username="Bo", provider="ChatGPT"),
+    ]
+    looked_up = []
+
+    def latest_context(data_dir, agent_row):
+        looked_up.append((data_dir, agent_row["chrome_email"], agent_row["provider"]))
+        if agent_row["username"] == "Ann":
+            return {"url": SavedChatOps.SAVED, "title": "Ann chat", "context": "Ann transcript"}
+        return {"url": "https://claude.ai/chat/wrong-provider", "title": "wrong", "context": "wrong"}
+
+    monkeypatch.setattr(watch, "latest_context", latest_context)
+    saved, contexts = wake_all.history_for_targets(tmp_path, targets, rows)
+    assert looked_up == [(tmp_path, "ann@example.com", "Claude"), (tmp_path, "bo@example.com", "ChatGPT")]
+    assert set(saved) == {"Ann"} and set(contexts) == {"Ann"}
+    assert saved["Ann"]["url"] == SavedChatOps.SAVED

@@ -14,7 +14,7 @@ from .continue_campaigns import CampaignStore
 
 DEFAULT_MESSAGE = "{agent}, log in to Automizer as {agent}, check your inbox and tasks, and carry on with your work."
 SWITCHES = {"/auto": ("continue", "Auto-Continue"), "/popups": ("popups", "Popup closing"), "/nudge": ("nudge", "Nudge")}
-HELP = """/wake @name [message]  open a new chat for that agent and send it. @everyone wakes all that can be woken.
+HELP = """/wake @name [message]  reuse that agent's newest saved idle chat, or open a new one if needed. @everyone wakes all eligible agents.
 /send @name message  the same with your own message. {agent} becomes each agent's name.
 /auto on|off  press Continue when a reply is cut off.
 /popups on|off  close harmless popups.
@@ -107,9 +107,12 @@ def wake(word: str, rest: str, ctx, dm_agent: str = "", on_done=None) -> str:
     if not chosen:
         return "\n".join(["Nobody to wake."] + lines)
     lines += [f"Note: {t['username']} {t['note']}." for t in chosen if t["note"]]
-    mode_by_agent = wake_all.load_mode_preferences(getattr(getattr(ctx, "cfg", None), "data_dir", None))
+    data_dir = getattr(getattr(ctx, "cfg", None), "data_dir", None)
+    saved_chat_by_agent, context_by_agent = wake_all.history_for_targets(data_dir, chosen, roster)
+    mode_by_agent = wake_all.load_mode_preferences(data_dir)
     if not ctx.wake_runner.start(chosen, message or DEFAULT_MESSAGE, stopped=lambda: ctx.safety.panicked,
-                                 on_done=on_done, mode_by_agent=mode_by_agent):
+                                 on_done=on_done, mode_by_agent=mode_by_agent,
+                                 saved_chat_by_agent=saved_chat_by_agent, context_by_agent=context_by_agent):
         return "A wake run is already going. /status shows it, /stop ends it."
     lines.insert(0, f"Waking {', '.join(t['username'] for t in chosen)} (about "
                     f"{wake_all.estimate_seconds(len(chosen))} s). The PC's keyboard and mouse are busy meanwhile.")

@@ -12,7 +12,9 @@ from pcbridge.server import CONNECTOR_HINT, WAKE_HINT
 def test_server_agent_hint_prefers_text_status_and_documents_wake_safety():
     assert "chats_status first" in WAKE_HINT
     assert "wake_status" in WAKE_HINT and "new chat" in WAKE_HINT
-    assert "never reuses an existing chat" in WAKE_HINT
+    assert "newest archived conversation" in WAKE_HINT
+    assert "idle with no draft" in WAKE_HINT
+    assert "account usage limits" in WAKE_HINT
     assert "Never send a test prompt to a real agent" in WAKE_HINT
 
 
@@ -232,6 +234,9 @@ def test_login_verification_and_limit_screens_are_recognised():
                   "You've hit the Free plan limit for GPT"):
         assert automation.blocked_screen(CHAT, "Claude", words, EVENING) == "limit"
     assert automation.blocked_screen(CHAT, "Login page design - Claude", "Let's plan the login page") == ""
+    assert automation.blocked_screen(CHAT, "ChatGPT", "This conversation is too long to continue. Start a new chat to keep going.") == "context_limit"
+    assert automation.blocked_screen(CHAT, "ChatGPT", "You've reached the maximum length for this conversation.") == "context_limit"
+    assert automation.blocked_screen(CHAT, "ChatGPT", "You've reached your GPT-5.6 usage limit.") == "limit"
     assert not automation.safe_to_close("You've reached your usage limit. Got it")
 
 
