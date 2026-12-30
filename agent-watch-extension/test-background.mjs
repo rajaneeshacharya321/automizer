@@ -14,7 +14,7 @@ function eventHook() {
   };
 }
 
-function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
+function makeHarness({ deferIdentity = false, failFirstFetch = false, failFirstInjection = false } = {}) {
   const sockets = [];
   let fetchCalls = 0;
   let reloadCalls = 0;
@@ -30,6 +30,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
   const tabQueries = [];
   const injectedScripts = [];
   const intervals = [];
+  let injectionCalls = 0;
 
   class FakeWebSocket {
     constructor(url) {
@@ -80,7 +81,11 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
       },
     },
     scripting: {
-      executeScript: async options => injectedScripts.push(options),
+      executeScript: async options => {
+        injectedScripts.push(options);
+        injectionCalls += 1;
+        if (failFirstInjection && injectionCalls === 1) throw new Error("simulated injection failure");
+      },
     },
     alarms: { create() {}, onAlarm: alarm },
   };
@@ -461,4 +466,20 @@ test("keepalive is registered at 20 seconds and pings only an open ready socket"
   socket.disconnect();
   h.intervals[0].callback();
   assert.equal(sent(socket).filter(item => item.type === "ping").length, 1);
+});
+
+test("one failed content-script injection does not abort remaining install injections", async () => {
+  const h = makeHarness({ failFirstInjection: true });
+  await h.installed.fire();
+  await settle();
+
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(h.injectedScripts.map(item => ({ tabId: item.target.tabId, files: item.files, world: item.world })))),
+    [
+      { tabId: 801, files: ["reset_hook.js"], world: "MAIN" },
+      { tabId: 801, files: ["content.js"], world: "ISOLATED" },
+      { tabId: 802, files: ["reset_hook.js"], world: "MAIN" },
+      { tabId: 802, files: ["content.js"], world: "ISOLATED" },
+    ],
+  );
 });
