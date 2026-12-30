@@ -1578,6 +1578,8 @@ class AgentChatWindow(QDialog):
             a.triggered.connect(lambda _checked=False, f=fn: f())
             return a
         _act("Message selected agent", self.open_dm)
+        _act("Wake selected agent…", self.wake_selected_agent)
+        _act("Continue campaigns...", self.open_continue_campaigns)
         _act("Edit selected profile…", self.edit_profile)
         _act("Register a new AI…", self.register_agent)
         _act("Wake all agents…", self.wake_all_agents)
@@ -1907,9 +1909,29 @@ class AgentChatWindow(QDialog):
         self.app.client.send({"type": "chat_add_task", "title": title, "details": details, "priority": "normal"})
         return True
 
-    def wake_all_agents(self, *_, prompt=None, pick_none=False):
-        """Owner clicks "Wake all agents": confirm the list and the prompt, then open each agent's Chrome profile and paste it.
-        With a prompt and pick_none it is "Give to agent": nobody is ticked until the owner picks."""
+    def open_continue_campaigns(self):
+        """Open the graphical campaign builder, which uses the owner-only chat command path."""
+        if not self.app.client.isRunning():
+            QMessageBox.information(self, "Continue campaigns", "Not connected to the Automizer server. Try again in a moment.")
+            return
+        from .continue_campaigns_view import ContinueCampaignsDialog
+        ContinueCampaignsDialog(self).exec()
+
+    def wake_selected_agent(self, *_, prompt=None):
+        """Open the wake dialog scoped to the account currently selected in the roster."""
+        item = self._selected_agent_item()
+        if item is None:
+            QMessageBox.information(self, "Wake selected agent", "Select an agent in the list first.")
+            return
+        username = str(item.data(Qt.UserRole) or "").strip()
+        if not username:
+            QMessageBox.information(self, "Wake selected agent", "The selected row has no agent username.")
+            return
+        self.wake_all_agents(prompt=prompt, selected_usernames={username})
+
+    def wake_all_agents(self, *_, prompt=None, pick_none=False, selected_usernames=None):
+        """Confirm the prompt and chosen targets, then open each selected agent's Chrome profile and paste it.
+        selected_usernames scopes the picker to the sidebar selection; pick_none is used by Give to agent."""
         from .. import wake_all
         if self._wake_running:
             QMessageBox.information(self, "Wake all agents", "A wake-up run is already in progress. Use its Stop button first."); return
@@ -1917,10 +1939,14 @@ class AgentChatWindow(QDialog):
         if not agents:
             QMessageBox.information(self, "Wake all agents", "No registered agents yet."); return
         targets, skipped = wake_all.plan_wake(agents, excluded=self._never_profiles)
+        if selected_usernames is not None:
+            wanted = {str(name).casefold() for name in selected_usernames}
+            targets = [target for target in targets if target["username"].casefold() in wanted]
+            skipped = [entry for entry in skipped if entry[0].casefold() in wanted]
         if not targets:
             QMessageBox.information(self, "Wake all agents", "No agent can be woken: set a Chrome profile for them first (Manage agents, Set Chrome profile)."); return
         dlg = QDialog(self)
-        dlg.setWindowTitle("Give to agent" if pick_none else "Wake all agents")
+        dlg.setWindowTitle("Give to agent" if pick_none else ("Wake selected agent" if selected_usernames is not None else "Wake all agents"))
         dlg.setStyleSheet(CHAT_QSS)
         dlg.resize(720, 740)
         lay = QVBoxLayout(dlg)
@@ -2262,10 +2288,10 @@ class App(QObject):
         menu = QMenu()
         menu.addAction("Automizer").triggered.connect(self.show_main)
         from . import shortcuts
-        self.startup_act = menu.addAction("Start with Windows")
+        self.startup_act = menu.addAction("Start with Windows (Administrator + auto-restart)")
         self.startup_act.setCheckable(True)
-        self.startup_act.setChecked(shortcuts.STARTUP.exists())
-        self.startup_act.toggled.connect(shortcuts.set_startup)
+        self.startup_act.setChecked(shortcuts.startup_enabled())
+        self.startup_act.toggled.connect(self.set_startup)
         self._add_watcher_menu(menu)
         menu.addSeparator()
         self.status_item = menu.addAction("pcbridge: waiting for server")
@@ -2356,6 +2382,19 @@ class App(QObject):
 
     def toggle_server(self):
         self.stop_server() if self.server.running else self.start_server()
+
+    def set_startup(self, on: bool):
+        from . import shortcuts
+        if shortcuts.set_startup(on):
+            return
+        self.startup_act.blockSignals(True)
+        self.startup_act.setChecked(shortcuts.startup_enabled())
+        self.startup_act.blockSignals(False)
+        QMessageBox.warning(
+            self, "Automizer startup",
+            "Windows did not grant permission to change the elevated startup task. "
+            "Accept the administrator prompt and try again."
+        )
 
     def restart_server(self):
         self._server_wanted = True

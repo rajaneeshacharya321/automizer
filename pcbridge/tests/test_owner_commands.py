@@ -112,6 +112,18 @@ def test_campaign_command_supports_sequences_repeats_and_individual_targets(ctx)
     assert "between 6 and 3600" in say(ctx, "/campaign @Ada 2 delay:2 Continue")
 
 
+def test_campaign_can_be_saved_paused_without_enabling_scheduler(ctx):
+    reply = say(ctx, "/campaign @Ada 3 paused delay:45 First ||| Second ||| repeat:Again")
+    snapshot = ctx.campaign_store.snapshot()
+    target = snapshot["targets"]["Ada"]
+    assert "Saved a paused continuation campaign" in reply
+    assert target["status"] == "paused"
+    assert target["delay_seconds"] == 45
+    assert target["prompts"] == ["First", "Second"]
+    assert target["repeat_prompt"] == "Again"
+    assert snapshot["enabled"] is False
+
+
 def test_campaign_everyone_targets_only_bound_agents_and_stop_is_scoped(ctx):
     say(ctx, "/campaign @everyone 2 Continue")
     targets = ctx.campaign_store.snapshot()["targets"]

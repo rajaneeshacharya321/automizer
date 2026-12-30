@@ -20,7 +20,7 @@ HELP = """/wake @name [message]  open a new chat for that agent and send it. @ev
 /popups on|off  close harmless popups.
 /nudge on|off  type "continue" into an agent chat that has stopped.
 /campaign status  show per-agent continuation campaign progress.
-/campaign @name [@name|@everyone] <max> [delay:<seconds>] prompt1 ||| prompt2 ||| repeat:prompt  start a sequence with a 6–3600 s quiet period; repeat is optional.
+/campaign @name [@name|@everyone] <max> [paused] [delay:<seconds>] prompt1 ||| prompt2 ||| repeat:prompt  start or save paused; quiet period is 6–3600 s; repeat is optional.
 /campaign pause|resume|stop @name|@everyone  control selected campaigns.
 /campaign review-sent|review-not-sent|review-resolved @name  resolve a needs_review campaign after checking its chat.
 /campaign stop  stop all campaigns. Use a separate command for each agent's custom sequence.
@@ -194,7 +194,14 @@ def campaign(ctx, rest: str) -> str:
     if not separator or not 1 <= maximum <= 1000:
         return "Use a maximum send count from 1 to 1000, followed by the prompt sequence."
     delay = 6
+    saved_paused = False
     first_word, has_more, remainder = prompt_text.strip().partition(" ")
+    if first_word.casefold() in ("paused", "save-paused"):
+        saved_paused = True
+        if not has_more:
+            return "Add a prompt after the paused setting."
+        prompt_text = remainder
+        first_word, has_more, remainder = prompt_text.strip().partition(" ")
     if first_word.casefold().startswith(("delay:", "quiet:")):
         try:
             delay = int(first_word.split(":", 1)[1])
@@ -230,9 +237,10 @@ def campaign(ctx, rest: str) -> str:
     if not targets:
         return "No selected agent has an available, bound Chrome profile." + (
             f" Skipped: {', '.join(skipped)}." if skipped else "")
-    store.update_targets(targets)
+    store.configure(targets, enabled=not saved_paused)
     names_text = ", ".join(targets)
-    message = (f"Started a continuation campaign for {names_text}: up to {maximum} sends each, "
+    opening = "Saved a paused" if saved_paused else "Started a"
+    message = (f"{opening} continuation campaign for {names_text}: up to {maximum} sends each, "
                f"{len(parts)} ordered prompt(s)" + (", then a repeating prompt." if repeat else "."))
     if skipped:
         message += f" Skipped: {', '.join(skipped)}."
