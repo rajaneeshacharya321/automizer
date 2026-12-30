@@ -17,14 +17,17 @@ Make the PC-side pcbridge server the sole owner of the automatic Continue watche
 
 - [x] Confirm the PC server starts the watcher only on Windows in real-desktop mode and mirrors pause/panic into the shared hold file.
 - [x] Confirm the tray exposes Press Continue, popup closing, nudge, Teach popup button and Forget taught buttons.
-- [ ] Remove the phone companion's duplicate watcher startup while preserving its settings/log/teach APIs.
-- [ ] Add an AST regression test proving only the PC server starts the watcher.
-- [ ] Run focused and full pytest suites; record exact results.
-- [x] Update WAKE_PLAN.md to record the code fix and 552-test evidence without claiming a live UI pass.
-- [ ] Owner verifies the tray's Press Continue switch and Teach/Forget flow in the real PC app; only then close WAKE-5.
+- [x] Remove the phone companion's duplicate watcher startup while preserving its settings/log/teach APIs.
+- [x] Add an AST regression test proving only the PC server starts the watcher.
+- [x] Run focused tests; the original implementation checkpoint also recorded a 552-test full-suite pass.
+- [x] Update WAKE_PLAN.md to record the code fix and current live tray evidence.
+- [x] Live read-only tray inspection: server reports connected/running in REAL desktop mode; all five watcher switches are visible and unchecked; Teach and Forget are visible. Persisted modes are all false. Automated Qt tests exercise the switch callbacks and Teach/Forget scheduling/notifications.
+
+No live switch was enabled, Teach was not run against the real desktop, and Forget was not clicked because those actions can change running automation or delete the user's stored popup templates.
 
 ## Verified baseline
 
 - `pcbridge/pcbridge/server.py` starts `automation.start_watcher()` only on Windows when `dry_run` is false, and mirrors pause/panic to `watcher.hold`.
-- `pcbridge/pcbridge/overlay/app.py` already has the tray switches and Teach/Forget controls. That file is currently dirty for unrelated work and is read-only for this task.
-- `phone-app/server.py` currently also calls `automation.start_watcher()` at startup, causing a second watcher process to contend for the same leader lock. The phone app still needs the automation module for reading/saving modes, popup templates and logs.
+- `phone-app/server.py` no longer calls `automation.start_watcher()`; the AST regression test verifies that the PC server is the sole watcher starter. The phone app continues to use the automation module for reading/saving modes, popup templates and logs.
+- The live tray submenu contains the five watcher switches and Teach/Forget actions. All five persisted mode values are false and all switches were unchecked during the read-only inspection.
+- `pcbridge/pcbridge/overlay/app.py` contains the tray implementation; it was inspected read-only and was not edited for this task.

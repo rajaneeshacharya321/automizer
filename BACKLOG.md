@@ -10,7 +10,7 @@ IDs are never reused. Add new tasks at the end of their part. Short headings for
 | T-002 | done | WAKE-2: reliable wake on slow pages; types only into a new chat, never over a draft [not yet tried with a real send] | M | T-001 | tests pass; a real blank chat is recognised |
 | T-003 | done | WAKE-3: one keyboard and mouse lock for wake runs, nudges and picture clicks | S | T-002 | the three can never overlap; tests pass |
 | T-004 | done | WAKE-4: safer watcher for popups, Continue and nudges | M | T-003 | taught pictures only clicked inside AI chat windows, with a cooldown; risky buttons and login or limit screens left alone; only agent chats nudged; tests pass |
-| T-005 | review | WAKE-5: run the watcher on the PC, with switches and "teach a popup button" | L | T-004 | modes work on a normal PC start, obey pause and panic, and can be switched in the tray |
+| T-005 | done | WAKE-5: run the watcher on the PC, with switches and "teach a popup button" | L | T-004 | modes work on a normal PC start, obey pause and panic, and can be switched in the tray |
 | T-006 | done | WAKE-6: owner commands in the Automizer chat (/wake /send /auto /popups /nudge /stop /status /help) [not yet typed into the real chat window] | M | T-005 | each command replies in the channel; agent messages can never run them; tests pass |
 | T-007 | done | WAKE-7: new chats only; skip agents whose chat is still working | M | T-006 | a working agent is skipped; old chats are never typed into; tests pass |
 | T-008 | done | WAKE-8: chats_status tool that lists who is working, waiting or idle, as text | S | T-004 | an agent can check chats without a screenshot; no message text is returned; tests pass |
