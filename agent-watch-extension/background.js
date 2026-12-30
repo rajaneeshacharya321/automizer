@@ -32,14 +32,21 @@ async function connect() {
 }
 
 const post = async report => {
+  // If not ready now, the ready handler will replay latest. Capture the socket so
+  // a reconnect during the identity lookup cannot race that replay and duplicate it.
+  const target = ws;
+  if (!ready || !target || target.readyState !== 1) return;
   const email = await profile;
-  if (ready && ws.readyState === 1) ws.send(JSON.stringify({ type: "report", ...report, email }));
+  if (ready && ws === target && target.readyState === 1)
+    target.send(JSON.stringify({ type: "report", ...report, email }));
 };
 
 const postRemoval = async tabId => {
+  const target = ws;
+  if (!ready || !target || target.readyState !== 1) return;
   const email = await profile;
-  if (ready && ws.readyState === 1) {
-    ws.send(JSON.stringify({ type: "remove", email, tab_id: tabId }));
+  if (ready && ws === target && target.readyState === 1) {
+    target.send(JSON.stringify({ type: "remove", email, tab_id: tabId }));
     removed.delete(tabId);
   }
 };

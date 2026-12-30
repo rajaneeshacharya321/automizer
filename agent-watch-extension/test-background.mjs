@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { setImmediate as yieldTurn } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
+import test from "node:test";
+
+const source = await readFile(new URL("./background.js", import.meta.url), "utf8");
+
+function eventHook() {
+  let listener;
+  return {
+    addListener(fn) { listener = fn; },
+    fire(...args) { return listener?.(...args); },
+  };
+}
+
+function makeHarness() {
+  const sockets = [];
+  const message = eventHook();
+  const removed = eventHook();
+  const alarm = eventHook();
+  const installed = eventHook();
+  const updatedTabs = [];
+
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      sockets.push(this);
+    }
+    send(value) { this.sent.push(value); }
+    open() {
+      this.readyState = 1;
+      this.onopen?.();
+    }
+    ready() {
+      this.onmessage?.({ data: JSON.stringify({ type: "ready" }) });
+    }
+    disconnect() {
+      this.readyState = 3;
+      this.onclose?.();
+    }
+  }
+
+  const chrome = {
+    identity: {
+      getProfileUserInfo: async () => ({ email: "same-profile@example.com" }),
+    },
+    runtime: {
+      onMessage: message,
+      onRemoved: undefined,
+      onInstalled: installed,
+      getURL: name => `chrome-extension://test/${name}`,
+      getManifest: () => ({
+        version: "0.3.14",
+        host_permissions: ["https://claude.ai/*", "https://chatgpt.com/*"],
+        content_scripts: [{ js: ["content.js"], world: "ISOLATED" }],
+      }),
+      reload() { throw new Error("unexpected extension reload"); },
+    },
+    tabs: {
+      onRemoved: removed,
+      update: async (id, options) => updatedTabs.push({ id, options }),
+      query: async () => [],
+    },
+    scripting: { executeScript: async () => {} },
+    alarms: { create() {}, onAlarm: alarm },
+  };
+
+  runInNewContext(source, {
+    chrome,
+    fetch: async () => ({ text: async () => "test-token 8767" }),
+    WebSocket: FakeWebSocket,
+    setInterval() {},
+    console: { warn() {} },
+    Number,
+    Map,
+    Set,
+    JSON,
+    Promise,
+  });
+
+  return { sockets, message, removed, alarm, updatedTabs };
+}
+
+async function waitFor(predicate) {
+  for (let i = 0; i < 30; i += 1) {
+    if (predicate()) return;
+    await yieldTurn();
+  }
+  assert.fail("timed out waiting for the stubbed extension event");
+}
+
+async function settle() {
+  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+}
+
+function sent(socket) {
+  return socket.sent.map(value => JSON.parse(value));
+}
+
+test("per-tab reports use trusted sender IDs, replay on reconnect, and retry exact removals", async () => {
+  const h = makeHarness();
+  await waitFor(() => h.sockets.length === 1);
+
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/one", state: "replying", tab_id: 999 } },
+    { tab: { id: 101 } },
+  );
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/two", state: "approval", tab_id: 999 } },
+    { tab: { id: 202 } },
+  );
+
+  const first = h.sockets[0];
+  first.open();
+  first.ready();
+  await settle();
+
+  const firstReports = sent(first).filter(item => item.type === "report");
+  assert.deepEqual(firstReports.map(item => item.tab_id).sort(), [101, 202]);
+  assert.deepEqual(firstReports.map(item => item.email), [
+    "same-profile@example.com",
+    "same-profile@example.com",
+  ]);
+  assert.equal(firstReports.some(item => item.tab_id === 999), false);
+  assert.deepEqual(
+    h.updatedTabs.map(item => item.id).sort(),
+    [101, 202],
+  );
+
+  // A new websocket receives both still-open tabs again.
+  first.disconnect();
+  h.alarm.fire({ name: "link" });
+  await waitFor(() => h.sockets.length === 2);
+  const second = h.sockets[1];
+  second.open();
+  second.ready();
+  await settle();
+
+  const replayed = sent(second).filter(item => item.type === "report");
+  assert.deepEqual(replayed.map(item => item.tab_id).sort(), [101, 202]);
+
+  // A live close is reported immediately and only for that tab.
+  h.removed.fire(101);
+  await settle();
+  assert.deepEqual(
+    sent(second).filter(item => item.type === "remove").map(item => item.tab_id),
+    [101],
+  );
+
+  // If another tab closes while disconnected, its tombstone is retried after ready.
+  second.disconnect();
+  h.removed.fire(202);
+  await waitFor(() => h.sockets.length === 3);
+  const third = h.sockets[2];
+  third.open();
+  third.ready();
+  await settle();
+
+  assert.deepEqual(
+    sent(third).filter(item => item.type === "remove").map(item => item.tab_id),
+    [202],
+  );
+  assert.equal(sent(third).some(item => item.type === "report" && item.tab_id === 101), false);
+  assert.equal(sent(third).some(item => item.type === "report" && item.tab_id === 202), false);
+});
