@@ -377,3 +377,18 @@ test("alarm retries the initial token fetch failure and replays a retained repor
   assert.equal(reports[0].tab_id, 707);
   assert.equal(reports[0].url, "https://chatgpt.com/c/fetch-retry");
 });
+
+test("websocket sends one hello with the token and manifest version only after open", async () => {
+  const h = makeHarness();
+  await waitFor(() => h.sockets.length === 1);
+
+  const socket = h.sockets[0];
+  assert.deepEqual(sent(socket), []);
+  socket.open();
+
+  assert.deepEqual(sent(socket), [{
+    type: "hello",
+    token: "test-token",
+    version: "0.3.14",
+  }]);
+});
