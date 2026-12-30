@@ -25,5 +25,5 @@ Work only in `phone-app/`. Do not restart PCBridge/ngrok, do not send to real ag
 - Added Settings address editor. It tests the new host with the existing pairing code before accepting it, saves the new certificate pin only on successful verification, and restores the previous host/pin on failure.
 - Paused periodic Settings and Shell refresh while the host/pin transaction runs, avoiding a concurrent refresh that could unpair or race the pin update.
 - Existing nudge, taught-button, autostart, unpair and updater controls are unchanged.
-- `build.ps1` passed offline after the change; signed release APK output is 1.4 MB. Final post-commit versionCode/signature verification remains to be repeated after the commit.
+- `build.ps1` passed offline after the change; final `build/automizer.apk` is 1,416,766 bytes, package `com.rajaneesh.automizer`, versionCode 132, minSdk 26 / targetSdk 36. `apksigner verify --verbose` confirms APK Signature Scheme v2 with one signer.
 - Existing settings and update controls still compile and remain present.
