@@ -14,8 +14,9 @@ function eventHook() {
   };
 }
 
-function makeHarness({ deferIdentity = false } = {}) {
+function makeHarness({ deferIdentity = false, failFirstFetch = false } = {}) {
   const sockets = [];
+  let fetchCalls = 0;
   let resolveIdentity;
   const identity = deferIdentity
     ? new Promise(resolve => { resolveIdentity = resolve; })
@@ -84,7 +85,11 @@ function makeHarness({ deferIdentity = false } = {}) {
 
   runInNewContext(source, {
     chrome,
-    fetch: async () => ({ text: async () => "test-token 8767" }),
+    fetch: async () => {
+      fetchCalls += 1;
+      if (failFirstFetch && fetchCalls === 1) throw new Error("simulated token fetch failure");
+      return { text: async () => "test-token 8767" };
+    },
     WebSocket: FakeWebSocket,
     setInterval() {},
     console: { warn() {} },
@@ -105,6 +110,7 @@ function makeHarness({ deferIdentity = false } = {}) {
     tabQueries,
     injectedScripts,
     resolveIdentity: () => resolveIdentity?.({ email: "same-profile@example.com" }),
+    fetchCalls: () => fetchCalls,
   };
 }
 
@@ -344,4 +350,30 @@ test("alarm reconnects a closed websocket and replays the latest report", async 
   const replayed = sent(second).filter(item => item.type === "report");
   assert.equal(replayed.length, 1);
   assert.equal(replayed[0].tab_id, 606);
+});
+
+test("alarm retries the initial token fetch failure and replays a retained report", async () => {
+  const h = makeHarness({ failFirstFetch: true });
+  h.message.fire(
+    { report: { url: "https://chatgpt.com/c/fetch-retry", state: "replying" } },
+    { tab: { id: 707 } },
+  );
+
+  await waitFor(() => h.fetchCalls() === 1);
+  await settle();
+  assert.equal(h.sockets.length, 0);
+
+  h.alarm.fire({ name: "link" });
+  await waitFor(() => h.sockets.length === 1);
+  assert.equal(h.fetchCalls(), 2);
+
+  const socket = h.sockets[0];
+  socket.open();
+  socket.ready();
+  await settle();
+
+  const reports = sent(socket).filter(item => item.type === "report");
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].tab_id, 707);
+  assert.equal(reports[0].url, "https://chatgpt.com/c/fetch-retry");
 });
