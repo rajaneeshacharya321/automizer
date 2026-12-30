@@ -26,7 +26,8 @@ def test_modes_are_off_by_default_and_checked(tmp_path, monkeypatch):
     assert not any(automation.load_modes()[k] for k in ("continue", "popups", "nudge"))
     saved = automation.save_modes({"continue": True, "nudge_minutes": 999, "popups": "yes", "unknown": 1})
     assert saved["continue"] is True and saved["popups"] is False and saved["nudge_minutes"] == 60
-    assert automation.load_modes() == saved
+    assert automation.save_modes({"nudge_max": 0})["nudge_max"] == 0  # unlimited response cycles
+    assert automation.load_modes()["nudge_max"] == 0
 
 
 def test_taught_picture_is_found_even_with_a_small_change():
@@ -226,15 +227,74 @@ def test_nothing_is_pressed_on_a_blocked_screen(monkeypatch):
 
 def test_only_chats_in_agent_profiles_are_nudged(monkeypatch):
     sent = []
-    monkeypatch.setattr(wake_all, "send_to", lambda hwnd, text: sent.append(hwnd) or "sent")
+    monkeypatch.setattr(wake_all, "send_to", lambda hwnd, text: sent.append(hwnd) or "started")
     monkeypatch.setattr(automation, "idle_seconds", lambda: 999)
     monkeypatch.setattr(automation, "note", lambda text: None)
     for hwnd, profile, why in ((1, "Rajaneesh (Work)", ""), (2, "Owner", ""), (3, "Work", "limit")):
         watcher = automation.Watcher(chrome=Buttons([], why=why, profile=profile), windows=lambda: [],
                                      bound=lambda: {"Work"})
-        watcher.busy_at[CHAT] = 0
+        watcher.busy_at[CHAT] = 0  # a response was observed earlier
         watcher.page(hwnd, "doc", CHAT, {**automation.DEFAULTS, "nudge": True})
     assert sent == [1]
+
+
+def test_idle_chat_is_not_nudged_until_a_response_is_observed(monkeypatch):
+    sent = []
+    monkeypatch.setattr(wake_all, "send_to", lambda hwnd, text: sent.append(hwnd) or "started")
+    monkeypatch.setattr(automation, "idle_seconds", lambda: 999)
+    monkeypatch.setattr(automation, "note", lambda text: None)
+    watcher = automation.Watcher(chrome=Buttons([], profile="Work"), windows=lambda: [], bound=lambda: {"Work"})
+    modes = {**automation.DEFAULTS, "nudge": True, "nudge_minutes": 1}
+    watcher.page(1, "doc", CHAT, modes)
+    assert sent == [] and CHAT not in watcher.busy_at
+
+
+def test_one_nudge_per_response_and_unlimited_sequential_responses(monkeypatch):
+    sent = []
+    now = [1000.0]
+    monkeypatch.setattr(automation.time, "time", lambda: now[0])
+    monkeypatch.setattr(wake_all, "send_to", lambda hwnd, text: sent.append((hwnd, text)) or "started")
+    monkeypatch.setattr(automation, "idle_seconds", lambda: 999)
+    monkeypatch.setattr(automation, "note", lambda text: None)
+    chrome = Buttons(["stop response"], profile="Work")
+    watcher = automation.Watcher(chrome=chrome, windows=lambda: [], bound=lambda: {"Work"})
+    modes = {**automation.DEFAULTS, "nudge": True, "nudge_minutes": 1, "nudge_max": 0,
+             "nudge_text": "Continue with the next task"}
+
+    watcher.page(1, "doc", CHAT, modes)           # response active
+    now[0] += 61
+    chrome.names = []
+    watcher.page(1, "doc", CHAT, modes)           # response finished -> one prompt
+    watcher.page(1, "doc", CHAT, modes)           # same quiet state -> no duplicate
+    now[0] += 3600
+    watcher.page(1, "doc", CHAT, modes)           # still no duplicate, even after an hour
+    assert sent == [(1, "Continue with the next task")]
+
+    chrome.names = ["stop response"]
+    watcher.page(1, "doc", CHAT, modes)           # next response observed
+    now[0] += 61
+    chrome.names = []
+    watcher.page(1, "doc", CHAT, modes)           # second response finished -> second prompt
+    assert sent == [(1, "Continue with the next task"), (1, "Continue with the next task")]
+
+
+def test_failed_send_can_retry_without_waiting_for_another_response(monkeypatch):
+    outcomes = iter(["no chat box found", "started"])
+    sent = []
+    now = [1000.0]
+    monkeypatch.setattr(automation.time, "time", lambda: now[0])
+    monkeypatch.setattr(wake_all, "send_to", lambda hwnd, text: (sent.append(hwnd), next(outcomes))[1])
+    monkeypatch.setattr(automation, "idle_seconds", lambda: 999)
+    monkeypatch.setattr(automation, "note", lambda text: None)
+    chrome = Buttons(["stop response"], profile="Work")
+    watcher = automation.Watcher(chrome=chrome, windows=lambda: [], bound=lambda: {"Work"})
+    modes = {**automation.DEFAULTS, "nudge": True, "nudge_minutes": 1}
+    watcher.page(1, "doc", CHAT, modes)
+    now[0] += 61
+    chrome.names = []
+    watcher.page(1, "doc", CHAT, modes)
+    watcher.page(1, "doc", CHAT, modes)
+    assert sent == [1, 1]
 
 
 def test_bound_profiles_come_from_the_agent_accounts(tmp_path, monkeypatch):

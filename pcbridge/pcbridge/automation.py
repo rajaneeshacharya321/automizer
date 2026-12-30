@@ -57,8 +57,8 @@ CONTROL_TYPE, ARIA_ROLE = 30003, 30101
 PICTURE_GAP, PICTURES_AN_HOUR = 60, 5          # how often one taught picture may be clicked in one window
 BANNER_TEXTS = 150                             # the last texts on a page: the message box and its banners
 
-DEFAULTS = {"continue": False, "popups": False, "nudge": False, "nudge_minutes": 3, "nudge_max": 3,
-            "nudge_text": "continue"}
+DEFAULTS = {"continue": False, "popups": False, "nudge": False, "nudge_minutes": 3, "nudge_max": 0,
+            "nudge_text": "continue"}  # zero means no lifetime cap; one nudge is still allowed per observed response
 DEFAULTS["resend"] = False         # v56 fallback, off: up to 3 more sends while the text is provably still in the box
 DEFAULTS["extra_enter"] = False    # v56 fallback, off: a third Enter when the text is still sitting in the box
 
@@ -88,7 +88,7 @@ def save_modes(changes: dict) -> dict:
     modes = load_modes()
     modes.update({k: v for k, v in changes.items() if k in DEFAULTS and type(v) is type(DEFAULTS[k])})
     modes["nudge_minutes"] = max(1, min(modes["nudge_minutes"], 60))
-    modes["nudge_max"] = max(1, min(modes["nudge_max"], 20))
+    modes["nudge_max"] = max(0, min(modes["nudge_max"], 20))
     modes["nudge_text"] = modes["nudge_text"].strip()[:500] or "continue"
     MODES_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = MODES_FILE.with_suffix(".tmp")
@@ -466,7 +466,7 @@ class Watcher:
         self.windows, self.chat_pages, self.bound = windows, chat_pages, bound
         self.presses: dict[int, list[float]] = {}
         self.busy_at: dict[str, float] = {}
-        self.nudged: dict[str, int] = {}
+        self.nudged: dict[str, int] = {}  # 1 means a nudge was sent for the latest observed response
         self.clicks: dict[tuple, list[float]] = {}
         self.told: set[tuple] = set()
 
@@ -531,11 +531,16 @@ class Watcher:
         now = time.time()
         if any(name.startswith("stop") for _, name, _ in buttons):       # "Stop response": still working
             self.busy_at[url] = now
+            self.nudged[url] = 0                  # a new response permits exactly one next-task prompt
             return
-        if now - self.busy_at.setdefault(url, now) < modes["nudge_minutes"] * 60:
+        if url not in self.busy_at:
+            return                                # never nudge a tab that was already quiet when we started
+        if self.nudged.get(url, 0):
+            return                                # wait for the next observed response; never nag every minute
+        if now - self.busy_at[url] < modes["nudge_minutes"] * 60:
             return
-        if self.nudged.get(url, 0) >= modes["nudge_max"] or idle_seconds() < 60:
-            return                                # enough tries, or the owner is at the PC
+        if (modes["nudge_max"] and self.nudged.get(url, 0) >= modes["nudge_max"]) or idle_seconds() < 60:
+            return                                # optional lifetime cap, or the owner is at the PC
         if any(enabled and SEND.match(name) for _, name, enabled in buttons):
             return                                # there is an unsent draft in the box
         if not self.agent_window(hwnd):
@@ -545,9 +550,9 @@ class Watcher:
             return
         from . import wake_all
         outcome = wake_all.send_to(hwnd, modes["nudge_text"])
-        self.busy_at[url] = now
-        self.nudged[url] = self.nudged.get(url, 0) + 1
-        note(f"a chat had stopped, sent '{modes['nudge_text'][:30]}': {outcome}")
+        if outcome == "started":
+            self.nudged[url] = 1
+        note(f"a chat response finished; continuation prompt {'sent' if outcome == 'started' else 'not sent'}: {outcome}")
 
     def pictures(self) -> None:
         """Click a taught button, only where it shows inside an AI chat window."""
