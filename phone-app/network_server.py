@@ -30,7 +30,7 @@ from storage_transfers import TransferError, TransferStore
 MAX_BODY = 6 * 1024 * 1024
 MAX_CLOCK_SKEW = 300
 # Only scopes backed by working endpoints are grantable in this release.
-ALLOWED_CAPABILITIES = frozenset({"storage.read", "storage.sync"})
+ALLOWED_CAPABILITIES = frozenset({"storage.read", "storage.sync", "device.bridge.status"})
 
 
 class NetworkError(ValueError):
@@ -211,6 +211,11 @@ class NetworkStore:
                     "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='storage.scan'",
                     (controller_id, device_id),
                 )
+            if "device.bridge.status" in capabilities:
+                self.db.execute(
+                    "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='device.bridge.status'",
+                    (controller_id, device_id),
+                )
             self.db.commit()
         return {"controller_id": controller_id, "device_id": device_id,
                 "revoked_capabilities": sorted(set(capabilities))}
@@ -327,13 +332,15 @@ class NetworkStore:
             if (job["volume_id"] != args["volume_id"] or job["path"] != args["path"]
                     or job["size"] != args["size"] or job["chunk_size"] != args["chunk_size"]):
                 raise NetworkError("Transfer command does not match its server-issued job.")
+        elif action == "device.bridge.status" and not args:
+            required = "device.bridge.status"
         else:
             raise NetworkError("Unsupported Node command or arguments.")
         if not self.has_grant(controller_id, device_id, required):
             raise NetworkError(f"This controller lacks the {required} grant.", 403)
         command_id = uuid.uuid4().hex
         now = _now()
-        expires_at = now + 900
+        expires_at = now + (120 if action == "device.bridge.status" else 900)
         if action == "storage.transfer.prepare":
             expires_at = self.transfers.status(controller_id, device_id, args["job_id"])["expires_at"]
         with self.lock:
@@ -344,6 +351,26 @@ class NetworkStore:
             )
             self.db.commit()
         return {"command_id": command_id, "status": "pending", "expires_at": expires_at}
+
+    def controller_command_status(self, controller_id: str, device_id: str, command_id: str) -> dict:
+        if not self.has_grant(controller_id, device_id, "device.bridge.status"):
+            raise NetworkError("Controller lacks the device.bridge.status grant for this Node.", 403)
+        with self.lock:
+            row = self.db.execute(
+                """SELECT command_id,action,status,result_json,created_at,expires_at
+                   FROM commands WHERE command_id=? AND controller_id=? AND device_id=?""",
+                (command_id, controller_id, device_id),
+            ).fetchone()
+        if not row or row["action"] != "device.bridge.status":
+            raise NetworkError("Bridge status request was not found.", 404)
+        status = row["status"]
+        if status != "completed" and row["expires_at"] <= _now():
+            status = "expired"
+        return {
+            "command_id": row["command_id"], "action": row["action"],
+            "status": status, "result": json.loads(row["result_json"]),
+            "created_at": row["created_at"], "expires_at": row["expires_at"],
+        }
 
     def create_transfer(self, controller_id: str, device_id: str,
                         volume_id: str, relative_path: str) -> dict:
@@ -508,10 +535,14 @@ class NetworkApplication:
                 if len(parts) >= 5:
                     device_id = parts[4]
                     self.store.device(device_id)
+                    if method == "GET" and len(parts) == 8 and parts[5] == "commands" and parts[7] == "status":
+                        return 200, self.store.controller_command_status(principal_id, device_id, parts[6])
                     if method == "POST" and len(parts) == 6 and parts[5] == "commands":
-                        if not self.store.has_grant(principal_id, device_id, "storage.sync"):
-                            raise NetworkError("Controller lacks the storage.sync grant for this Node.", 403)
-                        return 202, self.store.enqueue_command(principal_id, device_id, data.get("action"), data.get("args", {}))
+                        action = data.get("action")
+                        required = "device.bridge.status" if action == "device.bridge.status" else "storage.sync"
+                        if not self.store.has_grant(principal_id, device_id, required):
+                            raise NetworkError(f"Controller lacks the {required} grant for this Node.", 403)
+                        return 202, self.store.enqueue_command(principal_id, device_id, action, data.get("args", {}))
                     if method == "GET" and len(parts) == 6 and parts[5] == "storage":
                         if not self.store.has_grant(principal_id, device_id, "storage.read"):
                             raise NetworkError("Controller lacks the storage.read grant for this Node.", 403)

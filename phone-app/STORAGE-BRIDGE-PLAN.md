@@ -2,9 +2,9 @@
 
 Status: architecture, local persistence/policy layer, standalone Android Node package,
 authenticated Node metadata transport, read-only resumable Node-to-Controller file export,
-and optional local Shizuku readiness/setup are present. The Controller desktop/mobile UIs
-are not yet integrated with the new Network Server. Remote typed ADB command routing, two-way
-sync and remote device-control routes are not enabled yet.
+optional local Shizuku readiness/setup, and server-routed typed Shizuku status reporting are
+present. The Controller desktop/mobile UIs are not yet integrated with the new Network Server.
+Remote Shizuku shell/device commands, two-way sync and remote device-control routes are not enabled.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -427,5 +427,15 @@ until implemented and tested.
 - Pure readiness policy tests cover setup required, unsupported, temporary unavailability,
   permission denial, ready state and reboot transition. Node unit tests, signed Node release
   build and Controller release build pass. No live Shizuku pairing/service test was run.
-- This does not yet expose any remote ADB/typed device command route. The Network Server
-  continues to accept only the implemented storage capabilities.
+- Added a server-routed typed device.bridge.status command and separate per-Controller
+  device.bridge.status grant. The Controller CLI queues the exact empty-argument operation,
+  polls its owner-bound result and reports readiness plus UID. Commands expire after two
+  minutes, are delivered only over the Node's authenticated HMAC session, and are removed
+  when that Controller's status grant is revoked.
+- The Node independently checks its live Shizuku binder and permission when handling the
+  request. The response contains a readiness enum and UID 0/2000 where available. No shell
+  command string, arbitrary argument, remote reboot, unlock or screen action is accepted.
+- Server tests cover missing grant, malformed arguments, command delivery/result, ownership,
+  expiry and revocation; CLI tests cover typed request and result polling. Full Python suite
+  passes. Android Node and Controller release builds pass. No live phone/server request was
+  performed. The normal Controller UI remains unintegrated.

@@ -12,11 +12,12 @@ for each Node.
 - HMAC-authenticated Node and Controller requests, five-minute timestamp window,
   nonce replay rejection, and TLS requirement for non-localhost binds.
 - Server-issued immutable Node tier (0). Controllers have tier 100.
-- Explicit per-controller/per-node grants. Only storage.read and storage.sync
-  are currently grantable because these are the only operational capabilities
-  implemented by this service.
-- Node heartbeats, online/offline presence, typed storage.scan command queue,
-  command result acknowledgements, and retry of unacknowledged delivered commands.
+- Explicit per-controller/per-node grants for storage.read, storage.sync and
+  device.bridge.status. The latter authorizes only a fixed, read-only Shizuku
+  readiness/UID query; it does not authorize arbitrary shell execution.
+- Node heartbeats, online/offline presence, typed storage.scan, storage.transfer.prepare
+  and device.bridge.status command queue, result acknowledgements and retry of
+  unacknowledged delivered commands.
 - Metadata-only storage snapshots and paged folder listing. Incomplete scans do
   not delete old index rows; explicitly inaccessible subtrees are preserved.
 - Android Node schedules a network-constrained check-in at Android's 15-minute
@@ -102,6 +103,20 @@ storage scan, remove an individual grant, or revoke a Node/Controller identity:
 
     ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com scan --controller-file <controller-file> --node-id <node-id>
 
+Grant the narrowly scoped bridge-status capability (separate from storage permissions):
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com grant --controller-file <controller-file> --node-id <node-id> --capabilities device.bridge.status
+
+Request the Node's current Shizuku state and actual privilege UID:
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com bridge-status --controller-file <controller-file> --node-id <node-id>
+
+The request is HMAC-authenticated, bound to the requesting Controller and Node,
+expires after two minutes, and returns one of the Node's readiness states plus UID 2000
+(ADB shell) or UID 0 (root) when available. The Node re-checks its local Shizuku binder
+and permission at execution time. Revoking device.bridge.status removes its queued requests
+and blocks status polling. This grant does not authorize a shell command.
+
 Download a file from an indexed Node path to a destination beneath an explicit local root:
 
     ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com download --controller-file <controller-file> --node-id <node-id> --volume selected-folder --path Download/report.pdf --destination-root "$env:USERPROFILE\Downloads\Automizer-Node" --destination report.pdf
@@ -132,13 +147,13 @@ The Network Server now supports read-only Node-to-Controller file export with
 256 KiB chunks, sequential resume after an interrupted Node upload, per-chunk
 and whole-file SHA-256 verification, 120 chunk requests/minute per identity,
 bounded file/concurrency/spool quotas, job expiry, cancellation, and server-side
-staging cleanup. The typed Node
-commands are storage.scan and storage.transfer.prepare; both are scoped to
-the Controller's individual grant for that Node.
+staging cleanup. The typed Node commands are storage.scan, storage.transfer.prepare and
+device.bridge.status; each is scoped to the Controller's individual grant for that Node.
+The bridge status operation is informational only and does not execute ADB shell commands.
 
 Still not implemented: two-way sync or remote writes/deletes, Controller
-desktop/mobile UI integration, remote screen/accessibility control, ADB/Shizuku
-command execution, controller-to-controller mutual links, ownership/account
-federation, and a server management dashboard. The CLI is the current minimal
+desktop/mobile UI integration, remote screen/accessibility control, allowlisted
+Shizuku command execution beyond the status query, controller-to-controller mutual links,
+ownership/account federation, and a server management dashboard. The CLI is the current minimal
 Controller transfer client. A Node cannot browse, control, or send commands to
 another Node; only the server routes a Controller's separately authorized requests.

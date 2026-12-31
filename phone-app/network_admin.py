@@ -6,6 +6,7 @@ Examples:
   python network_admin.py --server https://network.example nodes --controller-file <file>
   python network_admin.py --server https://network.example storage --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example scan --controller-file <file> --node-id <id>
+  python network_admin.py --server https://network.example bridge-status --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example remove-grant --controller-file <file> --node-id <id> --capabilities storage.read
   python network_admin.py --server https://network.example revoke-node --node-id <id>
   python network_admin.py --server https://network.example revoke-controller --controller-id <id>
@@ -100,6 +101,25 @@ def save_controller(data: dict) -> Path:
         pass
     temp.replace(path)
     return path
+
+
+def request_bridge_status(server: str, credentials: dict, node_id: str,
+                          timeout: int = 90, poll_interval: float = 1.5) -> dict:
+    node = urllib.parse.quote(node_id, safe="")
+    command_path = f"/api/controller/nodes/{node}/commands"
+    queued = request(server, "POST", command_path,
+                     {"action": "device.bridge.status", "args": {}}, controller=credentials)
+    command_id = queued["command_id"]
+    status_path = f"/api/controller/nodes/{node}/commands/{command_id}/status"
+    deadline = time.monotonic() + max(1, min(timeout, 110))
+    while True:
+        result = request(server, "GET", status_path, controller=credentials)
+        if result.get("status") in {"completed", "expired"}:
+            return result
+        if time.monotonic() >= deadline:
+            return {**result, "status": "pending",
+                    "message": f"Node has not replied yet; command {command_id} expires shortly."}
+        time.sleep(poll_interval)
 
 
 def download_node_file(server: str, credentials: dict, node_id: str, volume_id: str,
@@ -215,6 +235,11 @@ def main() -> int:
     scan.add_argument("--controller-file", type=Path, required=True)
     scan.add_argument("--node-id", required=True)
 
+    bridge = sub.add_parser("bridge-status")
+    bridge.add_argument("--controller-file", type=Path, required=True)
+    bridge.add_argument("--node-id", required=True)
+    bridge.add_argument("--timeout", type=int, default=90)
+
     download = sub.add_parser("download")
     download.add_argument("--controller-file", type=Path, required=True)
     download.add_argument("--node-id", required=True)
@@ -283,6 +308,8 @@ def main() -> int:
                 args.server, credentials, args.node_id, args.volume, args.path,
                 args.destination_root, args.destination, args.timeout, args.overwrite, args.job_id,
             )
+        elif args.action == "bridge-status":
+            result = request_bridge_status(args.server, credentials, args.node_id, args.timeout)
         else:
             target = f"/api/controller/nodes/{urllib.parse.quote(args.node_id, safe='')}/commands"
             result = request(args.server, "POST", target,

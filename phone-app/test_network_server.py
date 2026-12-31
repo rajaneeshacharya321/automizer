@@ -139,6 +139,83 @@ class NetworkServerTests(unittest.TestCase):
         with self.assertRaises(NetworkError):
             self.store.grant(controller["controller_id"], node["device_id"], ["adb.shell"])
 
+    def test_bridge_status_is_typed_granted_expiring_and_controller_scoped(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "Bridge PC"},
+                                  {"authorization": "Bearer admin-secret"})
+        _, other = self.call("POST", "/api/admin/controllers", {"display_name": "Other PC"},
+                             {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        node_id = node["device_id"]
+        command_path = f"/api/controller/nodes/{node_id}/commands"
+
+        body, headers = self.sign(controller_id, controller["controller_secret"], "POST",
+                                  command_path, {"action": "device.bridge.status", "args": {}})
+        status, _ = self.app.handle("POST", command_path, {}, headers, body)
+        self.assertEqual(status, 403)
+
+        self.store.grant(controller_id, node_id, ["device.bridge.status"])
+        body, headers = self.sign(controller_id, controller["controller_secret"], "POST",
+                                  command_path, {"action": "device.bridge.status", "args": {"shell": "id"}},
+                                  nonce="a111111111111111")
+        status, _ = self.app.handle("POST", command_path, {}, headers, body)
+        self.assertEqual(status, 400)
+
+        body, headers = self.sign(controller_id, controller["controller_secret"], "POST",
+                                  command_path, {"action": "device.bridge.status", "args": {}},
+                                  nonce="a222222222222222")
+        status, queued = self.app.handle("POST", command_path, {}, headers, body)
+        self.assertEqual(status, 202)
+        self.assertEqual(queued["status"], "pending")
+
+        node_commands_path = "/api/node/commands"
+        body, headers = self.sign(node_id, node["device_secret"], "GET", node_commands_path,
+                                  nonce="a333333333333333")
+        status, commands = self.app.handle("GET", node_commands_path, {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(commands["commands"][0]["action"], "device.bridge.status")
+        self.assertEqual(commands["commands"][0]["args"], {})
+
+        result_path = f"/api/node/commands/{queued['command_id']}/result"
+        payload = {"ok": True, "readiness": "shizuku_not_authorized", "uid": None}
+        body, headers = self.sign(node_id, node["device_secret"], "POST", result_path, payload,
+                                  nonce="a444444444444444")
+        status, _ = self.app.handle("POST", result_path, {}, headers, body)
+        self.assertEqual(status, 200)
+
+        status_path = f"/api/controller/nodes/{node_id}/commands/{queued['command_id']}/status"
+        body, headers = self.sign(controller_id, controller["controller_secret"], "GET", status_path,
+                                  nonce="a555555555555555")
+        status, result = self.app.handle("GET", status_path, {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["result"]["readiness"], "shizuku_not_authorized")
+
+        body, headers = self.sign(other["controller_id"], other["controller_secret"], "GET", status_path,
+                                  nonce="a666666666666666")
+        status, _ = self.app.handle("GET", status_path, {}, headers, body)
+        self.assertEqual(status, 403)
+
+        self.store.revoke_grants(controller_id, node_id, ["device.bridge.status"])
+        body, headers = self.sign(controller_id, controller["controller_secret"], "GET", status_path,
+                                  nonce="a777777777777777")
+        status, _ = self.app.handle("GET", status_path, {}, headers, body)
+        self.assertEqual(status, 403)
+
+    def test_bridge_status_command_expires_quickly(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "Bridge PC"},
+                                  {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        self.store.grant(controller_id, node["device_id"], ["device.bridge.status"])
+        queued = self.store.enqueue_command(controller_id, node["device_id"], "device.bridge.status", {})
+        with self.store.lock:
+            self.store.db.execute("UPDATE commands SET expires_at=? WHERE command_id=?",
+                                  (time.time() - 1, queued["command_id"]))
+            self.store.db.commit()
+        status = self.store.controller_command_status(controller_id, node["device_id"], queued["command_id"])
+        self.assertEqual(status["status"], "expired")
+
     def test_capability_revocation_takes_effect_immediately(self):
         node = self.enroll()
         _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},

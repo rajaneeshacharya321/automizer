@@ -5,10 +5,27 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from network_admin import download_node_file
+from network_admin import download_node_file, request_bridge_status
 
 
 class ControllerDownloadTests(unittest.TestCase):
+    def test_bridge_status_cli_uses_typed_command_and_polls_result(self):
+        responses = [
+            {"command_id": "c" * 32, "status": "pending"},
+            {"command_id": "c" * 32, "status": "completed",
+             "result": {"ok": True, "readiness": "ready", "uid": 2000}},
+        ]
+        with patch("network_admin.request", side_effect=responses) as request:
+            result = request_bridge_status(
+                "https://network.example", {"controller_id": "controller-x"},
+                "node-x", timeout=5, poll_interval=0,
+            )
+        self.assertEqual(result["result"]["readiness"], "ready")
+        self.assertEqual(request.call_args_list[0].args[1], "POST")
+        self.assertEqual(request.call_args_list[0].args[3],
+                         {"action": "device.bridge.status", "args": {}})
+        self.assertEqual(request.call_args_list[1].args[1], "GET")
+
     def test_download_writes_only_after_hash_verification(self):
         payload = b"exported phone bytes"
         digest = hashlib.sha256(payload).hexdigest()

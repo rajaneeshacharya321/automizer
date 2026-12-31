@@ -170,6 +170,19 @@ object NodeNetwork {
                         uploadTransfer(context, command.optJSONObject("args") ?: JSONObject())
                         JSONObject().put("ok", true).put("message", "File transfer completed.")
                     }
+                    "device.bridge.status" -> {
+                        require((command.optJSONObject("args") ?: JSONObject()).length() == 0) {
+                            "Bridge status accepts no arguments."
+                        }
+                        val bridge = NodeShizuku.inspect(context)
+                        JSONObject()
+                            .put("ok", true)
+                            .put("readiness", bridge.readiness.name.lowercase())
+                            .put("uid", bridge.uid ?: JSONObject.NULL)
+                            .put("label", bridge.label)
+                            .put("detail", bridge.detail)
+                            .put("checked_at", System.currentTimeMillis())
+                    }
                     else -> JSONObject().put("ok", false).put("error", "Unsupported command.")
                 }
                 if (id.isNotBlank()) commandResults.add(id to result)
