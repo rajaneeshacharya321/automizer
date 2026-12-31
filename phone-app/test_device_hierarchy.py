@@ -6,12 +6,14 @@ from device_hierarchy import (
     DEVICE_CONTROL,
     STORAGE_READ,
     STORAGE_WRITE,
+    ADB_SHELL,
     DeviceIdentity,
     HierarchyError,
     authorize,
     may_control,
     may_read_storage,
     may_write_storage,
+    may_run_adb_shell,
 )
 
 
@@ -27,6 +29,24 @@ class DeviceHierarchyTests(unittest.TestCase):
         self.assertTrue(may_control(self.pc_controller, self.phone_node, target_grants=grants))
         self.assertTrue(may_read_storage(self.pc_controller, self.phone_node, target_grants=grants))
         self.assertFalse(may_write_storage(self.pc_controller, self.phone_node, target_grants=grants))
+
+    def test_adb_shell_is_a_separate_controller_to_node_grant(self):
+        grants = frozenset({DEVICE_CONTROL, STORAGE_READ})
+        self.assertFalse(may_run_adb_shell(self.pc_controller, self.phone_node,
+                                           target_grants=grants))
+        adb_grants = grants | {ADB_SHELL}
+        self.assertTrue(may_run_adb_shell(self.pc_controller, self.phone_node,
+                                          target_grants=adb_grants))
+        self.assertFalse(may_run_adb_shell(self.phone_node, self.pc_controller,
+                                           target_grants=frozenset({ADB_SHELL})))
+
+    def test_controller_peer_adb_shell_requires_mutual_link_and_scope(self):
+        self.assertFalse(may_run_adb_shell(self.pc_controller, self.phone_controller,
+                                           mutual_controller_link=False,
+                                           peer_grants=frozenset({ADB_SHELL})))
+        self.assertTrue(may_run_adb_shell(self.pc_controller, self.phone_controller,
+                                          mutual_controller_link=True,
+                                          peer_grants=frozenset({ADB_SHELL})))
 
     def test_node_cannot_control_or_read_another_node(self):
         self.assertFalse(may_control(self.pc_node, self.phone_node, target_grants=frozenset({DEVICE_CONTROL})))

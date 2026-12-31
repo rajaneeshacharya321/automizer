@@ -1,7 +1,9 @@
 # Automizer Storage Bridge and device hierarchy
 
-Status: architecture and first persistence/policy layer. No phone scanner, network routes,
-transfer engine or management UI is enabled yet.
+Status: architecture and first local persistence/policy layer only. The hierarchy policy and
+`adb.shell` grant are not wired into a Network Server yet. No server registry/transport,
+Shizuku client, phone scanner, remote ADB command route, transfer engine or device-management
+UI is enabled yet.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -13,8 +15,9 @@ controller dashboards or commands to other nodes.
 
 1. **Setup / enrollment:** a guided, one-time wizard identifies the device, explains the
    capabilities the owner selected for it, requests each required Android/Windows permission
-   through the official OS flow, pairs it with a controller, records the granted scopes, and
-   verifies the resulting capability state. The wizard distinguishes required, optional,
+   through the official OS flow, enrolls it with the Automizer Network Server, records the
+   server-issued identity and approved scopes, and verifies the resulting capability state.
+   The wizard distinguishes required, optional,
    denied, unavailable and later-revoked capabilities. It must never claim that a permission
    was granted merely because its settings page was opened.
 2. **Headless node:** after enrollment, the launcher Activity becomes a quiet, branded static
@@ -26,7 +29,8 @@ controller dashboards or commands to other nodes.
 
 The launcher may use a distinctive abstract image or Automizer Node artwork, but must not
 impersonate an unrelated game or app. The user should always be able to identify which
-software is installed and which controller it is paired with during enrollment.
+software is installed, which Automizer Network Server it is enrolled with, and which account
+owns the enrollment.
 
 ### Permission and capability onboarding
 
@@ -64,9 +68,10 @@ software is installed and which controller it is paired with during enrollment.
 
 The node package has no device picker for managing peers, no outbound command composer,
 no node-to-node discovery/control feature and no role switch. Its outbound network client
-may only check in, send the data the owner granted, receive authenticated instructions from
-its enrolled controller, and report execution/results. Tier is bound to its server-side
-enrollment record; a client cannot self-promote.
+may only check in with its configured Automizer Network Server, send the data the owner
+granted, receive authenticated instructions routed by that server from an eligible controller,
+and report execution/results. It has no direct controller or peer authority. Tier is bound to
+its server-side enrollment record; a client cannot self-promote.
 
 For Android, use a distinct Node application ID/build flavor from the full Controller app so
 the two can coexist and update independently. Do not convert an installed Controller into a
@@ -75,9 +80,42 @@ and PC Node installation/service packages.
 
 ## Product model
 
-Automizer is a multi-device ecosystem. Devices have stable IDs, platform, trust tier,
-display name, presence/last-seen state, and explicit relationship grants. The network
-connection is authenticated per device; the HTTP caller's declared tier is never trusted.
+Automizer is a server-centred, multi-controller and multi-node ecosystem. The Automizer
+Network Server is the shared authority for account membership, device identity, tier, grants,
+presence, command routing, transfer jobs, concurrency arbitration and audit history. The
+server is not one of the controllers and is not permanently owned by a particular PC or phone.
+It may be hosted or self-hosted; clients use an explicitly configured server URL and trust
+identity.
+
+The existing full PC app and full phone app remain top-tier Controllers. Additional PC and
+phone Controller variants may join the same server. Separate PC Node and Phone Node variants
+enroll with that server as bottom-tier clients. A controller is never the server merely because
+it initiated enrollment. Every device has a stable server-issued ID, platform, trust tier,
+display name, presence/last-seen state and explicit per-controller grants. The network
+connection is authenticated per device; a caller-declared tier is never trusted.
+
+### Server and controller model
+
+- Controllers and nodes independently authenticate to the same configured Network Server.
+  Nodes are enrolled to the owner's server/account, not paired permanently to one controller.
+- The server stores the authoritative device registry, owner/account membership, controller
+  peer approvals, per-controller-to-node scopes, revocations, presence, audit events, pending
+  commands and transfer/schedule state. A client-side cache is not authoritative.
+- Any eligible Controller may manage an enrolled Node only within that Controller's own
+  approved scopes. Two controllers can operate on the same node without granting either
+  controller the other's private permissions or session keys.
+- Simultaneous requests are arbitrated by the server. Read-only operations may coexist;
+  conflicting writes, deletes, settings changes and exclusive remote-control sessions use
+  leases/serialization and report which controller currently owns the operation.
+- Controller-to-controller access is server-mediated and requires both controllers to approve
+  the peer link and the exact scopes. Neither approval implies node access beyond that
+  controller's separately granted node scopes.
+- If a controller disconnects, other eligible controllers continue to work. If the server is
+  unreachable, clients keep only bounded, signed/queued work that is safe to defer; no device
+  elects itself server or silently widens authority. Revocations and destructive actions must
+  fail closed until server authorization can be checked.
+- Server URL changes, account recovery, certificate/key rotation and server migration are
+  explicit owner-controlled flows. Never silently enroll a device with a different server.
 
 ### Current tiers
 
@@ -90,19 +128,88 @@ Tier 50 is reserved for a future middle tier but is not accepted by the current 
 
 ### Relationship rules
 
-- Controller -> node: one-way control and data access, limited to scopes approved by the
-  node's owner. The node may make authenticated outbound check-ins and return requested
-  data; this transport direction does not grant the node authority over the controller.
-- Controller <-> controller: mutual relationship. Neither side can inspect or control the
-  other until both have approved the connection and the relevant scopes.
-- Node <-> node: denied, even when both are the same platform or owner account.
+- Controller -> node: server-routed, one-way control and data access, limited to scopes
+  approved for that specific controller/node pair by the owner. Nodes check in with the server
+  and execute only authenticated, authorized typed requests routed by it.
+- Controller <-> controller: mutual, server-mediated relationship. Neither side can inspect
+  or control the other until both have approved the peer link and relevant scopes.
+- Node <-> node: denied, even when both are the same platform or owner account. Nodes have no
+  peer discovery, peer command or peer data-read authority.
 - Node -> controller: no control, browsing, or data-read authority.
-- Tier and permissions are stored server-side at enrollment/approval. A client cannot
-  promote itself or widen its own grants. Revocation removes the relationship and pending
-  commands/jobs.
-- Storage access, device control, storage write and background sync are separate grants.
-  Read-only storage access is the initial default; destructive operations require an
-  additional grant and explicit confirmation at the controller.
+- Tier and permissions are stored server-side at enrollment/approval. A client cannot promote
+  itself or widen its own grants. Revocation stops future command delivery and cancels pending
+  jobs for the revoked scope.
+- Storage read, storage write/delete, device control, ADB bridge, remote UI/accessibility,
+  background sync and file transfer are separate grants. Read-only storage access is the
+  initial default; destructive operations require an additional grant and explicit confirmation.
+
+## Remote ADB Bridge
+
+### Preferred design: on-device Shizuku bridge through the Network Server
+
+The default remote-command path should not expose Android's ADB TCP port to the internet.
+Instead, initialize an on-device privilege bridge during Phone Node enrollment:
+
+1. On Android 11+, guide the owner through Developer Options -> Wireless debugging and
+   Shizuku's pairing-code flow on the same phone. Shizuku's documented flow pairs its local
+   service with the phone's own Wireless Debugging pairing service; no PC needs to be beside
+   the phone for this local bootstrap.
+2. The owner explicitly starts Shizuku and authorizes the Automizer Node package in Shizuku.
+   The node checks the actual Shizuku binder/service state and records whether it is connected,
+   stopped, unsupported or revoked. Opening the Settings screen is not proof of readiness.
+3. While available, the node executes approved shell-level operations locally through the
+   Shizuku API. The PC/phone Controller sends a typed request to the Automizer Network Server;
+   the server verifies that Controller's individual `adb.shell` grant for this Node, then
+   routes the request over the Node's authenticated outbound server session. The node validates
+   it again locally, executes it and returns bounded output/status.
+4. This is a remote ADB-powered command bridge, not a remote USB connection and not a claim
+   that the PC has a raw ADB transport to the phone. Host-side ADB features such as
+   `adb install`, `adb pull` and `adb push` must use dedicated, separately implemented
+   transfer/install workflows; they must not be falsely represented as shell commands.
+5. The bridge works across networks because the Node initiates its encrypted connection to
+   the configured server. A private mesh VPN (for example, a Tailscale/WireGuard-style network)
+   may additionally be offered for diagnostics or a future direct ADB transport, but it is
+   not required for the server-routed command path.
+
+### Wireless debugging persistence and honest availability
+
+- The owner may leave Android Wireless debugging enabled. The setup guide should show the
+  exact Developer Options path, the per-device "Disable adb authorization timeout" option
+  where available, and the vendor-specific background/battery settings that may be needed.
+- Do not silently toggle Developer Options, USB debugging or Wireless debugging. A normal
+  third-party app cannot promise it can re-enable these protected settings after Android or
+  an OEM disables them.
+- Important limitation: Shizuku documents that its wireless-debugging startup steps must be
+  repeated after every reboot. Leaving the Wireless debugging toggle on does not by itself
+  prove that the Shizuku service is running. On an unrooted stock device, the node must report
+  `shizuku_stopped_after_reboot` and guide the owner back through Shizuku's on-device
+  wireless-debugging startup flow; never claim unattended shell access until the service is
+  verified running.
+- Rooted/system-managed devices may offer a separate startup integration, but that is an
+  optional device-specific path and must never be assumed or silently enabled. Device Admin
+  alone is not equivalent to root and must not be advertised as an ADB persistence solution.
+- Display precise readiness states: `unsupported`, `setup_required`,
+  `wireless_debugging_off`, `pairing_required`, `shizuku_not_authorized`,
+  `shizuku_stopped_after_reboot`, `ready`, `temporarily_unavailable` and `revoked`.
+
+### References
+
+- Shizuku setup and reboot behaviour: https://shizuku.rikka.app/guide/setup/
+- Shizuku API and shell-identity integration: https://github.com/RikkaApps/Shizuku-API
+- Android ADB pairing and Wireless debugging requirements: https://developer.android.com/tools/adb
+
+### Command safety
+
+- The normal API accepts command IDs and typed arguments, not arbitrary shell strings.
+  Maintain a server-side allowlist of supported operations and validate arguments, target,
+  timeout, output size and required capability on both server and node.
+- A separately named unrestricted shell grant may be added only as an advanced owner-enabled
+  scope with a clear warning, per-controller authorization, visible audit trail, short-lived
+  session token and immediate revocation. It is off by default.
+- Never accept a command from one Node and execute it on another Node. The node only executes
+  requests authenticated and routed by the Network Server.
+- Do not queue interactive or destructive shell requests while the node is offline. Expire
+  stale commands; require a fresh server authorization when the node reconnects.
 
 ## Storage Bridge
 
@@ -128,7 +235,7 @@ Tier 50 is reserved for a future middle tier but is not accepted by the current 
   user's Automizer data directory, outside the repository.
 - The index is metadata-only. File bytes are copied only by explicit transfer jobs or
   selected recurring backup rules.
-- A browser shows every paired device, its tier and online/last-seen status, volumes,
+- A browser shows every enrolled device, its tier and online/last-seen status, volumes,
   folder tree, metadata, scan completeness and last successful scan.
 - Queue entries identify source device/volume/path, PC destination, schedule, filtering,
   retention and conflict policy. Offline devices leave jobs pending; reconnecting resumes
@@ -140,25 +247,45 @@ Tier 50 is reserved for a future middle tier but is not accepted by the current 
 ## Delivery sequence
 
 1. **Foundation (current):** hierarchy policy module/tests and SQLite metadata index/tests.
-2. **Pairing/registry:** stable device identity, labels, platform, immutable initial tier,
-   controller-approved grants, online heartbeats, mutual controller invitations and revoke.
-3. **Phone indexing:** permission onboarding, volume discovery, scanner, incremental scan,
+2. **Network Server and registry:** server identity/configuration, account membership, stable
+   device enrollment, immutable initial tier, per-controller grants, heartbeats/presence,
+   revocation, audit and controller peer invitations/approval. Build the server before
+   treating any client as an authority.
+3. **Authenticated client transport:** outbound node/controller sessions, reconnect/backoff,
+   message expiry, key rotation, server routing and concurrency leases. No inbound public ADB
+   port is required for routine remote commands.
+4. **ADB privilege bridge:** guided Shizuku setup, capability verification, readiness state,
+   typed command protocol and audited execution through each node's authenticated server
+   session. Add optional private-VPN direct ADB diagnostics only after testing actual Android
+   interface binding, port discovery, host-key pairing and OEM behaviour.
+5. **Phone indexing:** permission onboarding, volume discovery, scanner, incremental scan,
    authenticated index upload and scan completeness reporting.
-4. **PC browser:** device list, online status, volumes, expandable tree, search, preview and
-   selection. Keep it separate from the current phone remote-control session UI.
-5. **Transfer engine:** authenticated manifest/chunk protocol, resumable transfers, queue,
+6. **PC browser:** show all enrolled devices, online/last-seen status, volumes, expandable
+   storage tree, search, preview and selection. Keep it separate from the current phone
+   remote-control session UI.
+7. **Transfer engine:** authenticated manifest/chunk protocol, resumable transfers, queue,
    per-device quotas, integrity verification, safe destination containment and atomic writes.
-6. **Scheduler:** reconnect trigger, daily/weekly schedules, filters, retries and conflict
+8. **Scheduler:** reconnect trigger, daily/weekly schedules, filters, retries and conflict
    policy. Default to copy-only and phone-to-PC.
-7. **Node variants:** separate PC Node and Android Phone Node packages. Implement the guided
-   first-run setup/enrollment wizard, permission/capability verification, then switch to a
-   static branded launcher and headless workers. No general control UI or impersonation of
-   another app. The full controller variants remain unchanged as top-tier apps.
-8. **Controller peer links:** two-sided invitations/approval and scoped mutual access.
-9. **Later:** middle tiers, group policy, delegated controllers and more advanced two-way sync.
+9. **Node variants:** separate PC Node and Android Phone Node packages. Implement guided
+   first-run server enrollment, permission/capability verification, then switch to a static
+   branded launcher and headless workers. No general control UI or impersonation of another
+   app. Full controller variants remain top-tier clients.
+10. **Controller peer links:** two-sided invitations/approval and scoped mutual access.
+11. **Later:** middle tiers, group policy, delegated controllers and advanced two-way sync.
 
 ## Security and reliability invariants
 
+- The Network Server is the authority, not any controller. Controllers and nodes authenticate
+  independently; node enrollment is account/server-scoped, not controller-owned.
+- Do not expose the Android ADB listener on a public IP or forward its port from a router.
+  Routine remote operations use the node's authenticated outbound server session and local
+  Shizuku bridge. Any future direct ADB-over-VPN mode must use private addressing, encrypted
+  ADB Wi-Fi transport, explicit host-key trust and a verified interface/port reachability test.
+- Server authorization is per Controller -> Node pair and per operation. A grant to one
+  controller does not automatically grant the same access to another controller.
+- Remote ADB readiness is determined by a live Shizuku service check, not by the Wireless
+  debugging toggle alone. Reboot-related unavailability must be visible and fail closed.
 - Authenticate every device request with a per-device key, timestamp, nonce/replay guard and
   TLS certificate pinning. Do not use the shared first-pairing code as a long-term storage API.
 - Enforce tier and scope checks on every server operation, including file metadata, chunks,

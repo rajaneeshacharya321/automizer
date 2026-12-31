@@ -18,6 +18,7 @@ DEVICE_CONTROL = "device.control"
 STORAGE_READ = "storage.read"
 STORAGE_WRITE = "storage.write"
 STORAGE_SYNC = "storage.sync"
+ADB_SHELL = "adb.shell"
 
 
 class HierarchyError(ValueError):
@@ -116,6 +117,23 @@ def may_write_storage(
 ) -> bool:
     return authorize(
         actor, target, STORAGE_WRITE,
+        target_grants=target_grants,
+        mutual_controller_link=mutual_controller_link,
+        peer_grants=peer_grants,
+    )
+
+
+def may_run_adb_shell(
+    actor: DeviceIdentity,
+    target: DeviceIdentity,
+    *,
+    target_grants: FrozenSet[str] = frozenset(),
+    mutual_controller_link: bool = False,
+    peer_grants: FrozenSet[str] = frozenset(),
+) -> bool:
+    """Check the separately granted ADB shell capability for a target device."""
+    return authorize(
+        actor, target, ADB_SHELL,
         target_grants=target_grants,
         mutual_controller_link=mutual_controller_link,
         peer_grants=peer_grants,
