@@ -34,10 +34,11 @@ fun parseAgent(j: JSONObject) = Agent(j.text("username"), j.text("effective_stat
 
 fun agentProvider(agent: Agent): String {
     val suffix = agent.name.substringAfterLast('-', "").lowercase()
-    val raw = if (suffix == "chatgpt" || suffix == "claude") suffix else agent.provider.lowercase()
+    val raw = if (suffix in setOf("chatgpt", "claude", "gemini")) suffix else agent.provider.lowercase()
     return when {
         raw.contains("chatgpt") || raw.contains("openai") -> "chatgpt"
         raw.contains("claude") || raw.contains("anthropic") -> "claude"
+        raw.contains("gemini") || raw.contains("google") -> "gemini"
         else -> "other"
     }
 }

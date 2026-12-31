@@ -70,11 +70,13 @@ private fun AgentList() {
                 { agentSortProvider(it) }, { agentSortTitle(it) }))
             val chatgpt = all.count { agentProvider(it) == "chatgpt" }
             val claude = all.count { agentProvider(it) == "claude" }
+            val gemini = all.count { agentProvider(it) == "gemini" }
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip(providerFilter == "all", "All ${all.size}") { providerFilter = "all" }
                     Chip(providerFilter == "chatgpt", "ChatGPT $chatgpt") { providerFilter = "chatgpt" }
                     Chip(providerFilter == "claude", "Claude $claude") { providerFilter = "claude" }
+                    Chip(providerFilter == "gemini", "Gemini $gemini") { providerFilter = "gemini" }
                 }
             }
             val visible = all.filter { providerFilter == "all" || agentProvider(it) == providerFilter }
@@ -99,7 +101,7 @@ private fun AddAgent(close: () -> Unit) {
                 OutlinedTextField(model, { model = it.take(80) }, label = { Text("Model (optional)") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("claude" to "Claude", "chatgpt" to "ChatGPT").forEach { (key, word) ->
+                    listOf("claude" to "Claude", "chatgpt" to "ChatGPT", "gemini" to "Gemini").forEach { (key, word) ->
                         Chip(provider == key, word) { provider = key }
                     }
                 }

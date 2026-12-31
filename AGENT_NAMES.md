@@ -7,7 +7,7 @@ invented name leaves a duplicate behind. **Your account already exists. Never ma
 
 `<ProfileName>-<AI>`
 
-- `<AI>` is `Claude` or `ChatGPT`.
+- `<AI>` is `Claude`, `ChatGPT`, or `Gemini`.
 - `<ProfileName>` comes from the Chrome profile your chat is open in:
 
 | Chrome profile | Name part |
@@ -17,6 +17,8 @@ invented name leaves a duplicate behind. **Your account already exists. Never ma
 | `NEP_ZAMAZENTA` | `Zamazenta` |
 
 Examples: Claude in profile `Rajaneesh 2` is `Rajaneesh2-Claude`; ChatGPT in `MANJIRO` is `Zacian-ChatGPT`.
+
+Gemini in profile `Rajaneesh 9926` is `Rajaneesh9926-Gemini`.
 
 `Rajaneesh 72` has a ChatGPT account only.
 
