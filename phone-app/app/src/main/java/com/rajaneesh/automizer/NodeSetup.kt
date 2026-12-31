@@ -352,9 +352,9 @@ private fun NodeSplash(
     val networkLabel = networkStatus.lastStatus.substringBefore(" · ")
     val networkDetail = networkStatus.lastStatus.substringAfter(" · ", "")
     Column(
-        Modifier.fillMaxSize().padding(28.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Top,
     ) {
         Text("A", style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Black)

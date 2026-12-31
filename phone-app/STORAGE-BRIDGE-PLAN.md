@@ -512,7 +512,8 @@ until implemented and tested.
   blackout stop=not_running; reboot=needs_device_owner. No lock, blackout or reboot action
   was executed. This verifies delivery, Node-side checks, result posting and Controller polling.
 - Added a manual "Check in & refresh storage index" button for immediate owner-triggered
-  heartbeat, command polling and metadata refresh. The Network Server remains localhost-only
-  for this test; no public HTTPS deployment was performed.
+  heartbeat, command polling and metadata refresh. Made the Node status screen vertically
+  scrollable so its optional permissions and check-in/update controls remain reachable.
+  The Network Server remains localhost-only for this test; no public HTTPS deployment was performed.
 - The emulator's battery exemption was not enabled. Android/OEM power policy may still defer
   periodic jobs; the wizard explains this. No physical OPPO test has been performed.
