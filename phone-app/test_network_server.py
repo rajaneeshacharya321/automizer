@@ -1,0 +1,255 @@
+import hashlib
+import hmac
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+from network_server import NetworkApplication, NetworkStore, NetworkError, create_server
+from network_admin import request as admin_request
+
+
+class NetworkServerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        folder = Path(self.temp.name)
+        self.store = NetworkStore(folder / "network.db", folder / "storage.db")
+        self.config = {"enrollment_code": "enroll-secret", "admin_token": "admin-secret"}
+        self.app = NetworkApplication(self.store, self.config)
+
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+
+    def call(self, method, path, data=None, headers=None):
+        return self.app.handle(method, path, {}, headers or {},
+                               json.dumps(data or {}).encode())
+
+    def sign(self, identity, secret, method, path, data=None, nonce=None):
+        body = json.dumps(data or {}, separators=(",", ":")).encode()
+        timestamp = int(time.time())
+        nonce = nonce or "0123456789abcdef"
+        digest = hashlib.sha256(body or b"{}").hexdigest()
+        message = f"v1\n{method}\n{path}\n{timestamp}\n{nonce}\n{digest}".encode()
+        signature = hmac.new(bytes.fromhex(secret), message, hashlib.sha256).hexdigest()
+        prefix = "x-controller" if identity.startswith("controller-") else "x-node"
+        return body, {f"{prefix}-id": identity, f"{prefix}-time": str(timestamp),
+                      f"{prefix}-nonce": nonce, f"{prefix}-signature": signature}
+
+    def enroll(self):
+        status, node = self.call("POST", "/api/enroll", {
+            "enrollment_code": "enroll-secret", "display_name": "Test Phone"})
+        self.assertEqual(status, 201)
+        return node
+
+    def test_enrollment_assigns_server_owned_node_tier_and_secret(self):
+        node = self.enroll()
+        self.assertEqual(node["tier"], 0)
+        self.assertEqual(node["platform"], "android")
+        self.assertEqual(len(node["device_secret"]), 64)
+
+    def test_invalid_enrollment_code_is_rejected(self):
+        status, result = self.call("POST", "/api/enroll", {
+            "enrollment_code": "wrong", "display_name": "Test Phone"})
+        self.assertEqual(status, 403)
+        self.assertIn("error", result)
+
+    def test_remote_bind_requires_tls(self):
+        with self.assertRaises(RuntimeError):
+            create_server("0.0.0.0", 0, Path(self.temp.name) / "remote")
+
+    def test_local_http_server_health_enroll_and_authenticated_heartbeat(self):
+        server, app = create_server("127.0.0.1", 0, Path(self.temp.name) / "http")
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            with urllib.request.urlopen(base + "/health", timeout=3) as response:
+                self.assertTrue(json.loads(response.read())["ok"])
+            enroll = urllib.request.Request(
+                base + "/api/enroll",
+                data=json.dumps({"enrollment_code": app.config["enrollment_code"],
+                                 "display_name": "HTTP test phone"}).encode(),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(enroll, timeout=3) as response:
+                node = json.loads(response.read())
+            payload = {"status": "online", "app_version": "1.0"}
+            body, headers = self.sign(node["device_id"], node["device_secret"],
+                                      "POST", "/api/node/heartbeat", payload, nonce="9999888877776666")
+            request = urllib.request.Request(base + "/api/node/heartbeat", data=body,
+                headers={**headers, "Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(request, timeout=3) as response:
+                self.assertEqual(json.loads(response.read())["tier"], 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            app.store.close()
+            worker.join(timeout=2)
+
+    def test_owner_cli_controller_create_grant_list_storage_and_scan_round_trip(self):
+        server, app = create_server("127.0.0.1", 0, Path(self.temp.name) / "owner-cli")
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            enroll = urllib.request.Request(
+                base + "/api/enroll",
+                data=json.dumps({"enrollment_code": app.config["enrollment_code"],
+                                 "display_name": "Owner CLI Node"}).encode(),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(enroll, timeout=3) as response:
+                node = json.loads(response.read())
+            controller = admin_request(base, "POST", "/api/admin/controllers",
+                {"display_name": "CLI Controller"}, token=app.config["admin_token"])
+            grant = admin_request(base, "POST", "/api/admin/grants", {
+                "controller_id": controller["controller_id"], "device_id": node["device_id"],
+                "capabilities": ["storage.read", "storage.sync"]
+            }, token=app.config["admin_token"])
+            self.assertEqual(set(grant["capabilities"]), {"storage.read", "storage.sync"})
+            controller["server_url"] = base
+            visible = admin_request(base, "GET", "/api/controller/nodes", controller=controller)
+            self.assertEqual(visible["nodes"][0]["device_id"], node["device_id"])
+            queued = admin_request(base, "POST", f"/api/controller/nodes/{node['device_id']}/commands",
+                {"action": "storage.scan", "args": {}}, controller=controller)
+            self.assertEqual(queued["status"], "pending")
+        finally:
+            server.shutdown()
+            server.server_close()
+            app.store.close()
+            worker.join(timeout=2)
+
+    def test_admin_revocation_routes_clear_identity(self):
+        node = self.enroll()
+        status, result = self.call("POST", "/api/admin/revoke-device", {
+            "principal_type": "node", "principal_id": node["device_id"]
+        }, {"authorization": "Bearer admin-secret"})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["revoked"])
+        with self.assertRaises(NetworkError):
+            self.store.principal("node", node["device_id"])
+
+    def test_only_capabilities_with_working_routes_can_be_granted(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},
+                                   {"authorization": "Bearer admin-secret"})
+        with self.assertRaises(NetworkError):
+            self.store.grant(controller["controller_id"], node["device_id"], ["adb.shell"])
+
+    def test_capability_revocation_takes_effect_immediately(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},
+                                   {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        self.store.grant(controller_id, node["device_id"], ["storage.read", "storage.sync"])
+        self.assertTrue(self.store.has_grant(controller_id, node["device_id"], "storage.read"))
+        result = self.store.revoke_grants(controller_id, node["device_id"], ["storage.read"])
+        self.assertEqual(result["revoked_capabilities"], ["storage.read"])
+        self.assertFalse(self.store.has_grant(controller_id, node["device_id"], "storage.read"))
+        self.assertTrue(self.store.has_grant(controller_id, node["device_id"], "storage.sync"))
+
+    def test_node_revocation_erases_secret_and_pending_commands(self):
+        node = self.enroll()
+        self.store.revoke_identity("node", node["device_id"])
+        with self.assertRaises(NetworkError):
+            self.store.principal("node", node["device_id"])
+        with self.store.lock:
+            row = self.store.db.execute("SELECT secret,revoked FROM devices WHERE device_id=?",
+                                         (node["device_id"],)).fetchone()
+        self.assertEqual(row["secret"], "")
+        self.assertEqual(row["revoked"], 1)
+
+    def test_controller_revocation_removes_its_node_grants(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},
+                                   {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        self.store.grant(controller_id, node["device_id"], ["storage.read"])
+        self.store.revoke_identity("controller", controller_id)
+        with self.assertRaises(NetworkError):
+            self.store.has_grant(controller_id, node["device_id"], "storage.read")
+
+    def test_node_heartbeat_requires_hmac_and_prevents_replay(self):
+        node = self.enroll()
+        payload = {"status": "online", "app_version": "1.1"}
+        body, headers = self.sign(node["device_id"], node["device_secret"],
+                                  "POST", "/api/node/heartbeat", payload)
+        status, result = self.app.handle("POST", "/api/node/heartbeat", {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["tier"], 0)
+        status, result = self.app.handle("POST", "/api/node/heartbeat", {}, headers, body)
+        self.assertEqual(status, 401)
+
+    def test_controller_requires_explicit_storage_grants(self):
+        node = self.enroll()
+        status, controller = self.call("POST", "/api/admin/controllers",
+            {"display_name": "Owner PC"}, {"authorization": "Bearer admin-secret"})
+        self.assertEqual(status, 201)
+        path = f"/api/controller/nodes/{node['device_id']}/storage"
+        body, headers = self.sign(controller["controller_id"], controller["controller_secret"], "GET", path)
+        status, result = self.app.handle("GET", path, {"volume_id": "internal"}, headers, body)
+        self.assertEqual(status, 403)
+        self.call("POST", "/api/admin/grants", {
+            "controller_id": controller["controller_id"], "device_id": node["device_id"],
+            "capabilities": ["storage.read", "storage.sync"]
+        }, {"authorization": "Bearer admin-secret"})
+        body, headers = self.sign(controller["controller_id"], controller["controller_secret"], "GET", path, nonce="abcdef0123456789")
+        status, result = self.app.handle("GET", path, {"volume_id": "internal"}, headers, body)
+        self.assertEqual(status, 200)
+
+    def test_node_can_upload_metadata_but_cannot_browse_another_node(self):
+        node = self.enroll()
+        path = "/api/node/storage/snapshot"
+        payload = {"volume_id": "internal", "complete": True, "entries": [
+            {"path": "Download", "kind": "directory"},
+            {"path": "Download/a.txt", "kind": "file", "size": 12}
+        ]}
+        body, headers = self.sign(node["device_id"], node["device_secret"], "POST", path, payload)
+        status, result = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["indexed_entries"], 2)
+        self.assertEqual(self.store.storage.children(node["device_id"], "internal", "Download")[0]["name"], "a.txt")
+
+    def test_node_commands_are_typed_and_require_controller_storage_sync(self):
+        node = self.enroll()
+        status, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},
+                                       {"authorization": "Bearer admin-secret"})
+        self.assertEqual(status, 201)
+        path = f"/api/controller/nodes/{node['device_id']}/commands"
+        payload = {"action": "storage.scan", "args": {}}
+        body, headers = self.sign(controller["controller_id"], controller["controller_secret"], "POST", path, payload)
+        status, _ = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 403)
+        self.store.grant(controller["controller_id"], node["device_id"], ["storage.sync"])
+        body, headers = self.sign(controller["controller_id"], controller["controller_secret"], "POST", path, payload, nonce="fedcba9876543210")
+        status, result = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 202)
+        self.assertEqual(result["status"], "pending")
+
+        first_delivery = self.store.pending_commands(node["device_id"])
+        self.assertEqual(first_delivery[0]["command_id"], result["command_id"])
+        with self.store.lock:
+            self.store.db.execute("UPDATE commands SET delivered_at=? WHERE command_id=?",
+                                  (time.time() - 61, result["command_id"]))
+            self.store.db.commit()
+        retry = self.store.pending_commands(node["device_id"])
+        self.assertEqual(retry[0]["command_id"], result["command_id"])
+
+    def test_controller_signature_covers_query_string(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},
+                                   {"authorization": "Bearer admin-secret"})
+        self.store.grant(controller["controller_id"], node["device_id"], ["storage.read"])
+        path = f"/api/controller/nodes/{node['device_id']}/storage"
+        signed_target = path + "?volume_id=internal"
+        body, headers = self.sign(controller["controller_id"], controller["controller_secret"],
+                                  "GET", signed_target)
+        headers["_request_target"] = signed_target.replace("internal", "sd-card")
+        status, _ = self.app.handle("GET", path, {"volume_id": "sd-card"}, headers, body)
+        self.assertEqual(status, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

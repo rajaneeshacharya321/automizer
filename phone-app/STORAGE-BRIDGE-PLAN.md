@@ -1,9 +1,10 @@
 # Automizer Storage Bridge and device hierarchy
 
-Status: architecture, local persistence/policy layer and a separate Android Node setup/update
-package are present. The hierarchy policy and `adb.shell` grant are not wired into a Network
-Server yet. No server registry/transport, Shizuku client, phone scanner, remote ADB command
-route, transfer engine or device-management UI is enabled yet.
+Status: architecture, local persistence/policy layer, standalone Android Node package and an
+initial independent Network Server / authenticated Node metadata transport are present.
+The controller desktop/mobile UIs are not yet integrated with the new Network Server. No
+Shizuku client, remote ADB command route, file-byte transfer engine or remote device-control
+route is enabled yet.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -340,9 +341,38 @@ Instead, initialize an on-device privilege bridge during Phone Node enrollment:
 - Android can still defer jobs or require owner approval for an APK installation. The app
   cannot guarantee force-stop immunity, OEM autostart behaviour or silent installation on
   every device. Battery exemption improves reliability but is not a universal guarantee.
-- This is a local setup/lifecycle package checkpoint, **not yet a remotely enrolled Node**.
-  Network Server enrollment, command routing, storage scanning/index upload and file transfers
-  remain unimplemented and are stated as such in the Node launcher.
+- At the time of this initial package checkpoint, Network Server enrollment and storage
+  indexing were not yet wired. The later Network Server checkpoint below supersedes that
+  limitation and records the implemented enrollment/metadata path.
 
-The API endpoints, Android scanner, transfer bytes, schedules and user interfaces remain
-future delivery steps and must not be represented as working until implemented and tested.
+## Network Server and live Node storage metadata checkpoint (31 Dec 2026)
+
+- `network_server.py` is an independent Python service with its own SQLite device registry,
+  Controller registry, per-Controller/per-Node grants, command queue and persistent storage
+  metadata index. It is not the phone Controller's local pairing server.
+- A Node enrolls with a server-issued `node-*` identity and secret. Server tier is fixed to 0;
+  the client cannot select or promote its tier. The Android app encrypts its secret with an
+  Android Keystore AES-GCM key.
+- Node/Controller requests use HMAC signatures, timestamps, random nonces and replay rejection.
+  Non-localhost server binds require HTTPS certificate/key files. The app and admin CLI refuse
+  remote plaintext HTTP.
+- The Node now runs network-constrained JobScheduler check-ins (15-minute minimum period),
+  daily metadata scans, and daily updater checks. JobScheduler may defer execution according to
+  Android/OEM policy. The selected SAF folder is read-only; only metadata is uploaded.
+- Controllers can be provisioned and granted access through `network_admin.py`. Only
+  `storage.read` and `storage.sync` grants are enabled. The supported remote action is the
+  typed `storage.scan` command; arbitrary shell strings are never accepted.
+- The controller API exposes granted-node listing and paged storage metadata browsing.
+  The command queue retries delivered commands after a lease timeout if no result arrives.
+- Python tests cover enrollment, tier assignment, bad enrollment codes, HMAC/replay checks,
+  per-controller storage grants, typed command authorization and metadata upload.
+- This still is not the completed end-to-end Automizer network product: the existing Controller
+  UIs do not yet store Network Server identities or expose the new storage browser. File-byte
+  transfer/resume, remote screen/device control, Shizuku, ADB, controller peer links and server
+  account federation remain unimplemented. See `NETWORK-SERVER.md` for setup and limits.
+
+The hierarchy policy, local metadata index, Android SAF scanner, Node enrollment/check-in
+client and server metadata API are implemented and tested in this checkpoint. File-byte
+transfer/resume, Controller desktop/mobile storage browser, remote device control, Shizuku/ADB,
+controller peer links and account federation remain future delivery steps and must not be
+represented as working until implemented and tested.

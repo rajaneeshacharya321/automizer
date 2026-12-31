@@ -28,6 +28,12 @@ class Main : ComponentActivity() {
         super.onResume()
         if (BuildConfig.APP_EDITION == "node") {
             NodeMaintenance.schedule(applicationContext)
+            AppState.scope.launch {
+                Updater.check(applicationContext, manual = false)
+                if (NodeSetupStore.isComplete(applicationContext)) {
+                    runCatching { NodeNetwork.sync(applicationContext) }
+                }
+            }
         } else {
             AppState.scope.launch { Updater.check(applicationContext, manual = false) }
         }

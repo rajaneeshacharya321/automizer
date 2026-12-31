@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val NODE_PREFS = "automizer_node_setup"
@@ -55,15 +56,17 @@ data class NodeSetupSnapshot(
     val batteryUnrestricted: Boolean,
     val canInstallUpdates: Boolean,
     val updateJobScheduled: Boolean,
+    val syncJobScheduled: Boolean,
+    val serverEnrolled: Boolean,
 ) {
-    val requiredReady: Boolean get() = NodeSetupPolicy.canFinish(storageRead, canInstallUpdates)
+    val requiredReady: Boolean get() = NodeSetupPolicy.canFinish(storageRead, canInstallUpdates, serverEnrolled)
 }
 
 object NodeSetupPolicy {
     /** A Node may finish local setup only when its selected read-only storage grant persists
      * and Android allows this package to request its own updates. */
-    fun canFinish(storageRead: Boolean, canInstallUpdates: Boolean): Boolean =
-        storageRead && canInstallUpdates
+    fun canFinish(storageRead: Boolean, canInstallUpdates: Boolean, serverEnrolled: Boolean): Boolean =
+        storageRead && canInstallUpdates && serverEnrolled
 }
 
 object NodeSetupStore {
@@ -96,26 +99,35 @@ object NodeSetupStore {
         val power = context.getSystemService(PowerManager::class.java)
         val unrestricted = Build.VERSION.SDK_INT < 23 || power?.isIgnoringBatteryOptimizations(context.packageName) == true
         val canInstall = Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
-        val scheduled = context.getSystemService(android.app.job.JobScheduler::class.java)
-            ?.getPendingJob(NodeMaintenance.UPDATE_JOB_ID) != null
-        return NodeSetupSnapshot(persisted, notifications, unrestricted, canInstall, scheduled)
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java)
+        val updateScheduled = jobs?.getPendingJob(NodeMaintenance.UPDATE_JOB_ID) != null
+        val syncScheduled = jobs?.getPendingJob(NodeMaintenance.SYNC_JOB_ID) != null
+        return NodeSetupSnapshot(persisted, notifications, unrestricted, canInstall,
+            updateScheduled, syncScheduled, NodeNetwork.isEnrolled(context))
     }
 }
 
 @Composable
 fun NodeRoot() {
     val context = LocalContext.current
-    var complete by remember { mutableStateOf(NodeSetupStore.isComplete(context)) }
+    var complete by remember { mutableStateOf(NodeSetupStore.isComplete(context) && NodeSetupStore.snapshot(context).requiredReady) }
     var step by remember { mutableStateOf(0) }
     var refresh by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
+    var serverUrl by remember { mutableStateOf(NodeNetwork.serverUrl(context)) }
+    var enrollmentCode by remember { mutableStateOf("") }
+    var enrolling by remember { mutableStateOf(false) }
+    var confirmResetEnrollment by remember { mutableStateOf(false) }
     val snapshot = remember(refresh) { NodeSetupStore.snapshot(context) }
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refresh++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refresh++
+                if (!NodeSetupStore.snapshot(context).requiredReady) complete = false
+            }
         }
         lifecycle.lifecycle.addObserver(observer)
         onDispose { lifecycle.lifecycle.removeObserver(observer) }
@@ -142,6 +154,16 @@ fun NodeRoot() {
         NodeMaintenance.schedule(context)
         refresh++
         Updater.check(context, manual = false)
+        if (NodeSetupStore.isComplete(context) && NodeNetwork.isEnrolled(context)) {
+            runCatching { NodeNetwork.sync(context) }
+            refresh++
+        }
+    }
+    LaunchedEffect(complete) {
+        while (complete) {
+            delay(15_000L)
+            refresh++
+        }
     }
 
     if (complete) {
@@ -161,9 +183,9 @@ fun NodeRoot() {
         Text("AUTOMIZER NODE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold)
         Text("Device setup", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Step ${step + 1} of 4", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Step ${step + 1} of 5", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         androidx.compose.material3.LinearProgressIndicator(
-            progress = { (step + 1) / 4f }, modifier = Modifier.fillMaxWidth())
+            progress = { (step + 1) / 5f }, modifier = Modifier.fillMaxWidth())
 
         when (step) {
             0 -> {
@@ -212,26 +234,93 @@ fun NodeRoot() {
                 NodeStatusRow("Notifications", if (snapshot.notifications) "Ready" else "Optional" )
                 NodeStatusRow("Background battery policy", if (snapshot.batteryUnrestricted) "Recommended" else "May defer jobs")
             }
+            4 -> {
+                NodeSetupCard("Connect to the Automizer Network Server",
+                    "The Network Server is a separate service, not the Controller app. It issues this phone a permanent bottom-tier Node identity. Controllers can access the Node only after the server owner grants their individual capabilities.")
+                OutlinedTextField(serverUrl, { serverUrl = it.trim() },
+                    label = { Text("Network Server URL (HTTPS)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(enrollmentCode, { enrollmentCode = it.take(160) },
+                    label = { Text("Enrollment code") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                NodeStatusRow("Server enrollment", if (snapshot.serverEnrolled) "Enrolled" else "Required")
+                if (snapshot.serverEnrolled) {
+                    Text("Node ID: ${NodeNetwork.deviceId(context)}", style = MaterialTheme.typography.bodySmall)
+                    Text("Server: ${NodeNetwork.serverUrl(context)}", style = MaterialTheme.typography.bodySmall)
+                    Text("If this identity was revoked or you need another server, reset the local enrollment and enter a valid enrollment code.", style = MaterialTheme.typography.bodySmall)
+                    Outline("Reset server enrollment", Modifier.fillMaxWidth()) { confirmResetEnrollment = true }
+                } else {
+                    Primary(if (enrolling) "Enrolling…" else "Enroll this phone", Modifier.fillMaxWidth(),
+                        enabled = !enrolling && serverUrl.isNotBlank() && enrollmentCode.isNotBlank()) {
+                        scope.launch {
+                            enrolling = true
+                            message = null
+                            try {
+                                val identity = NodeNetwork.enroll(context, serverUrl, enrollmentCode, Build.MODEL.ifBlank { "Android Phone" })
+                                enrollmentCode = ""
+                                message = "Enrolled as ${identity.optString("device_id")}. The server assigned Node tier 0."
+                                NodeMaintenance.schedule(context)
+                                refresh++
+                            } catch (error: Exception) {
+                                message = "Enrollment failed: ${error.message ?: error.javaClass.simpleName}"
+                            } finally {
+                                enrolling = false
+                            }
+                        }
+                    }
+                }
+                NodeSetupCard("Security", "The Node identity secret is encrypted with an Android Keystore key. Network traffic is authenticated per device. Use HTTPS for every server outside localhost; the app refuses remote plaintext HTTP URLs.")
+            }
         }
 
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
         if (step > 0) Outline("Back", Modifier.fillMaxWidth()) { step-- }
-        if (step < 3) {
-            Primary("Continue", Modifier.fillMaxWidth(), enabled = step != 1 || snapshot.storageRead) { step++ }
+        if (step < 4) {
+            Primary("Continue", Modifier.fillMaxWidth(), enabled = (step != 1 || snapshot.storageRead) && (step != 3 || snapshot.canInstallUpdates)) { step++ }
         } else {
             Primary("Finish Node setup", Modifier.fillMaxWidth(), enabled = snapshot.requiredReady) {
                 NodeSetupStore.setComplete(context, true)
                 NodeMaintenance.schedule(context)
-                refresh++
                 complete = true
+                scope.launch {
+                    message = "Node setup completed. Connecting and indexing the selected folder…"
+                    try {
+                        NodeNetwork.sync(context, forceScan = true)
+                        message = "Node is enrolled and its first storage index was uploaded."
+                    } catch (error: Exception) {
+                        message = "Node enrolled; first connection will retry automatically: ${error.message ?: error.javaClass.simpleName}"
+                    }
+                    refresh++
+                }
             }
             if (!snapshot.requiredReady) {
-                Text("Select a folder and allow app updates before finishing.", color = MaterialTheme.colorScheme.error,
+                Text("Select a folder, allow app updates and enroll with the Network Server before finishing.", color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
             }
         }
-        Text("Setup does not grant remote-control or server authority. Those capabilities require separate implementation and explicit enrollment.",
+        Text("Remote control and destructive storage access are separate capabilities. They are not enabled by this setup and require server-side grants.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (confirmResetEnrollment) {
+        AlertDialog(
+            onDismissRequest = { confirmResetEnrollment = false },
+            title = { Text("Reset Node enrollment?") },
+            text = { Text("This removes the server URL and credentials stored on this phone. It does not revoke or delete the old identity on the server. The server owner should revoke the old Node before you enrol again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmResetEnrollment = false
+                    NodeNetwork.forgetEnrollment(context)
+                    NodeSetupStore.setComplete(context, false)
+                    complete = false
+                    step = 4
+                    message = "Local enrollment removed. Enter the intended Network Server URL and enrollment code."
+                    refresh++
+                }) { Text("Reset enrollment") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmResetEnrollment = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -255,14 +344,19 @@ private fun NodeSplash(
         Spacer(Modifier.height(26.dp))
         NodeStatusRow("Local setup", if (snapshot.requiredReady) "Ready" else "Repair needed")
         NodeStatusRow("Storage read grant", if (snapshot.storageRead) "Ready" else "Missing")
+        NodeStatusRow("Network Server enrollment", if (snapshot.serverEnrolled) "Enrolled" else "Missing")
         NodeStatusRow("Automatic update schedule", if (snapshot.updateJobScheduled) "Scheduled" else "Not scheduled")
+        NodeStatusRow("Background check-in", if (snapshot.syncJobScheduled) "Scheduled" else "Not scheduled")
         NodeStatusRow("Install permission", if (snapshot.canInstallUpdates) "Allowed" else "Missing")
+        NodeStatusRow("Network service", NodeNetwork.status(LocalContext.current).lastStatus)
+        Text(NodeNetwork.serverUrl(LocalContext.current), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(26.dp))
         Outline("Check for updates", Modifier.fillMaxWidth(), onClick = onUpdate)
         TextButton(onClick = onRepair) { Text("Setup and permission repair") }
         Spacer(Modifier.height(12.dp))
-        Text("This build prepares the Node package and its local lifecycle. Network Server enrollment, remote commands, storage indexing and transfers are not enabled yet.",
+        Text("The Node checks in to its Network Server and can publish a read-only storage metadata index. File transfers and remote screen/device control are not enabled in this build.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
