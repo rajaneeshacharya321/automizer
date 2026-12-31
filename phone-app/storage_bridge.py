@@ -253,6 +253,16 @@ class StorageIndex:
             """, (device_id, volume_id, parent, limit)).fetchall()
         return [dict(row) for row in rows]
 
+    def get_entry(self, device_id: str, volume_id: str, path: str) -> dict[str, Any] | None:
+        normalized = normalize_path(path, allow_root=False)
+        with self._lock:
+            row = self._db.execute(
+                """SELECT path,parent_path,name,kind,size,modified_ns,mime_type,sha256,scan_id,indexed_at
+                   FROM storage_entries WHERE device_id=? AND volume_id=? AND path=?""",
+                (device_id, volume_id, normalized),
+            ).fetchone()
+        return dict(row) if row else None
+
     def overview(self, device_id: str) -> dict[str, Any]:
         with self._lock:
             counts = self._db.execute("""

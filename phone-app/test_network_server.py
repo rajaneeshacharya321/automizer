@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -249,6 +250,90 @@ class NetworkServerTests(unittest.TestCase):
         headers["_request_target"] = signed_target.replace("internal", "sd-card")
         status, _ = self.app.handle("GET", path, {"volume_id": "sd-card"}, headers, body)
         self.assertEqual(status, 401)
+
+    def test_authenticated_node_to_controller_file_transfer_round_trip(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "Transfer PC"},
+                                  {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        node_id = node["device_id"]
+        self.store.grant(controller_id, node_id, ["storage.read", "storage.sync"])
+        payload = b"phone-file-bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        self.store.storage.apply_snapshot(node_id, "internal", [
+            {"path": "Download", "kind": "directory"},
+            {"path": "Download/report.bin", "kind": "file", "size": len(payload), "sha256": digest},
+        ], complete=True)
+
+        create_path = f"/api/controller/nodes/{node_id}/transfers"
+        create_body, create_headers = self.sign(controller_id, controller["controller_secret"],
+            "POST", create_path, {"volume_id": "internal", "path": "Download/report.bin"})
+        status, job = self.app.handle("POST", create_path, {}, create_headers, create_body)
+        self.assertEqual(status, 202)
+        self.assertEqual(job["status"], "pending")
+
+        node_status_path = f"/api/node/transfers/{job['job_id']}"
+        body, headers = self.sign(node_id, node["device_secret"], "GET", node_status_path,
+                                  nonce="aaaabbbbccccddde")
+        status, node_status = self.app.handle("GET", node_status_path, {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(node_status["controller_id"], controller_id)
+
+        commands_path = "/api/node/commands"
+        body, headers = self.sign(node_id, node["device_secret"], "GET", commands_path,
+                                  nonce="aaaabbbbccccdddd")
+        status, commands = self.app.handle("GET", commands_path, {}, headers, body)
+        self.assertEqual(status, 200)
+        prepare = next(item for item in commands["commands"] if item["action"] == "storage.transfer.prepare")
+        self.assertEqual(prepare["args"]["job_id"], job["job_id"])
+
+        chunk_path = f"/api/node/transfers/{job['job_id']}/chunks/0"
+        chunk_payload = {"offset": 0, "data_b64": base64.b64encode(payload).decode("ascii")}
+        body, headers = self.sign(node_id, node["device_secret"], "POST", chunk_path,
+                                  chunk_payload, nonce="bbbbccccddddeeee")
+        status, accepted = self.app.handle("POST", chunk_path, {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(accepted["received_bytes"], len(payload))
+
+        finish_path = f"/api/node/transfers/{job['job_id']}/complete"
+        body, headers = self.sign(node_id, node["device_secret"], "POST", finish_path,
+                                  {"sha256": digest}, nonce="ccccddddeeeeffff")
+        status, completed = self.app.handle("POST", finish_path, {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(completed["status"], "complete")
+
+        read_path = f"/api/controller/nodes/{node_id}/transfers/{job['job_id']}/chunks/0"
+        body, headers = self.sign(controller_id, controller["controller_secret"],
+                                  "GET", read_path, nonce="ddddeeeeffff0000")
+        status, result = self.app.handle("GET", read_path, {}, headers, body)
+        self.assertEqual(status, 200)
+        self.assertEqual(base64.b64decode(result["data_b64"]), payload)
+        self.assertEqual(result["chunk_sha256"], digest)
+
+        self.store.revoke_grants(controller_id, node_id, ["storage.read"])
+        self.assertEqual(self.store.transfers.node_status(node_id, job["job_id"])["status"], "cancelled")
+        with self.store.lock:
+            pending_transfer_commands = self.store.db.execute(
+                "SELECT COUNT(*) AS n FROM commands WHERE controller_id=? AND device_id=? AND action='storage.transfer.prepare'",
+                (controller_id, node_id),
+            ).fetchone()["n"]
+        self.assertEqual(pending_transfer_commands, 0)
+
+    def test_transfer_creation_requires_storage_read_and_indexed_file(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},
+                                  {"authorization": "Bearer admin-secret"})
+        path = f"/api/controller/nodes/{node['device_id']}/transfers"
+        payload = {"volume_id": "internal", "path": "Download/missing.bin"}
+        body, headers = self.sign(controller["controller_id"], controller["controller_secret"],
+                                  "POST", path, payload)
+        status, _ = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 403)
+        self.store.grant(controller["controller_id"], node["device_id"], ["storage.read"])
+        body, headers = self.sign(controller["controller_id"], controller["controller_secret"],
+                                  "POST", path, payload, nonce="eeeeffff00001111")
+        status, _ = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 404)
 
 
 if __name__ == "__main__":

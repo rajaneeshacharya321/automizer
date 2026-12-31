@@ -7,6 +7,7 @@ and an admin token. Keep that file private. Remote binds require TLS cert/key.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import json
@@ -24,6 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from device_hierarchy import NODE, CONTROLLER, DeviceIdentity, authorize
 from storage_bridge import StorageBridgeError, StorageIndex
+from storage_transfers import TransferError, TransferStore
 
 MAX_BODY = 6 * 1024 * 1024
 MAX_CLOCK_SKEW = 300
@@ -116,10 +118,16 @@ class NetworkStore:
             self.db.execute("ALTER TABLE commands ADD COLUMN delivered_at REAL NOT NULL DEFAULT 0")
             self.db.commit()
         self.storage = StorageIndex(storage_database)
+        database_path = Path(self.database)
+        self.transfers = TransferStore(
+            database_path.with_name("transfers.db"),
+            database_path.parent / "transfers",
+        )
 
     def close(self):
         with self.lock:
             self.storage.close()
+            self.transfers.close()
             self.db.close()
 
     def enroll(self, enrollment_code: str, expected_code: str, display_name: str) -> dict:
@@ -192,6 +200,18 @@ class NetworkStore:
                 [(controller_id, device_id, capability) for capability in set(capabilities)],
             )
             self.db.commit()
+            if "storage.read" in capabilities:
+                self.transfers.cancel_pair(controller_id, device_id)
+                self.db.execute(
+                    "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='storage.transfer.prepare'",
+                    (controller_id, device_id),
+                )
+            if "storage.sync" in capabilities:
+                self.db.execute(
+                    "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='storage.scan'",
+                    (controller_id, device_id),
+                )
+            self.db.commit()
         return {"controller_id": controller_id, "device_id": device_id,
                 "revoked_capabilities": sorted(set(capabilities))}
 
@@ -214,6 +234,7 @@ class NetworkStore:
                 self.db.execute("DELETE FROM grants WHERE controller_id=?", (principal_id,))
                 self.db.execute("DELETE FROM commands WHERE controller_id=?", (principal_id,))
             self.db.commit()
+            self.transfers.cancel_principal(principal_type, principal_id)
         return {"principal_type": principal_type, "principal_id": principal_id, "revoked": True}
 
     def principal(self, kind: str, principal_id: str) -> dict:
@@ -294,21 +315,56 @@ class NetworkStore:
             raise NetworkError("Command is missing, expired or already completed.", 404)
 
     def enqueue_command(self, controller_id: str, device_id: str, action: str, args: dict) -> dict:
-        if action not in {"storage.scan"} or not isinstance(args, dict) or args:
-            raise NetworkError("Unsupported node command or arguments. Only storage.scan with empty arguments is enabled.")
-        required = "storage.sync" if action == "storage.scan" else "device.control"
+        if not isinstance(args, dict):
+            raise NetworkError("Node command arguments must be an object.")
+        if action == "storage.scan" and not args:
+            required = "storage.sync"
+        elif action == "storage.transfer.prepare" and set(args) == {
+            "job_id", "volume_id", "path", "size", "chunk_size"
+        }:
+            required = "storage.read"
+            job = self.transfers.status(controller_id, device_id, args["job_id"])
+            if (job["volume_id"] != args["volume_id"] or job["path"] != args["path"]
+                    or job["size"] != args["size"] or job["chunk_size"] != args["chunk_size"]):
+                raise NetworkError("Transfer command does not match its server-issued job.")
+        else:
+            raise NetworkError("Unsupported Node command or arguments.")
         if not self.has_grant(controller_id, device_id, required):
             raise NetworkError(f"This controller lacks the {required} grant.", 403)
         command_id = uuid.uuid4().hex
         now = _now()
+        expires_at = now + 900
+        if action == "storage.transfer.prepare":
+            expires_at = self.transfers.status(controller_id, device_id, args["job_id"])["expires_at"]
         with self.lock:
             self.db.execute(
                 """INSERT INTO commands(command_id,device_id,controller_id,action,args_json,status,created_at,expires_at)
                    VALUES(?,?,?,?,?,'pending',?,?)""",
-                (command_id, device_id, controller_id, action, json.dumps(args), now, now + 900),
+                (command_id, device_id, controller_id, action, json.dumps(args), now, expires_at),
             )
             self.db.commit()
-        return {"command_id": command_id, "status": "pending", "expires_at": now + 900}
+        return {"command_id": command_id, "status": "pending", "expires_at": expires_at}
+
+    def create_transfer(self, controller_id: str, device_id: str,
+                        volume_id: str, relative_path: str) -> dict:
+        if not self.has_grant(controller_id, device_id, "storage.read"):
+            raise NetworkError("Controller lacks the storage.read grant for this Node.", 403)
+        entry = self.storage.get_entry(device_id, volume_id, relative_path)
+        if not entry or entry["kind"] != "file":
+            raise NetworkError("The requested file is not present in the Node's current storage index.", 404)
+        job = self.transfers.create(
+            device_id, controller_id, volume_id, relative_path,
+            entry["size"], entry["sha256"],
+        )
+        try:
+            command = self.enqueue_command(controller_id, device_id, "storage.transfer.prepare", {
+                "job_id": job["job_id"], "volume_id": volume_id,
+                "path": relative_path, "size": entry["size"], "chunk_size": job["chunk_size"],
+            })
+        except Exception:
+            self.transfers.cancel(controller_id, device_id, job["job_id"])
+            raise
+        return {**job, "command_id": command["command_id"]}
 
     def has_grant(self, controller_id: str, device_id: str, capability: str) -> bool:
         controller = self.principal("controller", controller_id)
@@ -419,6 +475,30 @@ class NetworkApplication:
                         inaccessible_prefixes=data.get("inaccessible_prefixes") or (),
                     )
                     return 200, result
+                if method in {"GET", "POST"} and path.startswith("/api/node/transfers/"):
+                    parts = path.split("/")
+                    if method == "GET" and len(parts) == 5:
+                        job_id = _safe_text(parts[4], "Transfer job ID", 64)
+                        return 200, self.store.transfers.node_status(principal_id, job_id)
+                    if method == "POST" and len(parts) == 7 and parts[5] == "chunks":
+                        job_id = _safe_text(parts[4], "Transfer job ID", 64)
+                        try:
+                            chunk_index = int(parts[6])
+                            offset = data.get("offset")
+                            encoded = data.get("data_b64")
+                            if not isinstance(encoded, str) or len(encoded) > 400_000:
+                                raise NetworkError("Encoded chunk is missing or too large.")
+                            payload = base64.b64decode(encoded, validate=True)
+                        except (ValueError, TypeError):
+                            raise NetworkError("Chunk encoding or index is invalid.") from None
+                        return 200, self.store.transfers.put_chunk(
+                            principal_id, job_id, chunk_index, offset, payload
+                        )
+                    if method == "POST" and len(parts) == 6 and parts[5] == "complete":
+                        job_id = _safe_text(parts[4], "Transfer job ID", 64)
+                        return 200, self.store.transfers.finalize(
+                            principal_id, job_id, data.get("sha256")
+                        )
                 raise NetworkError("Node route not found.", 404)
 
             if method == "GET" and path == "/api/controller/nodes":
@@ -440,10 +520,37 @@ class NetworkApplication:
                         limit = int(query.get("limit", "200"))
                         return 200, {"entries": self.store.storage.children(device_id, volume, parent, limit),
                                      "overview": self.store.storage.overview(device_id)}
+                    if method == "POST" and len(parts) == 6 and parts[5] == "transfers":
+                        job = self.store.create_transfer(
+                            principal_id, device_id,
+                            data.get("volume_id", ""), data.get("path", ""),
+                        )
+                        return 202, job
+                    if len(parts) >= 7 and parts[5] == "transfers":
+                        job_id = _safe_text(parts[6], "Transfer job ID", 64)
+                        if not self.store.has_grant(principal_id, device_id, "storage.read"):
+                            raise NetworkError("Controller lacks the storage.read grant for this Node.", 403)
+                        if method == "GET" and len(parts) == 7:
+                            return 200, self.store.transfers.status(principal_id, device_id, job_id)
+                        if method == "POST" and len(parts) == 8 and parts[7] == "cancel":
+                            return 200, self.store.transfers.cancel(principal_id, device_id, job_id)
+                        if method == "GET" and len(parts) == 9 and parts[7] == "chunks":
+                            try:
+                                chunk_index = int(parts[8])
+                            except ValueError:
+                                raise NetworkError("Chunk index is invalid.") from None
+                            chunk = self.store.transfers.read_chunk(
+                                principal_id, device_id, job_id, chunk_index
+                            )
+                            return 200, {
+                                "job": chunk["job"], "chunk_index": chunk["chunk_index"],
+                                "offset": chunk["offset"], "chunk_sha256": chunk["chunk_sha256"],
+                                "data_b64": base64.b64encode(chunk["data"]).decode("ascii"),
+                            }
             raise NetworkError("Route not found.", 404)
         except NetworkError as exc:
             return exc.status, {"error": str(exc)}
-        except (StorageBridgeError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        except (StorageBridgeError, TransferError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             return 400, {"error": str(exc)[:300]}
         except Exception as exc:
             return 500, {"error": f"{type(exc).__name__}: {exc}"[:300]}

@@ -1,9 +1,9 @@
 # Automizer Storage Bridge and device hierarchy
 
-Status: architecture, local persistence/policy layer, standalone Android Node package and an
-initial independent Network Server / authenticated Node metadata transport are present.
-The controller desktop/mobile UIs are not yet integrated with the new Network Server. No
-Shizuku client, remote ADB command route, file-byte transfer engine or remote device-control
+Status: architecture, local persistence/policy layer, standalone Android Node package,
+authenticated Node metadata transport and read-only resumable Node-to-Controller file export
+are present. The Controller desktop/mobile UIs are not yet integrated with the new Network
+Server. No Shizuku client, remote ADB command route, two-way sync or remote device-control
 route is enabled yet.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
@@ -358,21 +358,52 @@ Instead, initialize an on-device privilege bridge during Phone Node enrollment:
   remote plaintext HTTP.
 - The Node now runs network-constrained JobScheduler check-ins (15-minute minimum period),
   daily metadata scans, and daily updater checks. JobScheduler may defer execution according to
-  Android/OEM policy. The selected SAF folder is read-only; only metadata is uploaded.
-- Controllers can be provisioned and granted access through `network_admin.py`. Only
-  `storage.read` and `storage.sync` grants are enabled. The supported remote action is the
-  typed `storage.scan` command; arbitrary shell strings are never accepted.
+  Android/OEM policy. The selected SAF folder is read-only: metadata is indexed, and file bytes
+  leave the phone only for a Controller-requested export with an active storage.read grant.
+- Controllers can be provisioned and granted access through network_admin.py. Only
+  storage.read and storage.sync grants are enabled. Supported remote actions are the
+  typed storage.scan and storage.transfer.prepare commands; arbitrary shell strings are
+  never accepted.
 - The controller API exposes granted-node listing and paged storage metadata browsing.
   The command queue retries delivered commands after a lease timeout if no result arrives.
 - Python tests cover enrollment, tier assignment, bad enrollment codes, HMAC/replay checks,
   per-controller storage grants, typed command authorization and metadata upload.
 - This still is not the completed end-to-end Automizer network product: the existing Controller
-  UIs do not yet store Network Server identities or expose the new storage browser. File-byte
-  transfer/resume, remote screen/device control, Shizuku, ADB, controller peer links and server
-  account federation remain unimplemented. See `NETWORK-SERVER.md` for setup and limits.
+  UIs do not yet store Network Server identities or expose the new storage browser. Remote
+  screen/device control, Shizuku, ADB, controller peer links and server account federation
+  remain unimplemented. Read-only file export is now available through the Network Server
+  API and minimal owner CLI, but not through the normal Controller UI.
 
 The hierarchy policy, local metadata index, Android SAF scanner, Node enrollment/check-in
-client and server metadata API are implemented and tested in this checkpoint. File-byte
-transfer/resume, Controller desktop/mobile storage browser, remote device control, Shizuku/ADB,
-controller peer links and account federation remain future delivery steps and must not be
-represented as working until implemented and tested.
+client and server metadata API are implemented and tested in this checkpoint. Controller
+desktop/mobile storage browser, remote device control, Shizuku/ADB, controller peer links
+and account federation remain future delivery steps and must not be represented as working
+until implemented and tested.
+
+## Resumable read-only file export checkpoint (31 Dec 2026)
+
+- Added a disk-backed transfer ledger and staging store in storage_transfers.py.
+  Jobs are bound to one Node, one Controller, one indexed relative path and a 24-hour
+  expiry. File size is capped at 512 MiB; chunks are 256 KiB; active jobs and reserved
+  spool bytes are quota-limited, and chunk requests are rate-limited per identity.
+- Network Server routes authorize transfer creation against the exact Controller's
+  storage.read grant and the Node's current indexed file metadata. The Node receives
+  only a typed storage.transfer.prepare job; no arbitrary path or shell command is
+  accepted from the Controller.
+- The Node uploads sequential chunks using its existing HMAC-authenticated identity.
+  Repeated identical chunks are idempotent; gaps, conflicting retries, wrong Node IDs,
+  invalid offsets and oversized chunks are rejected. A final SHA-256 check is required
+  before the staged file becomes downloadable.
+- Controllers can inspect job state and retrieve bounded chunks only when the same
+  Controller/Node storage.read grant is still active. Revoking that grant or either
+  identity cancels jobs and removes staged bytes.
+- The Android Node resolves the indexed relative path inside its persisted read-only SAF
+  tree, streams the file, resumes at the server-confirmed chunk boundary, verifies
+  indexed size/hash and reports completion. Failed network operations leave the command
+  unacknowledged so the server can redeliver it.
+- network_admin.py download waits for completion, verifies each chunk and the final hash,
+  rejects destination traversal/symlinks and writes through a temporary sibling before
+  atomic replacement. This is a minimal CLI client, not yet the normal Controller UI.
+- Fake/unit coverage includes transfer resume, retries, integrity, quotas, cancellation,
+  revocation, path safety and a complete authenticated Node-to-Controller route round-trip.
+  The OPPO device and public HTTPS server have not been used for a live transfer.

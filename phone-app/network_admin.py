@@ -13,10 +13,13 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import hmac
 import json
 import os
+import re
+import tempfile
 import secrets
 import ssl
 import time
@@ -99,6 +102,92 @@ def save_controller(data: dict) -> Path:
     return path
 
 
+def download_node_file(server: str, credentials: dict, node_id: str, volume_id: str,
+                      source_path: str, destination_root: Path,
+                      relative_destination: str, timeout: int = 1800,
+                      overwrite: bool = False, job_id: str = "") -> dict:
+    if not isinstance(source_path, str) or not source_path or source_path.startswith("/") or "\\" in source_path:
+        raise ValueError("Source path must be relative to the indexed Node volume.")
+    if any(part in {"", ".", ".."} for part in source_path.split("/")):
+        raise ValueError("Source path contains an unsafe component.")
+    if not isinstance(relative_destination, str) or not relative_destination or "\\" in relative_destination:
+        raise ValueError("Destination must be a relative path beneath --destination-root.")
+    parts = relative_destination.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValueError("Destination path contains an unsafe component.")
+
+    root = destination_root.expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    parent = root
+    for part in parts[:-1]:
+        parent = parent / part
+        if parent.exists() and parent.is_symlink():
+            raise ValueError("Destination path cannot traverse a symbolic link.")
+        parent.mkdir(exist_ok=True)
+        if not parent.resolve().is_relative_to(root):
+            raise ValueError("Destination escaped the selected root.")
+    target = parent / parts[-1]
+    if target.is_symlink():
+        raise ValueError("Destination file cannot be a symbolic link.")
+    if target.exists() and not overwrite:
+        raise FileExistsError("Destination already exists; pass --overwrite to replace it.")
+
+    device = urllib.parse.quote(node_id, safe="")
+    base = f"/api/controller/nodes/{device}"
+    if job_id:
+        if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+            raise ValueError("Transfer job ID is invalid.")
+        job = request(server, "GET", f"{base}/transfers/{job_id}", controller=credentials)
+        if job.get("path") != source_path or job.get("volume_id") != volume_id:
+            raise ValueError("The supplied transfer job belongs to a different file or volume.")
+    else:
+        job = request(server, "POST", base + "/transfers",
+                      {"volume_id": volume_id, "path": source_path}, controller=credentials)
+        job_id = job["job_id"]
+    deadline = time.monotonic() + max(1, min(timeout, 24 * 60 * 60))
+    while job.get("status") != "complete":
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Transfer {job_id} is still {job.get('status', 'pending')}; resume with --job-id {job_id}.")
+        time.sleep(2)
+        job = request(server, "GET", f"{base}/transfers/{job_id}", controller=credentials)
+        if job.get("status") in {"cancelled", "expired", "failed"}:
+            raise RuntimeError(f"Node transfer ended with status {job['status']}.")
+
+    size = int(job["size"])
+    chunk_size = int(job["chunk_size"])
+    if not 1 <= chunk_size <= 1024 * 1024 or not 0 <= size <= 512 * 1024 * 1024:
+        raise ValueError("Server transfer manifest exceeds the Controller's limits.")
+    digest = hashlib.sha256()
+    fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".part", dir=parent)
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            count = (size + chunk_size - 1) // chunk_size
+            for index in range(count):
+                chunk = request(server, "GET",
+                    f"{base}/transfers/{job_id}/chunks/{index}", controller=credentials)
+                data = base64.b64decode(chunk.get("data_b64", ""), validate=True)
+                offset = index * chunk_size
+                expected = min(chunk_size, size - offset)
+                if chunk.get("offset") != offset or len(data) != expected:
+                    raise ValueError("Server returned an incomplete or out-of-order file chunk.")
+                if hashlib.sha256(data).hexdigest() != chunk.get("chunk_sha256"):
+                    raise ValueError("Downloaded chunk failed its SHA-256 check.")
+                output.write(data)
+                digest.update(data)
+            output.flush()
+            os.fsync(output.fileno())
+        actual = digest.hexdigest()
+        if actual != job.get("sha256"):
+            raise ValueError("Downloaded file failed its final SHA-256 check.")
+        if target.exists() and not overwrite:
+            raise FileExistsError("Destination appeared during transfer; refusing to overwrite it.")
+        os.replace(temp_path, target)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return {"job_id": job_id, "path": str(target), "size": size, "sha256": actual}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Owner tools for Automizer Network Server")
     parser.add_argument("--server", required=True, help="Base URL, for example https://network.example")
@@ -126,6 +215,17 @@ def main() -> int:
     scan.add_argument("--controller-file", type=Path, required=True)
     scan.add_argument("--node-id", required=True)
 
+    download = sub.add_parser("download")
+    download.add_argument("--controller-file", type=Path, required=True)
+    download.add_argument("--node-id", required=True)
+    download.add_argument("--volume", default="selected-folder")
+    download.add_argument("--path", required=True, help="Relative path inside the Node's selected folder")
+    download.add_argument("--destination-root", type=Path, required=True)
+    download.add_argument("--destination", required=True, help="Relative destination beneath --destination-root")
+    download.add_argument("--timeout", type=int, default=1800)
+    download.add_argument("--overwrite", action="store_true")
+    download.add_argument("--job-id", default="", help="Resume or retrieve an existing transfer job")
+
     remove = sub.add_parser("remove-grant")
     remove.add_argument("--controller-file", type=Path, required=True)
     remove.add_argument("--node-id", required=True)
@@ -147,7 +247,6 @@ def main() -> int:
         print("Keep the credential file private. It grants the Controller the identity it was issued.")
         return 0
 
-    credentials = load_controller(args.controller_file)
     if args.action in {"revoke-node", "revoke-controller"}:
         principal_type = "node" if args.action == "revoke-node" else "controller"
         principal_id = args.node_id if principal_type == "node" else args.controller_id
@@ -155,6 +254,7 @@ def main() -> int:
             "principal_type": principal_type, "principal_id": principal_id,
         }, token=admin_token())
     else:
+        credentials = load_controller(args.controller_file)
         if credentials["server_url"].rstrip("/") != args.server.rstrip("/"):
             raise ValueError("Controller credential file belongs to a different server URL.")
         if args.action == "grant":
@@ -178,6 +278,11 @@ def main() -> int:
             result = request(args.server, "GET",
                              f"/api/controller/nodes/{urllib.parse.quote(args.node_id, safe='')}/storage?{query}",
                              controller=credentials)
+        elif args.action == "download":
+            result = download_node_file(
+                args.server, credentials, args.node_id, args.volume, args.path,
+                args.destination_root, args.destination, args.timeout, args.overwrite, args.job_id,
+            )
         else:
             target = f"/api/controller/nodes/{urllib.parse.quote(args.node_id, safe='')}/commands"
             result = request(args.server, "POST", target,

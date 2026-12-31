@@ -102,6 +102,16 @@ storage scan, remove an individual grant, or revoke a Node/Controller identity:
 
     ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com scan --controller-file <controller-file> --node-id <node-id>
 
+Download a file from an indexed Node path to a destination beneath an explicit local root:
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com download --controller-file <controller-file> --node-id <node-id> --volume selected-folder --path Download/report.pdf --destination-root "$env:USERPROFILE\Downloads\Automizer-Node" --destination report.pdf
+
+The download waits for the Node's authenticated outbound check-in, then retrieves the
+completed file in bounded chunks. If the CLI times out, rerun it with --job-id <job-id>
+from the timeout message to resume the same transfer rather than create another one.
+It refuses path traversal and overwrites unless --overwrite is supplied. The Node reads
+only from the owner's persisted read-only SAF tree grant; PC files are not uploaded to the phone.
+
     ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com remove-grant --controller-file <controller-file> --node-id <node-id> --capabilities storage.read
 
     ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com revoke-node --node-id <node-id>
@@ -118,10 +128,17 @@ inside their normal interfaces.
 
 ## Explicit limits
 
-This checkpoint does not implement file-byte transfer, resumable transfers,
-two-way sync, remote screen/accessibility control, ADB/Shizuku command execution,
-controller-to-controller mutual links, ownership/account federation, or a
-server management dashboard. The API rejects all node commands except the typed
-storage.scan action. Scopes for capabilities not implemented by the service
-cannot be granted. A Node cannot browse, control, or send commands to another
-Node; only the server routes a controller's separately authorized requests.
+The Network Server now supports read-only Node-to-Controller file export with
+256 KiB chunks, sequential resume after an interrupted Node upload, per-chunk
+and whole-file SHA-256 verification, 120 chunk requests/minute per identity,
+bounded file/concurrency/spool quotas, job expiry, cancellation, and server-side
+staging cleanup. The typed Node
+commands are storage.scan and storage.transfer.prepare; both are scoped to
+the Controller's individual grant for that Node.
+
+Still not implemented: two-way sync or remote writes/deletes, Controller
+desktop/mobile UI integration, remote screen/accessibility control, ADB/Shizuku
+command execution, controller-to-controller mutual links, ownership/account
+federation, and a server management dashboard. The CLI is the current minimal
+Controller transfer client. A Node cannot browse, control, or send commands to
+another Node; only the server routes a Controller's separately authorized requests.

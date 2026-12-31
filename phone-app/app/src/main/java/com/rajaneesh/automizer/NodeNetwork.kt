@@ -166,6 +166,10 @@ object NodeNetwork {
                         shouldScan = true
                         JSONObject().put("ok", true).put("message", "Storage scan scheduled.")
                     }
+                    "storage.transfer.prepare" -> {
+                        uploadTransfer(context, command.optJSONObject("args") ?: JSONObject())
+                        JSONObject().put("ok", true).put("message", "File transfer completed.")
+                    }
                     else -> JSONObject().put("ok", false).put("error", "Unsupported command.")
                 }
                 if (id.isNotBlank()) commandResults.add(id to result)
@@ -186,6 +190,125 @@ object NodeNetwork {
             prefs(context).edit().putString("last_status", "Offline · " + (error.message?.take(100) ?: "connection failed")).apply()
             throw error
         }
+    }
+
+    /** Execute one server-issued, read-only export from the persisted SAF tree grant. */
+    private suspend fun uploadTransfer(context: Context, args: JSONObject) {
+        val jobId = args.getString("job_id")
+        require(jobId.matches(Regex("[0-9a-f]{32}"))) { "Transfer job ID is invalid." }
+        val volumeId = args.getString("volume_id")
+        require(volumeId.matches(Regex("[A-Za-z0-9._:-]{1,128}"))) { "Transfer volume is invalid." }
+        val relativePath = args.getString("path")
+        require(relativePath.isNotBlank() && !relativePath.startsWith("/") &&
+            !relativePath.contains("\\") && relativePath.split("/").none { it.isBlank() || it == "." || it == ".." }) {
+            "Transfer path is unsafe."
+        }
+        val expectedSize = args.getLong("size")
+        require(expectedSize in 0..(512L * 1024L * 1024L)) { "Transfer size exceeds the Node limit." }
+        val chunkSize = args.getInt("chunk_size")
+        require(chunkSize == 256 * 1024) { "Server transfer chunk size is unsupported." }
+
+        val status = signedRequest(context, "GET", "/api/node/transfers/$jobId", JSONObject())
+        require(status.optLong("size", -1) == expectedSize &&
+            status.optString("path") == relativePath &&
+            status.optString("volume_id") == volumeId) {
+            "Transfer job does not match the requested file."
+        }
+        if (status.optString("status") == "complete") return
+        require(status.optString("status") in setOf("pending", "uploading")) {
+            "Transfer job is no longer active."
+        }
+        val tree = NodeSetupStore.selectedFolder(context)
+            ?: error("Selected storage permission was revoked; repair Node setup.")
+        val fileUri = resolveTreePath(context, tree, relativePath)
+        val received = status.optLong("received_bytes", -1)
+        require(received in 0..expectedSize &&
+            (received == expectedSize || received % chunkSize == 0L)) {
+            "Server transfer resume offset is invalid."
+        }
+        val resumeChunk = (received / chunkSize).toInt()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val input = context.contentResolver.openInputStream(fileUri)
+            ?: error("Android could not open the selected file.")
+        input.use { stream ->
+            var offset = 0L
+            var chunkIndex = 0
+            while (offset < expectedSize) {
+                val length = minOf(chunkSize.toLong(), expectedSize - offset).toInt()
+                val buffer = ByteArray(length)
+                var read = 0
+                while (read < length) {
+                    val count = stream.read(buffer, read, length - read)
+                    if (count < 0) error("File became shorter during transfer.")
+                    read += count
+                }
+                digest.update(buffer)
+                if (chunkIndex >= resumeChunk) {
+                    val chunkPath = "/api/node/transfers/$jobId/chunks/$chunkIndex"
+                    signedRequest(context, "POST", chunkPath,
+                        JSONObject().put("offset", offset)
+                            .put("data_b64", Base64.encodeToString(buffer, Base64.NO_WRAP)))
+                }
+                offset += length
+                chunkIndex++
+            }
+            require(stream.read() == -1) { "File changed size during transfer." }
+        }
+        val actualHash = digest.digest().toHex()
+        val expectedHash = status.optString("sha256")
+        require(expectedHash.isBlank() || expectedHash == actualHash) {
+            "File changed since its storage metadata was indexed."
+        }
+        signedRequest(context, "POST", "/api/node/transfers/$jobId/complete",
+            JSONObject().put("sha256", actualHash))
+    }
+
+    private fun resolveTreePath(context: Context, tree: Uri, relativePath: String): Uri {
+        var documentId = DocumentsContract.getTreeDocumentId(tree)
+        var parentPath = ""
+        for (segment in relativePath.split("/")) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
+            val matches = mutableListOf<String>()
+            val indexedPaths = HashSet<String>()
+            context.contentResolver.query(
+                children,
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null, null, null,
+            )?.use { cursor ->
+                val idColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                require(idColumn >= 0 && nameColumn >= 0) { "Storage provider returned incomplete file metadata." }
+                while (cursor.moveToNext()) {
+                    val childId = cursor.getString(idColumn) ?: continue
+                    val originalName = cursor.getString(nameColumn).orEmpty()
+                    val name = originalName.replace("/", "_").replace("\\", "_")
+                        .map { if (it.code < 32 || it.code == 127) '_' else it }.joinToString("")
+                        .trim().take(255)
+                    if (name.isBlank() || name == "." || name == "..") continue
+                    val siblingPath = if (parentPath.isEmpty()) name else "$parentPath/$name"
+                    var indexedPath = siblingPath
+                    if (!indexedPaths.add(indexedPath)) {
+                        val suffix = MessageDigest.getInstance("SHA-256")
+                            .digest(childId.toByteArray()).take(4).joinToString("") { "%02x".format(it) }
+                        indexedPath = "$siblingPath~$suffix"
+                        var serial = 2
+                        while (!indexedPaths.add(indexedPath)) {
+                            indexedPath = "$siblingPath~$suffix-$serial"
+                            serial++
+                        }
+                    }
+                    if (indexedPath.substringAfterLast("/") == segment) matches.add(childId)
+                }
+            } ?: error("Storage provider could not list a selected folder.")
+            require(matches.size == 1) {
+                if (matches.isEmpty()) "File no longer exists in the selected folder."
+                else "Storage provider returned ambiguous duplicate file names."
+            }
+            documentId = matches.single()
+            parentPath = if (parentPath.isEmpty()) segment else "$parentPath/$segment"
+        }
+        return DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
     }
 
     private suspend fun signedRequest(context: Context, method: String, path: String, body: JSONObject): JSONObject =
