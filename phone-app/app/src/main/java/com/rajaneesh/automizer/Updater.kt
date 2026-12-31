@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.compose.runtime.getValue
@@ -36,12 +37,14 @@ object Updater {
                 } else if (manual || newest > tried) {
                     tried = newest
                     status = "Downloading version $newest…"
+                    val keepDebuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+                    val desiredAssetName = if (keepDebuggable) "automizer-debuggable.apk" else "automizer.apk"
                     val assets = release.getJSONArray("assets")
-                    val productionAsset = (0 until assets.length())
+                    val desiredAsset = (0 until assets.length())
                         .map { assets.getJSONObject(it) }
-                        .firstOrNull { it.optString("name") == "automizer.apk" }
-                        ?: error("Release is missing the production automizer.apk asset")
-                    install(context, productionAsset.getString("browser_download_url"))
+                        .firstOrNull { it.optString("name") == desiredAssetName }
+                        ?: error("Release is missing the required $desiredAssetName asset")
+                    install(context, desiredAsset.getString("browser_download_url"))
                     status = "Installing version $newest…"
                 }
             }
