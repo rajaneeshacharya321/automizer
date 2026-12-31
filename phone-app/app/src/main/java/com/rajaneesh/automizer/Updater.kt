@@ -36,7 +36,12 @@ object Updater {
                 } else if (manual || newest > tried) {
                     tried = newest
                     status = "Downloading version $newest…"
-                    install(context, release.getJSONArray("assets").getJSONObject(0).getString("browser_download_url"))
+                    val assets = release.getJSONArray("assets")
+                    val productionAsset = (0 until assets.length())
+                        .map { assets.getJSONObject(it) }
+                        .firstOrNull { it.optString("name") == "automizer.apk" }
+                        ?: error("Release is missing the production automizer.apk asset")
+                    install(context, productionAsset.getString("browser_download_url"))
                     status = "Installing version $newest…"
                 }
             }

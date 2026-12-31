@@ -38,6 +38,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
+        // Same app ID and release key as production, but explicitly debuggable so
+        // Android exposes Automizer in Developer options > Select debug app.
+        // Keep this separate: ordinary users must continue receiving the safer release.
+        create("debuggableRelease") {
+            initWith(getByName("release"))
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     compileOptions {
