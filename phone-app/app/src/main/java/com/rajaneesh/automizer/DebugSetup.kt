@@ -70,7 +70,8 @@ fun RemotePhoneScreen() {
                 PanelTitle("ADB power and recovery")
                 Text(
                     "Phone restart and ADB screen-off/wake are separate PCBridge actions. " +
-                        "They require this phone to be paired through Android Wireless debugging or USB debugging."
+                        "They require this phone to be paired through Android Wireless debugging or USB debugging.",
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 Outline("Set up debugging", Modifier.fillMaxWidth()) {
                     AppState.push(Page.DebugSetupPage)

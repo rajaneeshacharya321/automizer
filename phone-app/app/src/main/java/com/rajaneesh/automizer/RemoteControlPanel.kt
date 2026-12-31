@@ -162,7 +162,7 @@ fun RemoteControlPanel() {
     }
 
     Sheet {
-        PanelTitle("Remote phone control")
+        PanelTitle("Registration & permissions")
         Text(
             "Control this phone from the paired PC across networks. The phone makes the connection; no ADB or " +
                 "same-Wi-Fi connection is required. Each session is visible, owner-started and limited to 10 minutes.",
