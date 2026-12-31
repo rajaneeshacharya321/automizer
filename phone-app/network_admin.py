@@ -103,12 +103,15 @@ def save_controller(data: dict) -> Path:
     return path
 
 
-def request_bridge_status(server: str, credentials: dict, node_id: str,
-                          timeout: int = 90, poll_interval: float = 1.5) -> dict:
+def request_typed_device_command(server: str, credentials: dict, node_id: str,
+                                  action: str, timeout: int = 90,
+                                  poll_interval: float = 1.5) -> dict:
+    if action not in {"device.bridge.status", "device.screen.lock"}:
+        raise ValueError("Unsupported typed device operation.")
     node = urllib.parse.quote(node_id, safe="")
     command_path = f"/api/controller/nodes/{node}/commands"
     queued = request(server, "POST", command_path,
-                     {"action": "device.bridge.status", "args": {}}, controller=credentials)
+                     {"action": action, "args": {}}, controller=credentials)
     command_id = queued["command_id"]
     status_path = f"/api/controller/nodes/{node}/commands/{command_id}/status"
     deadline = time.monotonic() + max(1, min(timeout, 110))
@@ -120,6 +123,20 @@ def request_bridge_status(server: str, credentials: dict, node_id: str,
             return {**result, "status": "pending",
                     "message": f"Node has not replied yet; command {command_id} expires shortly."}
         time.sleep(poll_interval)
+
+
+def request_bridge_status(server: str, credentials: dict, node_id: str,
+                          timeout: int = 90, poll_interval: float = 1.5) -> dict:
+    return request_typed_device_command(
+        server, credentials, node_id, "device.bridge.status", timeout, poll_interval,
+    )
+
+
+def request_screen_lock(server: str, credentials: dict, node_id: str,
+                        timeout: int = 30, poll_interval: float = 1.5) -> dict:
+    return request_typed_device_command(
+        server, credentials, node_id, "device.screen.lock", timeout, poll_interval,
+    )
 
 
 def download_node_file(server: str, credentials: dict, node_id: str, volume_id: str,
@@ -240,6 +257,11 @@ def main() -> int:
     bridge.add_argument("--node-id", required=True)
     bridge.add_argument("--timeout", type=int, default=90)
 
+    lock = sub.add_parser("screen-lock")
+    lock.add_argument("--controller-file", type=Path, required=True)
+    lock.add_argument("--node-id", required=True)
+    lock.add_argument("--timeout", type=int, default=30)
+
     download = sub.add_parser("download")
     download.add_argument("--controller-file", type=Path, required=True)
     download.add_argument("--node-id", required=True)
@@ -310,6 +332,8 @@ def main() -> int:
             )
         elif args.action == "bridge-status":
             result = request_bridge_status(args.server, credentials, args.node_id, args.timeout)
+        elif args.action == "screen-lock":
+            result = request_screen_lock(args.server, credentials, args.node_id, args.timeout)
         else:
             target = f"/api/controller/nodes/{urllib.parse.quote(args.node_id, safe='')}/commands"
             result = request(args.server, "POST", target,

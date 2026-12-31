@@ -279,6 +279,7 @@ fun NodeRoot() {
                 NodeSetupCard("What this check does",
                     "Automizer checks the real Shizuku binder and its permission, then reads the actual privilege UID through the Shizuku API. This does not execute a shell command or enable arbitrary remote shell access.")
                 NodeShizukuPanel()
+                NodeDeviceLockPanel()
                 Text("You can finish Node setup without Shizuku. You can return to this status from the Node home screen later.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -363,6 +364,7 @@ private fun NodeSplash(
         Text(NodeNetwork.serverUrl(LocalContext.current), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         NodeShizukuPanel()
+        NodeDeviceLockPanel()
         updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(26.dp))
         Outline("Check for updates", Modifier.fillMaxWidth(), onClick = onUpdate)
@@ -422,6 +424,36 @@ private fun NodeShizukuPanel() {
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun NodeDeviceLockPanel() {
+    val context = LocalContext.current
+    var active by remember { mutableStateOf(NodeDeviceActions.isLockPermissionActive(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(3_000L)
+            active = NodeDeviceActions.isLockPermissionActive(context)
+        }
+    }
+    Panel {
+        Text("Optional remote screen lock", style = MaterialTheme.typography.titleMedium)
+        NodeStatusRow("Device Administrator", if (active) "Granted" else "Not enabled")
+        Text(
+            if (active) {
+                "A Controller still needs the separate device.screen.lock grant before it can request a screen lock. Unlocking always requires the phone's normal PIN, pattern or password."
+            } else {
+                "Enable only if you want an individually authorized Controller to lock this phone. Android will show its own confirmation. Automizer cannot remotely bypass your lock screen."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!active) {
+            Outline("Enable Device Administrator", Modifier.fillMaxWidth()) {
+                runCatching { context.startActivity(NodeDeviceActions.lockSetupIntent(context)) }
+            }
+        }
     }
 }
 

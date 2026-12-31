@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from network_admin import download_node_file, request_bridge_status
+from network_admin import download_node_file, request_bridge_status, request_screen_lock
 
 
 class ControllerDownloadTests(unittest.TestCase):
@@ -25,6 +25,21 @@ class ControllerDownloadTests(unittest.TestCase):
         self.assertEqual(request.call_args_list[0].args[3],
                          {"action": "device.bridge.status", "args": {}})
         self.assertEqual(request.call_args_list[1].args[1], "GET")
+
+    def test_screen_lock_cli_never_accepts_custom_shell_payload(self):
+        responses = [
+            {"command_id": "d" * 32, "status": "pending"},
+            {"command_id": "d" * 32, "status": "completed",
+             "result": {"ok": False, "status": "needs_owner_setup"}},
+        ]
+        with patch("network_admin.request", side_effect=responses) as request:
+            result = request_screen_lock(
+                "https://network.example", {"controller_id": "controller-x"},
+                "node-x", timeout=5, poll_interval=0,
+            )
+        self.assertEqual(result["result"]["status"], "needs_owner_setup")
+        self.assertEqual(request.call_args_list[0].args[3],
+                         {"action": "device.screen.lock", "args": {}})
 
     def test_download_writes_only_after_hash_verification(self):
         payload = b"exported phone bytes"

@@ -194,13 +194,13 @@ class NetworkServerTests(unittest.TestCase):
         body, headers = self.sign(other["controller_id"], other["controller_secret"], "GET", status_path,
                                   nonce="a666666666666666")
         status, _ = self.app.handle("GET", status_path, {}, headers, body)
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 404)
 
         self.store.revoke_grants(controller_id, node_id, ["device.bridge.status"])
         body, headers = self.sign(controller_id, controller["controller_secret"], "GET", status_path,
                                   nonce="a777777777777777")
         status, _ = self.app.handle("GET", status_path, {}, headers, body)
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 404)
 
     def test_bridge_status_command_expires_quickly(self):
         node = self.enroll()
@@ -215,6 +215,40 @@ class NetworkServerTests(unittest.TestCase):
             self.store.db.commit()
         status = self.store.controller_command_status(controller_id, node["device_id"], queued["command_id"])
         self.assertEqual(status["status"], "expired")
+
+    def test_screen_lock_is_separately_granted_typed_and_revocable(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "Lock PC"},
+                                  {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        node_id = node["device_id"]
+        path = f"/api/controller/nodes/{node_id}/commands"
+        body, headers = self.sign(controller_id, controller["controller_secret"], "POST", path,
+                                  {"action": "device.screen.lock", "args": {}})
+        status, _ = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 403)
+
+        self.store.grant(controller_id, node_id, ["device.screen.lock"])
+        body, headers = self.sign(controller_id, controller["controller_secret"], "POST", path,
+                                  {"action": "device.screen.lock", "args": {"delay": 10}},
+                                  nonce="b111111111111111")
+        status, _ = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 400)
+
+        body, headers = self.sign(controller_id, controller["controller_secret"], "POST", path,
+                                  {"action": "device.screen.lock", "args": {}},
+                                  nonce="b222222222222222")
+        status, queued = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 202)
+        self.assertLessEqual(queued["expires_at"] - time.time(), 60)
+
+        self.store.revoke_grants(controller_id, node_id, ["device.screen.lock"])
+        with self.store.lock:
+            remaining = self.store.db.execute(
+                "SELECT COUNT(*) AS n FROM commands WHERE command_id=?",
+                (queued["command_id"],),
+            ).fetchone()["n"]
+        self.assertEqual(remaining, 0)
 
     def test_capability_revocation_takes_effect_immediately(self):
         node = self.enroll()

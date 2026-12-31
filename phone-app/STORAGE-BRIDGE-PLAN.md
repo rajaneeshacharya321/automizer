@@ -2,9 +2,10 @@
 
 Status: architecture, local persistence/policy layer, standalone Android Node package,
 authenticated Node metadata transport, read-only resumable Node-to-Controller file export,
-optional local Shizuku readiness/setup, and server-routed typed Shizuku status reporting are
-present. The Controller desktop/mobile UIs are not yet integrated with the new Network Server.
-Remote Shizuku shell/device commands, two-way sync and remote device-control routes are not enabled.
+optional local Shizuku readiness/setup, server-routed typed Shizuku status reporting, and
+a separately granted one-shot Android screen-lock operation are present. The Controller
+desktop/mobile UIs are not yet integrated with the new Network Server. Remote Shizuku shell
+commands, remote unlock, two-way sync and other remote device-control routes are not enabled.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -434,8 +435,27 @@ until implemented and tested.
   when that Controller's status grant is revoked.
 - The Node independently checks its live Shizuku binder and permission when handling the
   request. The response contains a readiness enum and UID 0/2000 where available. No shell
-  command string, arbitrary argument, remote reboot, unlock or screen action is accepted.
+  command string, arbitrary argument, remote reboot, unlock or screen-input action is accepted.
+  The separately scoped device.screen.lock operation is implemented in the next checkpoint.
 - Server tests cover missing grant, malformed arguments, command delivery/result, ownership,
   expiry and revocation; CLI tests cover typed request and result polling. Full Python suite
   passes. Android Node and Controller release builds pass. No live phone/server request was
   performed. The normal Controller UI remains unintegrated.
+
+## Owner-approved one-shot screen-lock checkpoint (31 Dec 2026)
+
+- Re-enabled the existing DeviceAdminReceiver only in the Node manifest, using the
+  existing force-lock admin policy. Controller manifest and admin settings remain unchanged.
+- Node setup/splash explains the optional permission and opens Android's own Device
+  Administrator confirmation screen. It is never activated silently.
+- Added the exact typed action device.screen.lock with no arguments. It requires a separate
+  per-Controller grant and expires after 60 seconds. Revocation removes queued lock requests.
+- The Node independently checks Device Administrator activation and calls only
+  DevicePolicyManager.lockNow. Missing owner activation returns needs_owner_setup; Android
+  permission errors are reported rather than hidden. No arbitrary shell command is involved.
+- Android requires strong authentication (PIN, pattern or password) after a lock. Remote
+  unlock/bypass is not implemented and is not promised. If no secure lock method is configured,
+  Android may only put the device to sleep; the phone owner must configure its own lock screen.
+- CLI: network_admin.py screen-lock. Fake tests cover separate grant, exact empty arguments,
+  short expiry, revocation and CLI result polling. No live phone action or Device Admin
+  activation was performed.

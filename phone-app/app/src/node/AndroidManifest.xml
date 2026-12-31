@@ -51,7 +51,17 @@
             tools:node="remove" />
         <receiver
             android:name=".Admin"
-            tools:node="remove" />
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN"
+            tools:node="replace">
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/admin" />
+        </receiver>
 
         <receiver
             android:name=".NodeBootReceiver"

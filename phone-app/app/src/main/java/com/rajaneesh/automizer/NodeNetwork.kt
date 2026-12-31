@@ -183,6 +183,12 @@ object NodeNetwork {
                             .put("detail", bridge.detail)
                             .put("checked_at", System.currentTimeMillis())
                     }
+                    "device.screen.lock" -> {
+                        require((command.optJSONObject("args") ?: JSONObject()).length() == 0) {
+                            "Screen lock accepts no arguments."
+                        }
+                        NodeDeviceActions.lockNow(context)
+                    }
                     else -> JSONObject().put("ok", false).put("error", "Unsupported command.")
                 }
                 if (id.isNotBlank()) commandResults.add(id to result)

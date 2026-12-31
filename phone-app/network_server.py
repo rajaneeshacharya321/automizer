@@ -30,7 +30,9 @@ from storage_transfers import TransferError, TransferStore
 MAX_BODY = 6 * 1024 * 1024
 MAX_CLOCK_SKEW = 300
 # Only scopes backed by working endpoints are grantable in this release.
-ALLOWED_CAPABILITIES = frozenset({"storage.read", "storage.sync", "device.bridge.status"})
+ALLOWED_CAPABILITIES = frozenset({
+    "storage.read", "storage.sync", "device.bridge.status", "device.screen.lock",
+})
 
 
 class NetworkError(ValueError):
@@ -216,6 +218,11 @@ class NetworkStore:
                     "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='device.bridge.status'",
                     (controller_id, device_id),
                 )
+            if "device.screen.lock" in capabilities:
+                self.db.execute(
+                    "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='device.screen.lock'",
+                    (controller_id, device_id),
+                )
             self.db.commit()
         return {"controller_id": controller_id, "device_id": device_id,
                 "revoked_capabilities": sorted(set(capabilities))}
@@ -334,13 +341,16 @@ class NetworkStore:
                 raise NetworkError("Transfer command does not match its server-issued job.")
         elif action == "device.bridge.status" and not args:
             required = "device.bridge.status"
+        elif action == "device.screen.lock" and not args:
+            required = "device.screen.lock"
         else:
             raise NetworkError("Unsupported Node command or arguments.")
         if not self.has_grant(controller_id, device_id, required):
             raise NetworkError(f"This controller lacks the {required} grant.", 403)
         command_id = uuid.uuid4().hex
         now = _now()
-        expires_at = now + (120 if action == "device.bridge.status" else 900)
+        expires_at = now + (60 if action == "device.screen.lock" else
+                            120 if action == "device.bridge.status" else 900)
         if action == "storage.transfer.prepare":
             expires_at = self.transfers.status(controller_id, device_id, args["job_id"])["expires_at"]
         with self.lock:
@@ -353,16 +363,20 @@ class NetworkStore:
         return {"command_id": command_id, "status": "pending", "expires_at": expires_at}
 
     def controller_command_status(self, controller_id: str, device_id: str, command_id: str) -> dict:
-        if not self.has_grant(controller_id, device_id, "device.bridge.status"):
-            raise NetworkError("Controller lacks the device.bridge.status grant for this Node.", 403)
         with self.lock:
             row = self.db.execute(
                 """SELECT command_id,action,status,result_json,created_at,expires_at
                    FROM commands WHERE command_id=? AND controller_id=? AND device_id=?""",
                 (command_id, controller_id, device_id),
             ).fetchone()
-        if not row or row["action"] != "device.bridge.status":
-            raise NetworkError("Bridge status request was not found.", 404)
+        required = {
+            "device.bridge.status": "device.bridge.status",
+            "device.screen.lock": "device.screen.lock",
+        }.get(row["action"] if row else "")
+        if not row or not required:
+            raise NetworkError("Typed device command was not found.", 404)
+        if not self.has_grant(controller_id, device_id, required):
+            raise NetworkError(f"Controller lacks the {required} grant for this Node.", 403)
         status = row["status"]
         if status != "completed" and row["expires_at"] <= _now():
             status = "expired"
@@ -539,7 +553,10 @@ class NetworkApplication:
                         return 200, self.store.controller_command_status(principal_id, device_id, parts[6])
                     if method == "POST" and len(parts) == 6 and parts[5] == "commands":
                         action = data.get("action")
-                        required = "device.bridge.status" if action == "device.bridge.status" else "storage.sync"
+                        required = {
+                            "device.bridge.status": "device.bridge.status",
+                            "device.screen.lock": "device.screen.lock",
+                        }.get(action, "storage.sync")
                         if not self.store.has_grant(principal_id, device_id, required):
                             raise NetworkError(f"Controller lacks the {required} grant for this Node.", 403)
                         return 202, self.store.enqueue_command(principal_id, device_id, action, data.get("args", {}))
