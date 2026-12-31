@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PC Power</title>
+<style>body{margin:0 auto;max-width:28em;padding:16px;background:#111;color:#eee;font:17px sans-serif}
+button,input{font:inherit;padding:14px;margin:6px 0;width:100%;box-sizing:border-box}section{border-top:1px solid #333;padding:10px 0}
+input[type=checkbox]{width:auto}#st{color:#9d9}</style>
+<h2>PC Power</h2><p id="st">Loading…</p>
+<button onclick="send({action:'unlock'})">Unlock</button>
+<label><input type="checkbox" id="u" checked> Unlock after waking or restarting</label>
+<section><b>Hibernate for</b><input id="h" type="number" min="0" placeholder="hours"><input id="m" type="number" min="0" placeholder="minutes">
+<button onclick="nap()">Hibernate now</button></section>
+<section><b>Hibernate from</b><input id="f" type="time"><b>to</b><input id="t" type="time">
+<button onclick="send({action:'window',from:f.value,to:t.value},'Schedule this?')">Schedule</button></section>
+<button onclick="send({action:'cancel'})">Cancel schedule</button>
+<button onclick="send({action:'restart'},'Restart the PC now?')">Restart</button>
+<script>
+let code=localStorage.code||(localStorage.code=prompt('Pairing code')||'');
+async function call(body){
+  const r=await fetch('/api/power',{method:body?'POST':'GET',headers:{'X-Code':code},body:body&&JSON.stringify(body)});
+  if(r.status==403){localStorage.removeItem('code');throw Error('Wrong code. Reload the page.')}
+  const d=await r.json();if(d.error)throw Error(d.error);return d}
+const nice=s=>new Date(s).toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'});
+async function status(){try{const d=await call();st.textContent=d.wakeAt?(d.sleepAt?'Hibernates '+nice(d.sleepAt)+', ':'Hibernating, ')+'wakes '+nice(d.wakeAt):'PC is on. Nothing scheduled.'}
+  catch(e){st.textContent=e.message.startsWith('Wrong')?e.message:'PC not reachable (asleep or off).'}}
+async function send(c,ask){if(ask&&!confirm(ask))return;c.unlock=u.checked;
+  try{await call(c);st.textContent='Sent.';setTimeout(status,4000)}catch(e){st.textContent=e.message}}
+function nap(){const n=60*(+h.value||0)+(+m.value||0);if(n<2)return st.textContent='Enter at least 2 minutes.';
+  send({action:'hibernate',minutes:n},'Hibernate for '+n+' minutes? The PC will be offline until then.')}
+status();setInterval(status,15000);
+</script>

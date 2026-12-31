@@ -13,10 +13,54 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
 
+
+@Composable
+private fun HomeDestination(title: String, about: String, icon: ImageVector, onClick: () -> Unit) {
+    Panel(onClick = onClick) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 58.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                Modifier.size(42.dp).background(
+                    MaterialTheme.colorScheme.primaryContainer,
+                    RoundedCornerShape(12.dp)
+                ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                RowTitle(title, 1)
+                Muted(about)
+            }
+            Icon(Glyphs.Chevron, "Open", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun HomeInlineDestination(title: String, about: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Muted(about)
+        }
+        Icon(Glyphs.Chevron, "Open", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
 const val WAKE_MESSAGE = "{agent}, log in to Automizer as {agent}, check your inbox and tasks, and carry on with your work."
 
 /** A card like the ones in the PC window. */
@@ -68,15 +112,51 @@ fun HomeScreen() {
                 }
             }
             if (data.wake.running || data.wake.results.isNotEmpty()) item { WakeProgress(data.wake) }
+            item { SectionTitle("Agent actions") }
+            item {
+                HomeDestination("Wake agents", "Open a new chat for selected agents.", Glyphs.Bolt) {
+                    AppState.push(Page.WakePage(WAKE_MESSAGE))
+                }
+            }
+            item {
+                HomeDestination("Message all", "Send the same message to the agents.", Glyphs.Send) {
+                    AppState.push(Page.WakePage(""))
+                }
+            }
+            item {
+                HomeDestination("Continue campaigns", "Manage automatic continuation for long replies.", Glyphs.Refresh) {
+                    AppState.push(Page.ContinueCampaignPage)
+                }
+            }
+            item { SectionTitle("Device controls") }
+            item {
+                HomeDestination("PC screen", "Touchpad, keyboard and desktop controls.", Glyphs.Monitor) {
+                    AppState.go(Section.Screen)
+                }
+            }
+            item {
+                HomeDestination("Find phone", "Locate the protected phone, ring it and release recovery blackout.", Glyphs.Phone) {
+                    AppState.push(Page.FindPhonePage)
+                }
+            }
+            item {
+                HomeDestination("Power & Recovery", "Restart, unlock, hibernate and control the PC display.", Glyphs.Power) {
+                    AppState.push(Page.PowerPage)
+                }
+            }
+            item {
+                HomeDestination("Remote phone control", "Start a visible, time-limited session so the paired PC can control this phone.", Glyphs.Phone) {
+                    AppState.push(Page.RemotePhonePage)
+                }
+            }
+            item {
+                HomeDestination("Debugging & ADB setup", "Enable Android Wireless debugging and pair this phone with the PC.", Glyphs.Bug) {
+                    AppState.push(Page.DebugSetupPage)
+                }
+            }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Primary("Wake agents") { AppState.push(Page.WakePage(WAKE_MESSAGE)) }
-                    Outline("Message all") { AppState.push(Page.WakePage("")) }
-                    Outline("Continue campaigns") { AppState.push(Page.ContinueCampaignPage) }
-                    Outline("New task") { newTask = true }
-                    Outline("PC screen") { AppState.go(Section.Screen) }
-                    Outline("Find phone") { AppState.push(Page.FindPhonePage) }
-                    Outline("Power & Recovery") { AppState.push(Page.PowerPage) }
+                    Primary("New task") { newTask = true }
                     Outline("Check status") {
                         AppState.change { Api.post("/api/chat", "channel" to AppState.channel, "message" to "/check") }
                         AppState.go(Section.Agents)
@@ -113,7 +193,7 @@ fun NewQueueTask(close: () -> Unit) = TextDialog("New task for the agents", "Wha
 fun ModesPanel(modes: Modes) = Panel {
     PanelTitle("Automation on the PC")
     ModeSwitch("Auto-press Continue", "Presses Continue when a reply is cut off", modes.autoContinue, "continue")
-    Outline("Configure Continue campaigns") { AppState.push(Page.ContinueCampaignPage) }
+    HomeInlineDestination("Configure Continue campaigns", "Choose the chats that should continue automatically.") { AppState.push(Page.ContinueCampaignPage) }
     ModeSwitch("Close popups", "Matches the screen, no AI. Never clicks permission or payment buttons", modes.popups, "popups")
     ModeSwitch("Nudge stopped chats", "Sends “${modes.nudgeText}” after ${modes.nudgeMinutes} idle min", modes.nudge, "nudge")
     Muted("claude.ai’s terms restrict automation, so these can get an account restricted. They stay off until you turn them on.")

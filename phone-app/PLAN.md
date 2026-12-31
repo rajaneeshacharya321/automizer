@@ -105,7 +105,8 @@ Contract: `S:\auralis\docs\integration\PLAN.md`. Only `phone-app/` is edited. No
 - [x] Build Automizer signed APK v176 and install it over v172 on the connected OPPO CPH2285. Restarted only phone-app/server.py (not pcbridge or ngrok). The phone's remote-release button is disabled unless Auralis reports hosted recovery active.
 - [x] Tests: phone-app Python suite 74 passed; PC Auralis tool tests 45 passed; hosted server tests 30 passed; Auralis Protect unit tests and assembleDebug passed.
 - [ ] Owner acceptance: test PC blackout and local wake; test phone blackout only when ready. Do not publish/release a new APK until the owner accepts the UI and recovery behavior.
-- [ ] Next: make PC-to-phone release independent of recovery mode, then add bounded input lockdown only after platform-specific recovery tests. Remote phone control across networks must stay on authenticated outbound TLS; never expose ADB or arbitrary shell.
+- [ ] Next: make PC-to-phone blackout release independent of Auralis recovery mode, then add bounded input lockdown only after platform-specific recovery tests.
+- [ ] T-033 remote phone control is tracked separately in `REMOTE-CONTROL-PLAN.md`. It belongs to the Automizer app, uses an owner-started visible session and authenticated outbound TLS, and must not depend on Auralis recovery mode. Never expose ADB or arbitrary shell.
 
 ## UI rework: task t631 (finished by Rajaneesh3-Claude)
 
@@ -119,10 +120,26 @@ The phone uses the PC's rows, cards, buttons and headings. Commit 3fd3170, relea
 - Test scripts in `build/` (ignored by git): `uia_probe.py`, `e2e_chrome.py`.
 - Releases so far: phone-65 and phone-67 (the Java/WebView app).
 
+## Product direction (owner clarified 31 Dec 2026)
+
+Automizer is the main multifunctional AI automation and macros platform. It is intended to grow beyond the
+current PC companion into a broad system for agent workflows, macros, PC/phone control, security, recovery
+and additional automation capabilities.
+
+Auralis began as a focused lost-phone recovery idea: SMS-triggered recovery where Android/OEM support allows
+mobile data and location to be restored, location updates through multiple hosting modes, ringing, eSIM-aware
+resilience, stealthy app-level blackout and battery-preservation measures. Auralis may remain separately
+packaged or later be integrated; this plan does not force that product-packaging decision. Keep general remote
+phone control in Automizer, not in Auralis Protect.
+
+GitDock is a later, primarily PC-focused repository/Git workflow product. It is not a dependency or priority
+for the current phone-control work.
+
 ## Goal (long term)
 
-Phone and PC versions of Automizer that work together: control the PC from the phone, let AI (Claude) work on
-both, from anywhere, with several devices at once.
+Phone and PC versions of Automizer that work together across different networks: control the PC from the
+phone, let authorized AI agents work with both, and let the PC control the paired phone without requiring
+USB or same-Wi-Fi ADB. Preserve local ADB as a separate development/maintenance path.
 
 ## Timeline (🟠 = where work is now)
 
@@ -141,7 +158,8 @@ both, from anywhere, with several devices at once.
 | ⬜ | Sync project files and features between PC and phone | |
 | ⬜ | Macros on both | |
 | ⬜ | Permissions, including device admin | add with the feature that needs each |
-| ⬜ | Maybe merge Auralis into it | undecided |
+| ⬜ | Auralis packaging/integration | undecided; keep recovery separate from general remote control until the product boundary is chosen |
+| ⬜ | GitDock | later, primarily PC-focused; not a dependency for Automizer phone control |
 
 ## Log
 
@@ -173,3 +191,4 @@ both, from anywhere, with several devices at once.
 - 30 Dec (Rajaneesh72-ChatGPT): T-027 Settings now lets the owner edit the PC address. It validates HTTPS host/port input, tests the existing pairing code against the new host, pins the new certificate on success, and restores the previous host/pin on failure. Background refresh is paused during the address switch to avoid racing the pin transaction. Existing nudge, taught-button, autostart, unpair and update controls remain; signed offline build passes.
 - 30 Dec (Rajaneesh72-ChatGPT): completed T-028/T-029 using the same `Medium_Phone_API_37.0` AVD after dismissing its RAM compatibility warning (no persistent setting changed). ADB came online, boot completed and package/window services were available. Installed signed APK v172; Main remained top-resumed, no Automizer fatal exception appeared in sampled logcat, and Home/Projects/Agents/Queue/Chat/PC screen/Settings/Continue campaigns all opened. Campaign builder retained 0 selected agents; no agent send or campaign start was triggered. Phone-app Python tests: 62 passed. Built APK `versionCode=172`, `versionName=1.172`, package `com.rajaneesh.automizer`, minSdk 26; v2 signature verified. Published `phone-172` with `automizer.apk`, confirmed it is the latest public release; emulator Settings → Check for update returned `You have the latest version.` Release asset SHA-256: `e22ed3a13e2eb776f103792066542b6ec2e196d15f16616a4f28f9738e44515e`. Main branch pushed; PCBridge/ngrok were left running and untouched.
 - 30 Dec (Rajaneesh72-ChatGPT): T-714 real-handset smoke check on the owner's connected OPPO CPH2285 (Android 13). Wireless ADB reported an authorized device; installed package `com.rajaneesh.automizer` reported versionCode 172/versionName 1.172, and Settings → Check for update showed `You have the latest version.` Opened Home (PC connection green and live counts loaded), Projects, Agents, Queue, Chat, PC screen (live desktop screenshot loaded), Settings and Continue campaigns (0/27 selected). Main remained top-resumed and the sampled AndroidRuntime error log was empty. No agent was woken or messaged, no chat was sent, no campaign was started, no automation switch or permission was changed, and PCBridge/ngrok were not restarted. T-014 remains open for the owner's own acceptance/feedback.
+- 31 Dec (Rajaneesh72-ChatGPT): T-033 remote phone-control implementation slice built across Automizer's phone server, Android app and PCBridge; general control is explicitly separate from Auralis recovery. Added `REMOTE-CONTROL-PLAN.md`, with product boundaries and safety/recovery invariants. `phone-app/remote_control.py` provides a SQLite store shared by server and PCBridge, 256-bit per-device keys (max five devices), HMAC-SHA256 request authentication, 5-minute timestamp skew, nonce replay defense, bounded 10-minute default / 1-hour maximum sessions, 60-second phone heartbeat expiry, 30-second default / 60-second maximum command TTL, 20-command queue, allow-listed typed actions, per-device ownership, one-time delivery, idempotent acknowledgements, and expiring one-time screenshot frames. Windows DPAPI encrypts device keys and temporary screenshot frames at rest; Android uses AES-GCM with Android Keystore. Revocation overwrites stored secret bytes and cancels sessions. `server.py` adds paired enrollment and signed state/start/stop/poll/result/frame endpoints; command insertion is local-only through SQLite, never public HTTP. `Access.kt` implements TAP/SWIPE/TYPE_TEXT/BACK/HOME/RECENTS/STATUS and API-30+ Accessibility screenshot capture; password fields and keyguard-locked interaction are blocked. Added Android Keystore AES-GCM credentials, signed pinned-TLS client requests, 10-minute session panel, foreground polling service and persistent notification Stop. Existing PCBridge phone module adds `remote_phone_status`, `remote_phone_stop`, `remote_phone_revoke`, `remote_phone_command` and `remote_phone_screenshot`; input, screenshot and revoke actions require owner approval, while Stop is release-only. Existing USB/same-Wi-Fi ADB tools are unchanged. Tests: full phone-app Python suite **106 passed, 5 subtests**; protocol/API targeted suite **32 passed, 5 subtests**; PCBridge focused remote-phone suite **10 passed**. Full PCBridge suite printed **733 passed**, but Python crashed after pytest's summary with Windows access violation `0xC0000005` (reproduced with `PYTHONFAULTHANDLER=1`; no Python frame), so the full-suite process exit remains non-zero. Android offline `:app:assembleDebug` succeeds. Not done: no emulator or real-phone control test, no app update installed, no server/PCBridge process restart, no live screenshot, no session activation, no Git commit/push. Android 26–29 MediaProjection fallback, PC desktop GUI, remote live/emulator verification and future Auralis packaging choice remain open.

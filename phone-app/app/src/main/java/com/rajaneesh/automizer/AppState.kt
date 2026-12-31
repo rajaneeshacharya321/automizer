@@ -49,6 +49,8 @@ sealed interface Page {
     data object ContinueCampaignPage : Page
     data object FindPhonePage : Page
     data object PowerPage : Page
+    data object RemotePhonePage : Page
+    data object DebugSetupPage : Page
 }
 
 object AppState {

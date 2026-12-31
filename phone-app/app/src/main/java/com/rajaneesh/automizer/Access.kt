@@ -1,6 +1,8 @@
 package com.rajaneesh.automizer
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.app.AppOpsManager
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
@@ -8,25 +10,227 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Path
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.text.InputType
+import android.app.KeyguardManager
+import android.graphics.Bitmap
+import android.hardware.HardwareBuffer
+import android.view.Display
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
-// Declared so Android lets the owner grant them. They do nothing until a control feature uses them.
+// Declared so Android lets the owner grant them. Remote interaction is used only in a visible,
+ // explicitly started Automizer session.
 class Control : AccessibilityService() {
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
+
+    companion object {
+        @Volatile private var instance: Control? = null
+
+        fun enabled(context: Context): Boolean {
+            val services = Settings.Secure.getString(
+                context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            return services.split(':').any {
+                it.equals(
+                    ComponentName(context, Control::class.java).flattenToString(),
+                    ignoreCase = true
+                )
+            }
+        }
+
+        suspend fun captureRemoteScreenshot(maxWidth: Int): ByteArray {
+            val service = instance ?: throw IllegalStateException("Accessibility service is not connected.")
+            if (Build.VERSION.SDK_INT < 30) {
+                throw UnsupportedOperationException("Remote screenshots require Android 11 or newer on this build.")
+            }
+            if (service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+                throw IllegalStateException("Phone is locked; remote screenshots are blocked.")
+            }
+            return service.captureScreenshot(maxWidth.coerceIn(320, 1600))
+        }
+
+        suspend fun performRemote(action: String, args: org.json.JSONObject): RemoteActionResult {
+            val service = instance ?: return RemoteActionResult(false, "Accessibility service is not connected.")
+            if (action == "STATUS") return RemoteActionResult(true, "Phone is connected.")
+            if (service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) {
+                return RemoteActionResult(false, "Phone is locked; remote interaction is paused.")
+            }
+            return when (action) {
+                "BACK" -> RemoteActionResult(
+                    service.performGlobalAction(GLOBAL_ACTION_BACK),
+                    "Back action dispatched."
+                )
+                "HOME" -> RemoteActionResult(
+                    service.performGlobalAction(GLOBAL_ACTION_HOME),
+                    "Home action dispatched."
+                )
+                "RECENTS" -> RemoteActionResult(
+                    service.performGlobalAction(GLOBAL_ACTION_RECENTS),
+                    "Recent apps action dispatched."
+                )
+                "TYPE_TEXT" -> service.typeIntoFocusedField(args.optString("text"))
+                "TAP" -> service.gesture(
+                    args.optDouble("x").toFloat(), args.optDouble("y").toFloat(),
+                    args.optDouble("x").toFloat(), args.optDouble("y").toFloat(), 60L
+                )
+                "SWIPE" -> service.gesture(
+                    args.optDouble("x1").toFloat(), args.optDouble("y1").toFloat(),
+                    args.optDouble("x2").toFloat(), args.optDouble("y2").toFloat(),
+                    args.optLong("duration_ms", 300L)
+                )
+                "SCREENSHOT" -> RemoteActionResult(
+                    false, "Screen capture is not enabled yet on this build."
+                )
+                else -> RemoteActionResult(false, "Action is not supported.")
+            }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private suspend fun captureScreenshot(maxWidth: Int): ByteArray =
+        suspendCancellableCoroutine { continuation ->
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val hardwareBuffer: HardwareBuffer = screenshot.hardwareBuffer
+                        try {
+                            val source = Bitmap.wrapHardwareBuffer(hardwareBuffer, screenshot.colorSpace)
+                            if (source == null) {
+                                if (continuation.isActive) continuation.resumeWith(
+                                    Result.failure(IllegalStateException("Android did not return a screenshot bitmap."))
+                                )
+                                return
+                            }
+                            val scaled = if (source.width > maxWidth) {
+                                val height = (source.height * (maxWidth.toFloat() / source.width)).toInt().coerceAtLeast(1)
+                                Bitmap.createScaledBitmap(source, maxWidth, height, true)
+                            } else source
+                            try {
+                                var quality = 76
+                                var bytes: ByteArray
+                                do {
+                                    val output = java.io.ByteArrayOutputStream()
+                                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                                    bytes = output.toByteArray()
+                                    if (bytes.size <= remote_control_frame_limit()) break
+                                    quality -= 10
+                                } while (quality >= 46)
+                                if (bytes.size > remote_control_frame_limit()) {
+                                    if (continuation.isActive) continuation.resumeWith(
+                                        Result.failure(IllegalStateException("Screenshot is too large to send safely."))
+                                    )
+                                } else if (continuation.isActive) {
+                                    continuation.resume(bytes)
+                                }
+                            } finally {
+                                if (scaled !== source) scaled.recycle()
+                                source.recycle()
+                            }
+                        } catch (error: Exception) {
+                            if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+                        } finally {
+                            hardwareBuffer.close()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        if (continuation.isActive) continuation.resumeWith(
+                            Result.failure(IllegalStateException("Android screenshot failed (code $errorCode)."))
+                        )
+                    }
+                }
+            )
+        }
+
+    private fun remote_control_frame_limit(): Int = 1_500_000
+
+    private suspend fun typeIntoFocusedField(text: String): RemoteActionResult {
+        val root = rootInActiveWindow ?: return RemoteActionResult(false, "No active application window.")
+        val target = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return RemoteActionResult(false, "No focused input field.")
+        try {
+            if (!target.isEditable) return RemoteActionResult(false, "Focused element is not an editable field.")
+            if (target.isPassword ||
+                (target.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0 ||
+                (target.inputType and InputType.TYPE_NUMBER_VARIATION_PASSWORD) != 0 ||
+                (target.inputType and InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD) != 0
+            ) return RemoteActionResult(false, "Remote text entry is blocked in password fields.")
+            val bundle = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    text
+                )
+            }
+            val changed = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)
+            return RemoteActionResult(changed, if (changed) "Text entered." else "The field refused remote text.")
+        } finally {
+            target.recycle()
+            root.recycle()
+        }
+    }
+
+    private suspend fun gesture(
+        x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long
+    ): RemoteActionResult = suspendCancellableCoroutine { continuation ->
+        val metrics = resources.displayMetrics
+        val width = metrics.widthPixels.toFloat()
+        val height = metrics.heightPixels.toFloat()
+        val path = Path().apply {
+            moveTo(x1.coerceIn(0f, 1f) * width, y1.coerceIn(0f, 1f) * height)
+            lineTo(x2.coerceIn(0f, 1f) * width, y2.coerceIn(0f, 1f) * height)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(50L, 2000L)))
+            .build()
+        val accepted = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if (continuation.isActive) continuation.resume(RemoteActionResult(true, "Gesture completed."))
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if (continuation.isActive) continuation.resume(RemoteActionResult(false, "Gesture was cancelled."))
+                }
+            },
+            null
+        )
+        if (!accepted && continuation.isActive) {
+            continuation.resume(RemoteActionResult(false, "Android rejected the accessibility gesture."))
+        }
+    }
 }
+
+data class RemoteActionResult(val ok: Boolean, val message: String)
 
 class Notes : NotificationListenerService()
 
@@ -55,7 +259,7 @@ private fun specials(c: Context): List<Special> {
     val usage = (c.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager).checkOpNoThrow(
         AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName) == AppOpsManager.MODE_ALLOWED
     return buildList {
-        add(Special("Accessibility (tap and read the screen)", listed("enabled_accessibility_services"),
+        add(Special("Accessibility (tap and read the screen)", Control.enabled(c),
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
         add(Special("Read notifications", listed("enabled_notification_listeners"),
             Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))

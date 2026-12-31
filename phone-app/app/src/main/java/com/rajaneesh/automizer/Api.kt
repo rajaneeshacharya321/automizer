@@ -11,7 +11,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.security.cert.CertificateException
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import java.security.cert.X509Certificate
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
@@ -44,13 +47,13 @@ object Api {
     @SuppressLint("BadHostnameVerifier")
     private val anyName = HostnameVerifier { _, _ -> true }     // safe only because the exact certificate is pinned
 
-    private fun open(path: String): HttpsURLConnection =
+    private fun open(path: String, includePairingCode: Boolean = true): HttpsURLConnection =
         (URL("https://${Store.host}$path").openConnection() as HttpsURLConnection).apply {
             sslSocketFactory = sockets
             hostnameVerifier = anyName
             connectTimeout = 4000
             readTimeout = 20000
-            setRequestProperty("X-Code", Store.code)
+            if (includePairingCode) setRequestProperty("X-Code", Store.code)
         }
 
     suspend fun get(path: String): JSONObject = request(path, null)
@@ -104,6 +107,67 @@ object Api {
             throw e
         } catch (e: Exception) {
             throw ApiError(explain(e))
+        }
+    }
+
+    /** Enrol this phone after the owner explicitly enables remote control in the app. */
+    suspend fun enrollRemoteControl(): JSONObject = post("/api/remote-control/enroll")
+
+    /** Signed device request; the old pairing code is not sent after enrollment. */
+    suspend fun remotePost(
+        path: String,
+        credentials: RemoteControlCredentials.Credentials,
+        vararg fields: Pair<String, Any>,
+    ): JSONObject = withContext(Dispatchers.IO) {
+        if (path !in setOf(
+                "/api/remote-control/start", "/api/remote-control/state",
+                "/api/remote-control/stop", "/api/remote-control/poll",
+                "/api/remote-control/result", "/api/remote-control/frame"
+            )
+        ) throw ApiError("Unsupported remote-control request.", 400)
+        try {
+            val body = JSONObject().put("device_id", credentials.deviceId)
+            fields.forEach { (key, value) ->
+                body.put(key, if (value is Collection<*>) JSONArray(value) else value)
+            }
+            val bytes = body.toString().toByteArray(Charsets.UTF_8)
+            val timestamp = System.currentTimeMillis()
+            val random = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            val nonce = random.toHex()
+            val bodyHash = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
+            val signed = "v1\nPOST\n$path\n$timestamp\n$nonce\n$bodyHash".toByteArray(Charsets.UTF_8)
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(credentials.secret, "HmacSHA256"))
+            val signature = mac.doFinal(signed).toHex()
+
+            val connection = open(path, includePairingCode = false)
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("X-Control-Time", timestamp.toString())
+            connection.setRequestProperty("X-Control-Nonce", nonce)
+            connection.setRequestProperty("X-Control-Signature", signature)
+            connection.outputStream.use { it.write(bytes) }
+            val status = connection.responseCode
+            val text = (if (status < 400) connection.inputStream else connection.errorStream)
+                ?.use { it.readBytes().decodeToString() }.orEmpty()
+            connection.disconnect()
+            val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+            if (status == 401) throw ApiError("Remote-control credentials were refused. Re-enrol this phone.", 401)
+            if (status >= 400) throw ApiError(json.optString("error", "The PC answered $status."), status)
+            json
+        } catch (e: ApiError) {
+            throw e
+        } catch (e: Exception) {
+            throw ApiError(explain(e))
+        }
+    }
+
+    private fun ByteArray.toHex(): String = buildString(size * 2) {
+        for (byte in this@toHex) {
+            val value = byte.toInt() and 0xff
+            append("0123456789abcdef"[value ushr 4])
+            append("0123456789abcdef"[value and 0x0f])
         }
     }
 

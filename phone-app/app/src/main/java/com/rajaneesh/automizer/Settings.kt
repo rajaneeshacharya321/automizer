@@ -113,6 +113,7 @@ fun SettingsScreen() {
     PageList {
         item { Header("Settings") }
         item { AccessPanel() }
+        item { RemoteControlPanel() }
         item {
             Panel {
                 PanelTitle("Nudge")

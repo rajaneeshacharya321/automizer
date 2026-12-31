@@ -80,6 +80,9 @@ object Glyphs {
     val Add = glyph("M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6z")
     val Bolt = glyph("M11,21h-1l1,-7H7.5c-0.58,0 -0.57,-0.32 -0.38,-0.66C8.48,10.94 10.42,7.54 13,3h1l-1,7h3.5c0.49,0 0.56,0.33 0.47,0.51C12.96,17.55 11,21 11,21z")
     val Keyboard = glyph("M20,5H4c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V7c0,-1.1 -0.9,-2 -2,-2zM11,8h2v2h-2zM11,11h2v2h-2zM8,8h2v2H8zM8,11h2v2H8zM7,13H5v-2h2zM7,10H5V8h2zM16,17H8v-2h8zM16,13h-2v-2h2zM16,10h-2V8h2zM19,13h-2v-2h2zM19,10h-2V8h2z")
+    val Phone = glyph("M17,1.01L7,1c-1.1,0 -2,.9 -2,2v18c0,1.1 .9,2 2,2h10c1.1,0 2,-.9 2,-2V3c0,-1.1 -.9,-1.99 -2,-1.99zM17,19H7V5h10zM12,22c-.55,0 -1,-.45 -1,-1s.45,-1 1,-1 1,.45 1,1 -.45,1 -1,1z")
+    val Power = glyph("M13,3h-2v10h2zM17.83,5.17l-1.42,1.42A7,7 0 1 1 7.59,6.59L6.17,5.17A9,9 0 1 0 17.83,5.17z")
+    val Bug = glyph("M20,8h-2.81a5.98,5.98 0 0 0-1.62-1.62L17,4.95 15.59,3.54l-1.88,1.88a5.7,5.7 0 0 0-3.42,0L8.41,3.54 7,4.95l1.43,1.43A5.98,5.98 0 0 0 6.81,8H4v2h2.09A5.7,5.7 0 0 0 6,11v1H4v2h2v1c0,.34 .03,.67 .09,1H4v2h2.81A6,6 0 0 0 18,17h2v-2h-2.09c.06-.33 .09-.66 .09-1v-1h2v-2h-2v-1c0-.34-.03-.67-.09-1H20zM14,17h-4v-2h4zM14,13h-4v-2h4z")
 }
 
 // ---- shared pieces ----------------------------------------------------------------------------------
@@ -351,6 +354,8 @@ private fun Shell() {
                 is Page.ContinueCampaignPage -> ContinueCampaignScreen()
                 is Page.FindPhonePage -> FindPhoneScreen()
                 is Page.PowerPage -> PowerScreen()
+                is Page.RemotePhonePage -> RemotePhoneScreen()
+                is Page.DebugSetupPage -> DebugSetupScreen()
                 null -> when (AppState.section) {
                     Section.Home -> HomeScreen()
                     Section.Projects -> ProjectsScreen()

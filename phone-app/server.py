@@ -8,7 +8,9 @@ import hmac
 import io
 import json
 import mimetypes
+import os
 import pathlib
+import re
 import secrets
 import shutil
 import socket
@@ -34,9 +36,11 @@ from pcbridge import automation, wake_all, watch   # noqa: E402
 from pcbridge.continue_campaigns import CampaignStore  # noqa: E402
 from pcbridge.agents import AgentHub               # noqa: E402
 
+import base64
 import auralis_proxy                               # noqa: E402
-
 import blackout                                    # noqa: E402
+import remote_control                              # noqa: E402
+
 try:
     import project_edit
 except Exception as exc:                           # the projects page is optional: the rest must still work
@@ -49,6 +53,7 @@ CERT, KEY, CODE_FILE = HOME / "tls.crt", HOME / "tls.key", HOME / "pair.txt"
 user = ctypes.windll.user32
 user.SetProcessDPIAware()
 bad_codes = [0]
+REMOTE_CONTROL = remote_control.RemoteControlStore()
 
 
 def settings() -> dict:
@@ -251,6 +256,37 @@ def templates() -> int:
     return len(list(automation.POPUPS.glob("*.png")))
 
 
+# ---- hibernate, restart, unlock (unlock/power.ps1 does the work as SYSTEM) -----------------------
+def power_state() -> dict:
+    path = pathlib.Path(os.environ["ProgramFiles"]) / "AutomizerUnlock" / "state.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise ValueError("Power controls are not set up on the PC.") from None
+
+
+def power(c: dict) -> dict:
+    if c.get("action") not in ("hibernate", "window", "cancel", "unlock", "restart"):
+        raise ValueError("Unknown power action.")
+    # power.ps1 runs after we have answered, so reject bad input here or the phone never hears about it
+    if c["action"] == "hibernate":
+        minutes = c.get("minutes")
+        if not isinstance(minutes, (int, float)) or not 2 <= minutes <= 1440:
+            raise ValueError("Hibernate time must be between 2 minutes and 24 hours.")
+    if c["action"] == "window":
+        times = [str(c.get(k, "")) for k in ("from", "to")]
+        if not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in times) or times[0] == times[1]:
+            raise ValueError("Pick two different times.")
+    request = pathlib.Path(os.environ["ProgramData"]) / "AutomizerPower" / "request.json"
+    request.write_text(json.dumps({k: c[k] for k in ("action", "minutes", "from", "to", "unlock") if k in c}), encoding="ascii")
+    done = subprocess.run(["schtasks", "/run", "/tn", "AutomizerPower"], capture_output=True, creationflags=0x08000000)
+    if done.returncode:
+        raise ValueError("The PC could not start the power task.")
+    automation.note(f"power: {c['action']} from the phone")
+    return {}
+
+
+
 # ---- API ----------------------------------------------------------------------------------------
 def need_projects():
     if project_edit is None:
@@ -268,7 +304,51 @@ def overview() -> dict:
             "projects": projects, "modes": automation.load_modes(), "log": automation.recent(8), "wake": wake_status()}
 
 
+def adb_phone_devices() -> list[dict]:
+    """Return only authorized ADB devices; never infer a target when multiple phones are attached."""
+    exe = shutil.which("adb") or os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe")
+    if not pathlib.Path(exe).is_file() and shutil.which("adb") is None:
+        raise ValueError("ADB is not installed on the PC. Install Android SDK Platform-Tools first.")
+    done = subprocess.run([exe, "devices", "-l"], capture_output=True, text=True, timeout=10,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if done.returncode:
+        raise ValueError(done.stderr.strip() or "Could not query ADB devices.")
+    devices = []
+    for line in done.stdout.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 2:
+            devices.append({"serial": fields[0], "state": fields[1], "details": " ".join(fields[2:])})
+    return devices
+
+
+def phone_adb_action(action: str, serial: str) -> dict:
+    if action not in {"restart", "screen_off", "screen_wake"}:
+        raise ValueError("Unknown phone ADB action.")
+    devices = adb_phone_devices()
+    ready = [d for d in devices if d["state"] == "device"]
+    if not serial:
+        if len(ready) != 1:
+            raise ValueError("Select one authorized ADB device first; Automizer will not guess between phones.")
+        serial = ready[0]["serial"]
+    if serial not in {d["serial"] for d in ready}:
+        raise ValueError("That phone is not currently connected and authorized in ADB.")
+    exe = shutil.which("adb") or os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe")
+    args = [exe, "-s", serial]
+    if action == "restart":
+        args += ["reboot"]
+    else:
+        args += ["shell", "input", "keyevent", "223" if action == "screen_off" else "224"]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=15,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if done.returncode:
+        raise ValueError(done.stderr.strip() or f"ADB {action} failed.")
+    automation.note(f"phone ADB {action} requested for {serial}")
+    return {"action": action, "serial": serial, "requested": True}
+
+
 def get(path: str, q: dict):
+    if path == "/api/phone-adb":
+        return {"devices": adb_phone_devices()}
     if path == "/api/overview":
         return overview()
     if path == "/api/project":
@@ -288,12 +368,71 @@ def get(path: str, q: dict):
                 "log": automation.recent(30)}
     if path == "/api/auralis/status":
         return auralis_proxy.status(settings().get("auralis"), PCBRIDGE)
+    if path == "/api/power":
+        return power_state()
     if path == "/api/blackout":
         return blackout.status()
     raise KeyError(path)
 
 
 def post(path: str, c: dict):
+    if path == "/api/remote-control/enroll":
+        device_id, secret = REMOTE_CONTROL.enroll_device()
+        return {"device_id": device_id, "secret": secret.hex()}
+    if path == "/api/remote-control/start":
+        return REMOTE_CONTROL.start_session(
+            str(c.get("device_id") or ""), str(c.get("owner") or "phone owner"),
+            c.get("duration_seconds", remote_control.DEFAULT_SESSION_SECONDS),
+        )
+    if path == "/api/remote-control/state":
+        return REMOTE_CONTROL.session_status(
+            str(c.get("session_id") or ""), str(c.get("device_id") or "")
+        )
+    if path == "/api/remote-control/stop":
+        return REMOTE_CONTROL.stop_session(
+            str(c.get("session_id") or ""), str(c.get("device_id") or "")
+        )
+    if path == "/api/remote-control/poll":
+        device_id = str(c.get("device_id") or "")
+        session_id = str(c.get("session_id") or "")
+        status = REMOTE_CONTROL.session_status(session_id, device_id)
+        command = REMOTE_CONTROL.fetch_next(session_id, device_id) if status["state"] == "active" else None
+        return {"session": status, "command": command}
+    if path == "/api/remote-control/result":
+        return REMOTE_CONTROL.acknowledge(
+            str(c.get("session_id") or ""), str(c.get("command_id") or ""),
+            c.get("ok"), str(c.get("message") or ""), str(c.get("device_id") or ""),
+        )
+    if path == "/api/remote-control/frame":
+        encoded = c.get("image_base64")
+        if not isinstance(encoded, str) or len(encoded) > remote_control.MAX_FRAME_BODY_BYTES:
+            raise ValueError("Screenshot data is missing or too large.")
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (ValueError, base64.binascii.Error):
+            raise ValueError("Screenshot data is not valid base64.") from None
+        if not 0 < len(raw) <= remote_control.MAX_FRAME_BYTES:
+            raise ValueError("Screenshot data is empty or too large.")
+        try:
+            with Image.open(io.BytesIO(raw)) as original:
+                if original.format != "JPEG":
+                    raise ValueError("Only JPEG screenshots are accepted.")
+                width, height = original.size
+                if width > remote_control.MAX_FRAME_WIDTH or height > remote_control.MAX_FRAME_HEIGHT or width * height > 6_000_000:
+                    raise ValueError("Screenshot dimensions exceed the allowed limit.")
+                original.load()
+                clean = original.convert("RGB")
+                output = io.BytesIO()
+                clean.save(output, format="JPEG", quality=78, optimize=True)
+                raw = output.getvalue()
+        except (OSError, ValueError) as error:
+            raise ValueError(str(error) or "Screenshot image is invalid.") from None
+        return REMOTE_CONTROL.record_frame(
+            str(c.get("session_id") or ""), str(c.get("device_id") or ""),
+            str(c.get("command_id") or ""), raw, width, height,
+        )
+    if path == "/api/phone-adb":
+        return phone_adb_action(str(c.get("action") or ""), str(c.get("serial") or ""))
     if path == "/api/blackout":
         action = c.get("action")
         if action == "start":
@@ -305,6 +444,8 @@ def post(path: str, c: dict):
             automation.note("display blackout released from paired phone")
             return result
         raise ValueError("Blackout action must be start or stop.")
+    elif path == "/api/power":
+        return power(c)
     elif path == "/api/act":
         act(c)
     elif path == "/api/teach":
@@ -436,6 +577,8 @@ class Handler(BaseHTTPRequestHandler):
         apk = HERE / "build" / "automizer.apk"
         if url.path == "/":
             return self.out(200, "text/html; charset=utf-8", (HERE / "page.html").read_bytes())
+        if url.path == "/power":
+            return self.out(200, "text/html; charset=utf-8", (HERE / "power.html").read_bytes())
         if url.path == "/app.apk" and apk.exists():
             return self.out(200, "application/vnd.android.package-archive", apk.read_bytes())
         if not self.allowed():
@@ -468,15 +611,35 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(lambda: get(url.path, q))
 
     def do_POST(self):
+        path = urlsplit(self.path).path
         size = int(self.headers.get("Content-Length") or 0)
-        upload = urlsplit(self.path).path == "/api/chat/upload"
-        if size < 0 or size > (12_000_000 if upload else 100_000):
+        upload = path == "/api/chat/upload"
+        remote_api = path.startswith("/api/remote-control/")
+        remote_frame = path == "/api/remote-control/frame"
+        limit = 12_000_000 if upload else (
+            remote_control.MAX_FRAME_BODY_BYTES if remote_frame else
+            remote_control.MAX_AUTH_BODY_BYTES if remote_api else 100_000
+        )
+        if size < 0 or size > limit:
             self.close_connection = True
             return self.out(413)
         body = self.rfile.read(size)               # read it even when refusing, or the next request breaks
-        if not self.allowed():
+        if remote_api and path != "/api/remote-control/enroll":
+            try:
+                payload = json.loads(body or b"{}")
+                if not isinstance(payload, dict):
+                    raise ValueError("body must be an object")
+                REMOTE_CONTROL.authenticate(
+                    str(payload.get("device_id") or ""), "POST", path,
+                    int(self.headers.get("X-Control-Time") or ""),
+                    self.headers.get("X-Control-Nonce") or "",
+                    body,
+                    self.headers.get("X-Control-Signature") or "",
+                )
+            except Exception:
+                return self.json({"error": "Remote-control authentication failed."}, 401)
+        elif not self.allowed():
             return self.out(403)
-        path = urlsplit(self.path).path
 
         def work():
             c = json.loads(body or b"{}")

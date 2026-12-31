@@ -211,6 +211,66 @@ def register(server, ctx):
                         payload[index] = 0
                 ctx.safety.resume()
 
+    # Direct phone power commands always target an explicit, currently connected ADB device.
+    ctx.safety.ALWAYS_ASK = ctx.safety.ALWAYS_ASK | {"phone_restart", "phone_screen_off"}
+
+    async def selected_device(device_serial: str) -> tuple[bool, str]:
+        dry_run = type(ctx.backend).__name__.lower().startswith("dry")
+        selected = str(device_serial or "").strip()
+        if not dry_run:
+            devices = await ctx.sync(adb, "devices", "-l")
+            try:
+                selected = adb_transport.resolve_device_serial(selected, devices)
+            except adb_transport.WirelessAdbError as error:
+                raise ToolError(str(error)) from None
+        return dry_run, selected
+
+    @server.tool()
+    async def phone_restart(device_serial: str = "") -> str:
+        """Restart one explicitly selected Android phone over its already-paired USB/Wireless ADB connection.
+        Requires owner approval. This reboots the phone; unsaved work may be lost."""
+        dry_run, selected = await selected_device(device_serial)
+        approval = f"Restart Android phone {selected or '(the explicitly selected paired device)'} now?"
+        async with ctx.action(
+            "phone_restart",
+            detail={"device_serial": selected, "effect": "reboot"},
+            approval=approval,
+        ):
+            if dry_run:
+                return "dry-run: no phone restart was sent"
+            await ctx.sync(adb, "reboot", serial=selected)
+            return json.dumps({"restart_requested": True, "device_serial": selected})
+
+    @server.tool()
+    async def phone_screen_off(device_serial: str = "") -> str:
+        """Turn off the display of one explicitly selected Android phone (KEYCODE_SLEEP).
+        Requires owner approval. The phone remains powered on and can be woken with phone_screen_wake
+        or its physical power button. The lock screen may appear when it wakes."""
+        dry_run, selected = await selected_device(device_serial)
+        approval = f"Turn off the display of Android phone {selected or '(the explicitly selected paired device)'}?"
+        async with ctx.action(
+            "phone_screen_off",
+            detail={"device_serial": selected, "effect": "screen_off"},
+            approval=approval,
+        ):
+            if dry_run:
+                return "dry-run: no screen-off event was sent"
+            await ctx.sync(adb, "shell", "input", "keyevent", "223", serial=selected)
+            return json.dumps({"screen_off": True, "device_serial": selected})
+
+    @server.tool()
+    async def phone_screen_wake(device_serial: str = "") -> str:
+        """Wake the display of one explicitly selected paired Android phone (KEYCODE_WAKEUP).
+        This is a recovery-only action; it does not bypass the phone's lock-screen authentication."""
+        dry_run, selected = await selected_device(device_serial)
+        async with ctx.action(
+            "phone_screen_wake",
+            detail={"device_serial": selected, "effect": "wake_display"},
+        ):
+            if dry_run:
+                return "dry-run: no wake event was sent"
+            await ctx.sync(adb, "shell", "input", "keyevent", "224", serial=selected)
+            return json.dumps({"wake_requested": True, "device_serial": selected})
     # Modern Android Wireless Debugging only: pairing and connecting are limited
     # to literal private IP addresses and non-legacy TLS ports. Pair/connect are
     # always approval-gated, independently of a shortened pcbridge.toml policy.
