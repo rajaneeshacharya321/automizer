@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 data class AndroidDebuggingStatus(
     val usbDebugging: Boolean?,
@@ -120,9 +121,23 @@ fun DebugSetupScreen() {
                 DebugStatusRow("Wireless debugging", debuggingLabel(status.wirelessDebugging))
                 Outline("Refresh status", Modifier.fillMaxWidth()) { refresh++ }
                 Primary("Open Developer options", Modifier.fillMaxWidth(), onClick = ::openDeveloperOptions)
+                Outline("Try Wireless debugging recovery macro", Modifier.fillMaxWidth()) {
+                    AppState.scope.launch {
+                        if (!Control.enabled(context)) {
+                            AppState.notice = "Enable Automizer Accessibility first. Opening its Android settings."
+                            openAccessibility()
+                            return@launch
+                        }
+                        openDeveloperOptions()
+                        delay(1_200)
+                        val result = Control.enableWirelessDebuggingFromSettings()
+                        AppState.notice = result.message
+                        delay(800)
+                        status = readAndroidDebuggingStatus(context)
+                    }
+                }
                 Muted(
-                    "Android does not let ordinary apps switch debugging on or approve ADB access. " +
-                        "This button opens the real Android settings page; you must enable it and confirm the system prompts."
+                    "If debugging is off, this owner-started macro uses Automizer Accessibility to find the Wireless debugging controls in Android Settings. It never uses blind coordinates. Android may still show a confirmation that you must approve. If the layout or switch cannot be identified, turn it on manually."
                 )
             }
         }
@@ -153,7 +168,7 @@ fun DebugSetupScreen() {
                 Text("phone_screen_off — turn off the display (owner approval required).")
                 Text("phone_screen_wake — wake the display; it does not bypass the lock screen.")
                 Text("phone_unlock — wake and unlock using the separately encrypted phone credential on the PC.")
-                Muted("These are PCBridge actions, not Android app permissions. The Android app cannot enable ADB or silently reboot itself.")
+                Muted("These are PCBridge actions, not Android app permissions. The recovery macro above can help open and enable Wireless debugging when Android exposes the expected Settings controls; it cannot bypass pairing or system confirmation.")
             }
         }
         item {

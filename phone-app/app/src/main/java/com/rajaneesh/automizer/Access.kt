@@ -33,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.delay
 
 // Declared so Android lets the owner grant them. Remote interaction is used only in a visible,
  // explicitly started Automizer session.
@@ -111,6 +112,84 @@ class Control : AccessibilityService() {
                 else -> RemoteActionResult(false, "Action is not supported.")
             }
         }
+
+        /** Owner-invoked fallback for enabling Wireless debugging in Android Settings.
+         * It uses visible accessibility nodes, never fixed screen coordinates. */
+        suspend fun enableWirelessDebuggingFromSettings(): RemoteActionResult {
+            val service = instance ?: return RemoteActionResult(false, "Enable Automizer Accessibility first, then retry.")
+            val first = service.clickVisibleLabel("Wireless debugging", 8_000L)
+            if (!first.ok) return first
+            delay(900)
+            val state = service.findWirelessDebuggingSwitch()
+            if (state == null) return RemoteActionResult(false, "Wireless debugging page opened, but its switch was not found. Turn it on manually.")
+            val checked = state.isChecked
+            state.recycle()
+            if (checked) return RemoteActionResult(true, "Wireless debugging is already on.")
+            val switched = service.clickWirelessDebuggingSwitch()
+            if (!switched.ok) return switched
+            delay(700)
+            return RemoteActionResult(true, "Wireless debugging switch was tapped. Verify the status shown by Android before pairing.")
+        }
+    }
+
+    private suspend fun clickVisibleLabel(label: String, timeoutMs: Long): RemoteActionResult {
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            val node = findVisibleLabel(label)
+            if (node != null) {
+                try {
+                    var target: AccessibilityNodeInfo? = node
+                    while (target != null && !target.isClickable) target = target.parent
+                    val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                    target?.recycle()
+                    return RemoteActionResult(clicked, if (clicked) "Opened $label." else "The $label control is not clickable.")
+                } finally { node.recycle() }
+            }
+            delay(250)
+        }
+        return RemoteActionResult(false, "Could not find '$label' on the current Settings screen.")
+    }
+
+    private fun findVisibleLabel(label: String): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        return try {
+            val matches = root.findAccessibilityNodeInfosByText(label)
+            matches.firstOrNull { node ->
+                val text = node.text?.toString().orEmpty()
+                val description = node.contentDescription?.toString().orEmpty()
+                text.equals(label, ignoreCase = true) || description.equals(label, ignoreCase = true)
+            }?.let { AccessibilityNodeInfo.obtain(it) }
+        } finally { root.recycle() }
+    }
+
+    private fun findWirelessDebuggingSwitch(): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            val label = (node.text?.toString().orEmpty() + " " + node.contentDescription?.toString().orEmpty()).lowercase()
+            if (node.isCheckable && (label.contains("wireless debugging") || label.contains("wireless debug"))) {
+                return AccessibilityNodeInfo.obtain(node)
+            }
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: continue
+                val found = visit(child)
+                child.recycle()
+                if (found != null) return found
+            }
+            return null
+        }
+        return try { visit(root) } finally { root.recycle() }
+    }
+
+    private suspend fun clickWirelessDebuggingSwitch(): RemoteActionResult {
+        val node = findWirelessDebuggingSwitch()
+            ?: return RemoteActionResult(false, "Could not safely identify the Wireless debugging switch. Turn it on manually.")
+        return try {
+            var target: AccessibilityNodeInfo? = node
+            while (target != null && !target.isClickable) target = target.parent
+            val clicked = target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            target?.recycle()
+            RemoteActionResult(clicked, if (clicked) "Wireless debugging switch tapped." else "Wireless debugging switch is not clickable; turn it on manually.")
+        } finally { node.recycle() }
     }
 
     @androidx.annotation.RequiresApi(30)

@@ -176,9 +176,17 @@ Instead, initialize an on-device privilege bridge during Phone Node enrollment:
 - The owner may leave Android Wireless debugging enabled. The setup guide should show the
   exact Developer Options path, the per-device "Disable adb authorization timeout" option
   where available, and the vendor-specific background/battery settings that may be needed.
+- When both ADB transports are off, the Phone app offers an owner-started recovery macro. If
+  Automizer Accessibility is enabled, it opens Android Developer options and locates the
+  Wireless debugging controls by their visible accessibility labels. It must not use fixed
+  screen coordinates. It checks the resulting setting after the attempt and reports whether
+  it was enabled, already on, not found or requires manual action. Android confirmation and
+  pairing prompts remain owner-controlled. If Accessibility is unavailable or the OEM Settings
+  layout cannot be identified safely, the app opens the relevant settings page and the owner
+  can enable Wireless debugging manually. This is a recovery convenience, not an ADB bypass.
 - Do not silently toggle Developer Options, USB debugging or Wireless debugging. A normal
   third-party app cannot promise it can re-enable these protected settings after Android or
-  an OEM disables them.
+  an OEM disables them. The macro is only a visible, owner-invoked accessibility interaction.
 - Important limitation: Shizuku documents that its wireless-debugging startup steps must be
   repeated after every reboot. Leaving the Wireless debugging toggle on does not by itself
   prove that the Shizuku service is running. On an unrooted stock device, the node must report
@@ -190,7 +198,9 @@ Instead, initialize an on-device privilege bridge during Phone Node enrollment:
   alone is not equivalent to root and must not be advertised as an ADB persistence solution.
 - Display precise readiness states: `unsupported`, `setup_required`,
   `wireless_debugging_off`, `pairing_required`, `shizuku_not_authorized`,
-  `shizuku_stopped_after_reboot`, `ready`, `temporarily_unavailable` and `revoked`.
+  `shizuku_stopped_after_reboot`, `ready`, `temporarily_unavailable` and `revoked`. Keep
+  Wireless debugging state separate from Shizuku service state: enabling the former does not
+  automatically mean the latter is running or paired.
 
 ### References
 
