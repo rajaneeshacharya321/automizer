@@ -334,21 +334,25 @@ private fun Shell() {
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            Column {
-              HorizontalDivider()
-              NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                Section.entries.forEach { section ->
-                    val icon = when (section) {
-                        Section.Home -> Glyphs.Home
-                        Section.Projects -> Glyphs.Folder
-                        Section.Agents -> Glyphs.People
-                        Section.Screen -> Glyphs.Monitor
-                        Section.Settings -> Glyphs.Settings
+            // Nested pages have their own visible Back header. Hide section navigation so
+            // they read as full pages, not as transient chips or another bottom-level tab.
+            if (AppState.pages.isEmpty()) {
+                Column {
+                  HorizontalDivider()
+                  NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    Section.entries.forEach { section ->
+                        val icon = when (section) {
+                            Section.Home -> Glyphs.Home
+                            Section.Projects -> Glyphs.Folder
+                            Section.Agents -> Glyphs.People
+                            Section.Screen -> Glyphs.Monitor
+                            Section.Settings -> Glyphs.Settings
+                        }
+                        NavigationBarItem(selected = AppState.section == section, onClick = { AppState.go(section) },
+                            icon = { Icon(icon, section.label) }, label = { Text(section.label) })
                     }
-                    NavigationBarItem(selected = AppState.section == section, onClick = { AppState.go(section) },
-                        icon = { Icon(icon, section.label) }, label = { Text(section.label) })
+                  }
                 }
-              }
             }
         },
     ) { padding ->

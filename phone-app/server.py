@@ -35,6 +35,7 @@ sys.path[:0] = [str(HERE), str(PCBRIDGE)]
 from pcbridge import automation, wake_all, watch   # noqa: E402
 from pcbridge.continue_campaigns import CampaignStore  # noqa: E402
 from pcbridge.agents import AgentHub               # noqa: E402
+from pcbridge.tools import phone_unlock as phone_unlock_flow  # noqa: E402
 
 import base64
 import auralis_proxy                               # noqa: E402
@@ -322,7 +323,7 @@ def adb_phone_devices() -> list[dict]:
 
 
 def phone_adb_action(action: str, serial: str) -> dict:
-    if action not in {"restart", "screen_off", "screen_wake"}:
+    if action not in {"restart", "screen_off", "screen_wake", "unlock"}:
         raise ValueError("Unknown phone ADB action.")
     devices = adb_phone_devices()
     ready = [d for d in devices if d["state"] == "device"]
@@ -333,6 +334,58 @@ def phone_adb_action(action: str, serial: str) -> dict:
     if serial not in {d["serial"] for d in ready}:
         raise ValueError("That phone is not currently connected and authorized in ADB.")
     exe = shutil.which("adb") or os.path.expandvars(r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe")
+    if action == "unlock":
+        def adb_run(*parts: str, timeout: int = 10, input_data: bytes | None = None):
+            return subprocess.run(
+                [exe, "-s", serial, *parts],
+                input=input_data,
+                capture_output=True,
+                timeout=timeout,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+
+        wake = adb_run("shell", "input", "keyevent", str(phone_unlock_flow.WAKEUP_KEYCODE))
+        if wake.returncode:
+            raise ValueError(wake.stderr.decode("utf-8", "replace")[:300] or "Could not wake the phone display.")
+        time.sleep(0.7)
+        before = adb_run("shell", "dumpsys", "window")
+        if before.returncode:
+            raise ValueError("Could not verify the phone lock-screen state; no credential was sent.")
+        if not phone_unlock_flow.keyguard_showing(before.stdout.decode("utf-8", "replace")):
+            automation.note(f"phone ADB unlock already complete for {serial}")
+            return {"action": action, "serial": serial, "unlocked": True, "already_unlocked": True, "attempts": 0}
+
+        password = phone_unlock_flow.load_password()
+        if password is None:
+            password = phone_unlock_flow.prompt_password_setup()
+            if password is None:
+                return {"action": action, "serial": serial, "unlocked": False, "cancelled": True, "attempts": 0}
+            phone_unlock_flow.save_password(password)
+
+        payload = bytearray(("\n".join(phone_unlock_flow.shell_input_commands(password)) + "\nexit\n").encode("ascii"))
+        password = None
+        try:
+            sent = adb_run("shell", "-T", timeout=15, input_data=bytes(payload))
+            if sent.returncode:
+                raise ValueError(sent.stderr.decode("utf-8", "replace")[:300] or "Android rejected the one-time unlock input.")
+        finally:
+            for index in range(len(payload)):
+                payload[index] = 0
+            payload = None
+
+        time.sleep(0.8)
+        after = adb_run("shell", "dumpsys", "window")
+        if after.returncode:
+            raise ValueError("Could not verify the result of the one-time unlock attempt.")
+        unlocked = not phone_unlock_flow.keyguard_showing(after.stdout.decode("utf-8", "replace"))
+        automation.note(f"phone ADB unlock {'succeeded' if unlocked else 'not confirmed'} for {serial}")
+        return {
+            "action": action, "serial": serial, "unlocked": unlocked,
+            "already_unlocked": False, "attempts": 1,
+            "message": "Android dismissed the lock screen." if unlocked else
+                       "Android still reports the lock screen. No second attempt was sent.",
+        }
+
     args = [exe, "-s", serial]
     if action == "restart":
         args += ["reboot"]

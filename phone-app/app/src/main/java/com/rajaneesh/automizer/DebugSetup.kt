@@ -216,10 +216,19 @@ private fun PhoneAdbControls() {
         busy = true
         AppState.scope.launch {
             try {
-                Api.post("/api/phone-adb", "action" to action, "serial" to serial)
+                val response = if (action == "unlock") {
+                    Api.postLong("/api/phone-adb", "action" to action, "serial" to serial)
+                } else {
+                    Api.post("/api/phone-adb", "action" to action, "serial" to serial)
+                }
                 AppState.notice = when (action) {
                     "restart" -> "Phone restart requested for $serial."
                     "screen_off" -> "Phone display-off requested for $serial."
+                    "unlock" -> when {
+                        response.optBoolean("unlocked") -> "Phone lock screen dismissed for $serial."
+                        response.optBoolean("cancelled") -> "Phone unlock cancelled on the PC."
+                        else -> response.optString("message", "Phone unlock was not confirmed.")
+                    }
                     else -> "Phone wake requested for $serial."
                 }
                 error = null
@@ -255,18 +264,45 @@ private fun PhoneAdbControls() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Outline("Wake screen", enabled = !busy && selected.isNotBlank(), onClick = { run("screen_wake") })
             Outline("Screen off", enabled = !busy && selected.isNotBlank(), onClick = { confirm = "screen_off" })
+            Outline("Unlock phone", enabled = !busy && selected.isNotBlank(), onClick = { confirm = "unlock" })
         }
-        Danger("Restart phone", onClick = { confirm = "restart" })
+        Outline(
+            "Restart phone",
+            enabled = !busy && selected.isNotBlank(),
+            color = MaterialTheme.colorScheme.error,
+            onClick = { confirm = "restart" },
+        )
         Muted("Restart and screen-off ask for confirmation. Screen wake does not unlock the phone. If more than one phone is connected, select the intended device.")
+        PanelTitle("Unlock the phone")
+        Text(
+            "Phone unlock is a separate PCBridge action. After Wireless ADB pairing, ask the PC-side Automizer agent to use phone_unlock for the selected serial. The first use opens a masked password setup prompt on the PC; the credential is stored separately with Windows DPAPI, never sent through this phone app or chat. It supports a 4–128 character printable-ASCII PIN/password, not a swipe pattern. Android checks the keyguard before and after, and the tool makes one attempt only."
+        )
+        Muted("Unlock is owner-approved and requires the phone's actual credential. It cannot bypass a PIN, pattern or password that you have not configured on the PC.")
     }
     confirm?.let { action ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text(if (action == "restart") "Restart this phone?" else "Turn off this phone's display?") },
-            text = { Text(if (action == "restart") "The selected phone will reboot. Unsaved work may be lost." else "The display will turn off; the phone remains powered on.") },
+            title = {
+                Text(when (action) {
+                    "restart" -> "Restart this phone?"
+                    "unlock" -> "Unlock this phone?"
+                    else -> "Turn off this phone's display?"
+                })
+            },
+            text = {
+                Text(when (action) {
+                    "restart" -> "The selected phone will reboot. Unsaved work may be lost."
+                    "unlock" -> "The PC uses a separate phone PIN/password encrypted with Windows DPAPI. If it has not been set, a masked setup prompt appears on the PC. Only 4–128 character printable-ASCII PINs/passwords are supported, not swipe patterns. Android receives one attempt only; the credential is never sent through this phone app or chat."
+                    else -> "The display will turn off; the phone remains powered on."
+                })
+            },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = { confirm = null; run(action) }) {
-                    Text(if (action == "restart") "Restart" else "Turn off")
+                    Text(when (action) {
+                        "restart" -> "Restart"
+                        "unlock" -> "Unlock"
+                        else -> "Turn off"
+                    })
                 }
             },
             dismissButton = {

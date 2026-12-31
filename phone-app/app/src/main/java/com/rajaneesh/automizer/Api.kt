@@ -47,12 +47,16 @@ object Api {
     @SuppressLint("BadHostnameVerifier")
     private val anyName = HostnameVerifier { _, _ -> true }     // safe only because the exact certificate is pinned
 
-    private fun open(path: String, includePairingCode: Boolean = true): HttpsURLConnection =
+    private fun open(
+        path: String,
+        includePairingCode: Boolean = true,
+        readTimeoutMs: Int = 20000,
+    ): HttpsURLConnection =
         (URL("https://${Store.host}$path").openConnection() as HttpsURLConnection).apply {
             sslSocketFactory = sockets
             hostnameVerifier = anyName
             connectTimeout = 4000
-            readTimeout = 20000
+            readTimeout = readTimeoutMs
             if (includePairingCode) setRequestProperty("X-Code", Store.code)
         }
 
@@ -64,9 +68,20 @@ object Api {
         return request(path, body)
     }
 
-    private suspend fun request(path: String, body: JSONObject?): JSONObject = withContext(Dispatchers.IO) {
+    /** Used only when the PC must show a local owner-only credential prompt. */
+    suspend fun postLong(path: String, vararg fields: Pair<String, Any>): JSONObject {
+        val body = JSONObject()
+        fields.forEach { (key, value) -> body.put(key, if (value is Collection<*>) JSONArray(value) else value) }
+        return request(path, body, readTimeoutMs = 120000)
+    }
+
+    private suspend fun request(
+        path: String,
+        body: JSONObject?,
+        readTimeoutMs: Int = 20000,
+    ): JSONObject = withContext(Dispatchers.IO) {
         try {
-            val connection = open(path)
+            val connection = open(path, readTimeoutMs = readTimeoutMs)
             if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
