@@ -1,10 +1,10 @@
 # Automizer Storage Bridge and device hierarchy
 
 Status: architecture, local persistence/policy layer, standalone Android Node package,
-authenticated Node metadata transport and read-only resumable Node-to-Controller file export
-are present. The Controller desktop/mobile UIs are not yet integrated with the new Network
-Server. No Shizuku client, remote ADB command route, two-way sync or remote device-control
-route is enabled yet.
+authenticated Node metadata transport, read-only resumable Node-to-Controller file export,
+and optional local Shizuku readiness/setup are present. The Controller desktop/mobile UIs
+are not yet integrated with the new Network Server. Remote typed ADB command routing, two-way
+sync and remote device-control routes are not enabled yet.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -407,3 +407,25 @@ until implemented and tested.
 - Fake/unit coverage includes transfer resume, retries, integrity, quotas, cancellation,
   revocation, path safety and a complete authenticated Node-to-Controller route round-trip.
   The OPPO device and public HTTPS server have not been used for a live transfer.
+
+## Optional Shizuku setup checkpoint (31 Dec 2026)
+
+- Added the Shizuku API/provider dependency and Node-flavor-only ShizukuProvider declaration.
+  The Controller main manifest remains unchanged.
+- The Node setup wizard now has an optional Shizuku step after Network Server enrollment.
+  The storage Node can finish without Shizuku; the post-setup splash retains only a small
+  readiness/repair panel rather than a full control dashboard.
+- Readiness checks require a live Shizuku binder and the owner's explicit Automizer Node
+  permission. The app records the boot count when readiness is verified and reports
+  shizuku_stopped_after_reboot only when a previously verified service is absent on a new boot.
+  It reports temporarily_unavailable when it cannot distinguish why the binder is absent.
+- The UI guides the owner to install/open Shizuku, use its own on-device Wireless Debugging
+  pairing/start flow, and explicitly authorize Automizer Node. It never toggles protected
+  debugging settings or silently starts Shizuku.
+- Privilege identity uses Shizuku.getUid: UID 2000 is ADB shell and UID 0 is root. No shell
+  command is run. The API's newProcess entry point is not used.
+- Pure readiness policy tests cover setup required, unsupported, temporary unavailability,
+  permission denial, ready state and reboot transition. Node unit tests, signed Node release
+  build and Controller release build pass. No live Shizuku pairing/service test was run.
+- This does not yet expose any remote ADB/typed device command route. The Network Server
+  continues to accept only the implemented storage capabilities.

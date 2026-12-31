@@ -183,9 +183,9 @@ fun NodeRoot() {
         Text("AUTOMIZER NODE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold)
         Text("Device setup", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text("Step ${step + 1} of 5", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Step ${step + 1} of 6", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         androidx.compose.material3.LinearProgressIndicator(
-            progress = { (step + 1) / 5f }, modifier = Modifier.fillMaxWidth())
+            progress = { (step + 1) / 6f }, modifier = Modifier.fillMaxWidth())
 
         when (step) {
             0 -> {
@@ -271,11 +271,22 @@ fun NodeRoot() {
                 }
                 NodeSetupCard("Security", "The Node identity secret is encrypted with an Android Keystore key. Network traffic is authenticated per device. Use HTTPS for every server outside localhost; the app refuses remote plaintext HTTP URLs.")
             }
+            5 -> {
+                NodeSetupCard("Optional device-command bridge",
+                    "Shizuku can expose a limited ADB-shell or root identity to this app after you install and start it yourself. This is optional; storage indexing and file export work without it.")
+                NodeSetupCard("Owner-controlled setup",
+                    "On Android 11+, open Shizuku and follow its Wireless debugging pairing and start instructions. Then explicitly authorize Automizer Node. The app cannot silently enable debugging, pair devices or restart Shizuku after a reboot.")
+                NodeSetupCard("What this check does",
+                    "Automizer checks the real Shizuku binder and its permission, then reads the actual privilege UID through the Shizuku API. This does not execute a shell command or enable arbitrary remote shell access.")
+                NodeShizukuPanel()
+                Text("You can finish Node setup without Shizuku. You can return to this status from the Node home screen later.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
 
         message?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
         if (step > 0) Outline("Back", Modifier.fillMaxWidth()) { step-- }
-        if (step < 4) {
+        if (step < 5) {
             Primary("Continue", Modifier.fillMaxWidth(), enabled = (step != 1 || snapshot.storageRead) && (step != 3 || snapshot.canInstallUpdates)) { step++ }
         } else {
             Primary("Finish Node setup", Modifier.fillMaxWidth(), enabled = snapshot.requiredReady) {
@@ -351,13 +362,66 @@ private fun NodeSplash(
         NodeStatusRow("Network service", NodeNetwork.status(LocalContext.current).lastStatus)
         Text(NodeNetwork.serverUrl(LocalContext.current), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        NodeShizukuPanel()
         updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(26.dp))
         Outline("Check for updates", Modifier.fillMaxWidth(), onClick = onUpdate)
         TextButton(onClick = onRepair) { Text("Setup and permission repair") }
         Spacer(Modifier.height(12.dp))
-        Text("The Node checks in to its Network Server and can publish a read-only storage metadata index. File transfers and remote screen/device control are not enabled in this build.",
+        Text("The Node checks in to its Network Server and publishes a read-only storage index. File export requires a Controller's storage.read grant. Remote screen/device control remains a separate capability.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun NodeShizukuPanel() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf(NodeShizuku.inspect(context)) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(3_000L)
+            status = NodeShizuku.inspect(context)
+            when (NodeShizuku.consumePermissionRequestResult()) {
+                true -> if (status.readiness == NodeShizukuReadiness.READY) message = "Shizuku permission granted."
+                false -> if (status.readiness == NodeShizukuReadiness.SHIZUKU_NOT_AUTHORIZED) message = "Shizuku permission was not granted."
+                null -> Unit
+            }
+        }
+    }
+
+    Panel {
+        Text("Optional Shizuku bridge", style = MaterialTheme.typography.titleMedium)
+        NodeStatusRow("Readiness", status.label)
+        Text(status.detail, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Outline(
+            if (status.readiness == NodeShizukuReadiness.SETUP_REQUIRED) "Install Shizuku" else "Open Shizuku",
+            Modifier.fillMaxWidth(),
+        ) {
+            runCatching { NodeShizuku.openSetup(context) }
+                .onFailure { message = "Android could not open Shizuku or its setup page." }
+        }
+        if (status.readiness == NodeShizukuReadiness.SHIZUKU_NOT_AUTHORIZED) {
+            Primary("Request Automizer Node access", Modifier.fillMaxWidth()) {
+                runCatching { NodeShizuku.requestPermission() }
+                    .onFailure { message = "Shizuku permission request failed: ${it.message}" }
+                status = NodeShizuku.inspect(context)
+            }
+        }
+        if (status.readiness == NodeShizukuReadiness.READY) {
+            Outline("Verify Shizuku identity", Modifier.fillMaxWidth()) {
+                scope.launch {
+                    message = "Checking the Shizuku privilege identity…"
+                    message = runCatching { NodeShizuku.verifyShellIdentity(context) }
+                        .getOrElse { "Shizuku verification failed: ${it.message ?: it.javaClass.simpleName}" }
+                    status = NodeShizuku.inspect(context)
+                }
+            }
+        }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
