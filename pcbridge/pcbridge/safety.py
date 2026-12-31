@@ -104,7 +104,7 @@ class Safety:
     # fs_add_root widens what Claude may touch, so a stale config must never switch its prompt off; the opt-in network
     # tools (git_push/pull/merge, http_request_remote) reach beyond this PC, so the connector URL alone is never enough.
     ALWAYS_ASK = frozenset({"fs_add_root", "git_push", "git_pull", "git_merge", "http_request_remote", "scout_explore",
-                            "review_record", "review_walk", "wake_agents", "reconnect_connectors"})
+                            "review_record", "review_walk", "wake_agents", "reconnect_connectors", "phone_unlock"})
 
     # Tools whose approval may be remembered per scope (a domain): the overlay then offers "Always approve <scope>" next to
     # "Approve once" and "Deny". Only scout_explore: it browses a named site in background tabs, and the site is re-checked against
@@ -143,11 +143,13 @@ class Safety:
             return
         if self.panicked:                       # pressed between gate() and here
             raise Blocked("Emergency stop is active.")
-        if not self.bus.has_subscribers:
-            raise Blocked(f"'{tool}' needs approval, but the overlay is not connected. Ask the user to start it.")
+        # This is the owner's explicit global override. It must work even when
+        # the overlay is disconnected; ALWAYS_ASK controls normal mode only.
         if self.allow_all:
             self.audit("approved_allow_all", tool=tool, summary=summary[:300])
             return
+        if not self.bus.has_subscribers:
+            raise Blocked(f"'{tool}' needs approval, but the overlay is not connected. Ask the user to start it.")
         rid = uuid.uuid4().hex[:8]
         fut = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
