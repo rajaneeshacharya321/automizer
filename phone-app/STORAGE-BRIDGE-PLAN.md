@@ -517,3 +517,8 @@ until implemented and tested.
   The Network Server remains localhost-only for this test; no public HTTPS deployment was performed.
 - The emulator's battery exemption was not enabled. Android/OEM power policy may still defer
   periodic jobs; the wizard explains this. No physical OPPO test has been performed.
+- Final signed Node APK 1.205 SHA-256:
+  07658C99F9F996974D59780C440EDEC8F5C7AEE607CCE240D96C77D6B441E5C5.
+  Controller APK 1.205 SHA-256:
+  850D9A0B15366408EEAB5148E33ECE31FB294AECFC9090A198EB7A33A0A94BBC.
+  Both are local build artifacts; neither is a published GitHub release.
