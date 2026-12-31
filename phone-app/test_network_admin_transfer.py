@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from network_admin import download_node_file, request_bridge_status, request_screen_lock
+from network_admin import (
+    download_node_file, request_bridge_status, request_screen_blackout,
+    request_screen_lock, request_screen_wake,
+)
 
 
 class ControllerDownloadTests(unittest.TestCase):
@@ -40,6 +43,36 @@ class ControllerDownloadTests(unittest.TestCase):
         self.assertEqual(result["result"]["status"], "needs_owner_setup")
         self.assertEqual(request.call_args_list[0].args[3],
                          {"action": "device.screen.lock", "args": {}})
+
+    def test_screen_blackout_cli_uses_fixed_duration_argument(self):
+        responses = [
+            {"command_id": "e" * 32, "status": "pending"},
+            {"command_id": "e" * 32, "status": "completed",
+             "result": {"ok": True, "status": "blackout_active", "local_escape": "tap_anywhere"}},
+        ]
+        with patch("network_admin.request", side_effect=responses) as request:
+            result = request_screen_blackout(
+                "https://network.example", {"controller_id": "controller-x"},
+                "node-x", seconds=120, timeout=5, poll_interval=0,
+            )
+        self.assertEqual(result["result"]["local_escape"], "tap_anywhere")
+        self.assertEqual(request.call_args_list[0].args[3],
+                         {"action": "device.screen.blackout", "args": {"seconds": 120}})
+
+    def test_screen_wake_cli_uses_only_the_stop_action(self):
+        responses = [
+            {"command_id": "f" * 32, "status": "pending"},
+            {"command_id": "f" * 32, "status": "completed",
+             "result": {"ok": True, "status": "blackout_stopped"}},
+        ]
+        with patch("network_admin.request", side_effect=responses) as request:
+            result = request_screen_wake(
+                "https://network.example", {"controller_id": "controller-x"},
+                "node-x", timeout=5, poll_interval=0,
+            )
+        self.assertEqual(result["result"]["status"], "blackout_stopped")
+        self.assertEqual(request.call_args_list[0].args[3],
+                         {"action": "device.screen.blackout.stop", "args": {}})
 
     def test_download_writes_only_after_hash_verification(self):
         payload = b"exported phone bytes"

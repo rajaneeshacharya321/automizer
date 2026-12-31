@@ -32,6 +32,7 @@ MAX_CLOCK_SKEW = 300
 # Only scopes backed by working endpoints are grantable in this release.
 ALLOWED_CAPABILITIES = frozenset({
     "storage.read", "storage.sync", "device.bridge.status", "device.screen.lock",
+    "device.screen.blackout",
 })
 
 
@@ -223,6 +224,12 @@ class NetworkStore:
                     "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='device.screen.lock'",
                     (controller_id, device_id),
                 )
+            if "device.screen.blackout" in capabilities:
+                self.db.execute(
+                    """DELETE FROM commands WHERE controller_id=? AND device_id=?
+                       AND action IN ('device.screen.blackout','device.screen.blackout.stop')""",
+                    (controller_id, device_id),
+                )
             self.db.commit()
         return {"controller_id": controller_id, "device_id": device_id,
                 "revoked_capabilities": sorted(set(capabilities))}
@@ -343,14 +350,22 @@ class NetworkStore:
             required = "device.bridge.status"
         elif action == "device.screen.lock" and not args:
             required = "device.screen.lock"
+        elif action == "device.screen.blackout" and set(args) == {"seconds"}:
+            seconds = args.get("seconds")
+            if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds not in range(30, 301):
+                raise NetworkError("Screen blackout duration must be an integer from 30 to 300 seconds.")
+            required = "device.screen.blackout"
+        elif action == "device.screen.blackout.stop" and not args:
+            required = "device.screen.blackout"
         else:
             raise NetworkError("Unsupported Node command or arguments.")
         if not self.has_grant(controller_id, device_id, required):
             raise NetworkError(f"This controller lacks the {required} grant.", 403)
         command_id = uuid.uuid4().hex
         now = _now()
-        expires_at = now + (60 if action == "device.screen.lock" else
-                            120 if action == "device.bridge.status" else 900)
+        expires_at = now + (60 if action in {
+            "device.screen.lock", "device.screen.blackout", "device.screen.blackout.stop"
+        } else 120 if action == "device.bridge.status" else 900)
         if action == "storage.transfer.prepare":
             expires_at = self.transfers.status(controller_id, device_id, args["job_id"])["expires_at"]
         with self.lock:
@@ -372,6 +387,8 @@ class NetworkStore:
         required = {
             "device.bridge.status": "device.bridge.status",
             "device.screen.lock": "device.screen.lock",
+            "device.screen.blackout": "device.screen.blackout",
+            "device.screen.blackout.stop": "device.screen.blackout",
         }.get(row["action"] if row else "")
         if not row or not required:
             raise NetworkError("Typed device command was not found.", 404)
@@ -556,6 +573,8 @@ class NetworkApplication:
                         required = {
                             "device.bridge.status": "device.bridge.status",
                             "device.screen.lock": "device.screen.lock",
+                            "device.screen.blackout": "device.screen.blackout",
+                            "device.screen.blackout.stop": "device.screen.blackout",
                         }.get(action, "storage.sync")
                         if not self.store.has_grant(principal_id, device_id, required):
                             raise NetworkError(f"Controller lacks the {required} grant for this Node.", 403)

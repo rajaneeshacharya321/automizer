@@ -189,6 +189,19 @@ object NodeNetwork {
                         }
                         NodeDeviceActions.lockNow(context)
                     }
+                    "device.screen.blackout" -> {
+                        val args = command.optJSONObject("args") ?: JSONObject()
+                        require(args.length() == 1 && args.has("seconds")) {
+                            "Screen blackout requires only a seconds value."
+                        }
+                        NodeBlackoutService.start(args.getInt("seconds"))
+                    }
+                    "device.screen.blackout.stop" -> {
+                        require((command.optJSONObject("args") ?: JSONObject()).length() == 0) {
+                            "Screen blackout stop accepts no arguments."
+                        }
+                        NodeBlackoutService.stop()
+                    }
                     else -> JSONObject().put("ok", false).put("error", "Unsupported command.")
                 }
                 if (id.isNotBlank()) commandResults.add(id to result)

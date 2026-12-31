@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="node_blackout_accessibility_description">Allows an authorized Automizer Controller to request a temporary screen blackout. Tap anywhere on the phone to restore the display; a five-minute timer also restores it automatically.</string>
+</resources>

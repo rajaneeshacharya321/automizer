@@ -13,11 +13,12 @@ for each Node.
   nonce replay rejection, and TLS requirement for non-localhost binds.
 - Server-issued immutable Node tier (0). Controllers have tier 100.
 - Explicit per-controller/per-node grants for storage.read, storage.sync,
-  device.bridge.status and device.screen.lock. Screen lock is a single fixed Android
-  DevicePolicyManager action, not a general-purpose command interface.
+  device.bridge.status, device.screen.lock and device.screen.blackout. Screen lock is a
+  single fixed Android DevicePolicyManager action; blackout uses a dedicated, non-reading
+  AccessibilityService overlay with a local escape and hard five-minute timeout.
 - Node heartbeats, online/offline presence, typed storage.scan, storage.transfer.prepare,
-  device.bridge.status and device.screen.lock command queue, result acknowledgements
-  and retry of unacknowledged delivered commands.
+  device.bridge.status, device.screen.lock and device.screen.blackout command queue,
+  result acknowledgements and retry of unacknowledged delivered commands.
 - Metadata-only storage snapshots and paged folder listing. Incomplete scans do
   not delete old index rows; explicitly inaccessible subtrees are preserved.
 - Android Node schedules a network-constrained check-in at Android's 15-minute
@@ -124,6 +125,27 @@ Automizer does not bypass the lock screen or remotely recover the credential. Th
 Controller must hold the separate device.screen.lock grant; the command expires after
 60 seconds and is removed immediately when that grant is revoked.
 
+Grant the separate blackout capability and enable the dedicated Accessibility service
+on the phone through Android Settings:
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com grant --controller-file <controller-file> --node-id <node-id> --capabilities device.screen.blackout
+
+Start a temporary phone display blackout (30–300 seconds; default 300):
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com screen-blackout --controller-file <controller-file> --node-id <node-id> --seconds 300
+
+Restore the phone display:
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com screen-wake --controller-file <controller-file> --node-id <node-id>
+
+The Node's dedicated accessibility service cannot retrieve window content, perform gestures
+or type. The blackout overlay displays an Automizer label; tapping anywhere on the phone
+restores the display immediately, and a five-minute watchdog restores it even if the
+Controller disconnects. The operation requires the phone owner to enable the service in
+Android Accessibility Settings and the Controller to hold the separate grant. Revocation
+cancels queued start/stop requests; an already-active overlay remains locally dismissible
+and self-expires.
+
 The request is HMAC-authenticated, bound to the requesting Controller and Node,
 expires after two minutes, and returns one of the Node's readiness states plus UID 2000
 (ADB shell) or UID 0 (root) when available. The Node re-checks its local Shizuku binder
@@ -161,12 +183,13 @@ The Network Server now supports read-only Node-to-Controller file export with
 and whole-file SHA-256 verification, 120 chunk requests/minute per identity,
 bounded file/concurrency/spool quotas, job expiry, cancellation, and server-side
 staging cleanup. The typed Node commands are storage.scan, storage.transfer.prepare and
-device.bridge.status and device.screen.lock; each is scoped to the Controller's
-individual grant for that Node. Bridge status is informational only. Screen lock uses
-the Android Device Administrator API and requires a separate owner-approved activation.
+device.bridge.status, device.screen.lock and device.screen.blackout; each is scoped
+to the Controller's individual grant for that Node. Bridge status is informational only.
+Screen lock uses the Android Device Administrator API. Screen blackout uses a dedicated
+AccessibilityService that cannot inspect screen content or inject input.
 
 Still not implemented: two-way sync or remote writes/deletes, Controller
-desktop/mobile UI integration, remote screen/accessibility control, allowlisted
+desktop/mobile UI integration, arbitrary remote screen/accessibility control, allowlisted
 Shizuku command execution beyond the status query, remote unlock, controller-to-controller mutual links,
 ownership/account federation, and a server management dashboard. The CLI is the current minimal
 Controller transfer client. A Node cannot browse, control, or send commands to

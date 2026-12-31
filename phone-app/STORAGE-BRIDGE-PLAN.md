@@ -2,10 +2,11 @@
 
 Status: architecture, local persistence/policy layer, standalone Android Node package,
 authenticated Node metadata transport, read-only resumable Node-to-Controller file export,
-optional local Shizuku readiness/setup, server-routed typed Shizuku status reporting, and
-a separately granted one-shot Android screen-lock operation are present. The Controller
-desktop/mobile UIs are not yet integrated with the new Network Server. Remote Shizuku shell
-commands, remote unlock, two-way sync and other remote device-control routes are not enabled.
+optional local Shizuku readiness/setup, server-routed typed Shizuku status reporting,
+a separately granted one-shot Android screen-lock operation, and bounded locally dismissible
+phone screen blackout are present. The Controller desktop/mobile UIs are not yet integrated
+with the new Network Server. Remote Shizuku shell commands, remote unlock, two-way sync and
+other remote device-control routes are not enabled.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -435,8 +436,9 @@ until implemented and tested.
   when that Controller's status grant is revoked.
 - The Node independently checks its live Shizuku binder and permission when handling the
   request. The response contains a readiness enum and UID 0/2000 where available. No shell
-  command string, arbitrary argument, remote reboot, unlock or screen-input action is accepted.
-  The separately scoped device.screen.lock operation is implemented in the next checkpoint.
+  command string, arbitrary argument, remote reboot, unlock or arbitrary screen-input
+  action is accepted. The separately scoped device.screen.lock operation is implemented
+  in the next checkpoint.
 - Server tests cover missing grant, malformed arguments, command delivery/result, ownership,
   expiry and revocation; CLI tests cover typed request and result polling. Full Python suite
   passes. Android Node and Controller release builds pass. No live phone/server request was
@@ -459,3 +461,22 @@ until implemented and tested.
 - CLI: network_admin.py screen-lock. Fake tests cover separate grant, exact empty arguments,
   short expiry, revocation and CLI result polling. No live phone action or Device Admin
   activation was performed.
+
+
+## Owner-approved bounded phone blackout checkpoint (31 Dec 2026)
+
+- Added a Node-only AccessibilityService with no window-content retrieval, gesture injection,
+  key filtering or touch exploration. Its only job is a temporary black display overlay.
+- The owner enables it manually through Android Accessibility Settings. The setup/splash
+  panel explains the exact purpose and the local escape before opening system settings.
+- The overlay is limited to 30–300 seconds, defaults to five minutes, and can be dismissed
+  immediately by tapping anywhere on the phone. A main-thread watchdog restores the display
+  even if the Controller or Network Server disconnects. The overlay includes an Automizer
+  identity label and does not lock the phone or prevent normal authentication.
+- Added exact typed commands device.screen.blackout (only integer seconds) and
+  device.screen.blackout.stop (no arguments), protected by the separate per-Controller
+  device.screen.blackout grant. Requests expire after 60 seconds; revocation removes queued
+  start/stop requests. An active overlay remains locally dismissible and self-expires.
+- CLI: screen-blackout and screen-wake. Tests cover duration validation, separate grant,
+  expiry, revocation and typed CLI requests. Full Python suite and Android Node/Controller
+  release builds pass. No live phone permission activation or overlay test was performed.

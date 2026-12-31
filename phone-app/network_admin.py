@@ -7,6 +7,9 @@ Examples:
   python network_admin.py --server https://network.example storage --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example scan --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example bridge-status --controller-file <file> --node-id <id>
+  python network_admin.py --server https://network.example screen-lock --controller-file <file> --node-id <id>
+  python network_admin.py --server https://network.example screen-blackout --controller-file <file> --node-id <id> --seconds 300
+  python network_admin.py --server https://network.example screen-wake --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example remove-grant --controller-file <file> --node-id <id> --capabilities storage.read
   python network_admin.py --server https://network.example revoke-node --node-id <id>
   python network_admin.py --server https://network.example revoke-controller --controller-id <id>
@@ -104,14 +107,25 @@ def save_controller(data: dict) -> Path:
 
 
 def request_typed_device_command(server: str, credentials: dict, node_id: str,
-                                  action: str, timeout: int = 90,
+                                  action: str, args: dict | None = None, timeout: int = 90,
                                   poll_interval: float = 1.5) -> dict:
-    if action not in {"device.bridge.status", "device.screen.lock"}:
+    allowed = {"device.bridge.status", "device.screen.lock",
+               "device.screen.blackout", "device.screen.blackout.stop"}
+    if action not in allowed:
         raise ValueError("Unsupported typed device operation.")
+    payload_args = args or {}
+    if action == "device.screen.blackout" and (
+        set(payload_args) != {"seconds"} or isinstance(payload_args.get("seconds"), bool)
+        or not isinstance(payload_args.get("seconds"), int)
+        or payload_args["seconds"] not in range(30, 301)
+    ):
+        raise ValueError("Screen blackout duration must be an integer from 30 to 300 seconds.")
+    if action != "device.screen.blackout" and payload_args:
+        raise ValueError("This typed device operation accepts no arguments.")
     node = urllib.parse.quote(node_id, safe="")
     command_path = f"/api/controller/nodes/{node}/commands"
     queued = request(server, "POST", command_path,
-                     {"action": action, "args": {}}, controller=credentials)
+                     {"action": action, "args": payload_args}, controller=credentials)
     command_id = queued["command_id"]
     status_path = f"/api/controller/nodes/{node}/commands/{command_id}/status"
     deadline = time.monotonic() + max(1, min(timeout, 110))
@@ -128,14 +142,33 @@ def request_typed_device_command(server: str, credentials: dict, node_id: str,
 def request_bridge_status(server: str, credentials: dict, node_id: str,
                           timeout: int = 90, poll_interval: float = 1.5) -> dict:
     return request_typed_device_command(
-        server, credentials, node_id, "device.bridge.status", timeout, poll_interval,
+        server, credentials, node_id, "device.bridge.status",
+        timeout=timeout, poll_interval=poll_interval,
     )
 
 
 def request_screen_lock(server: str, credentials: dict, node_id: str,
                         timeout: int = 30, poll_interval: float = 1.5) -> dict:
     return request_typed_device_command(
-        server, credentials, node_id, "device.screen.lock", timeout, poll_interval,
+        server, credentials, node_id, "device.screen.lock",
+        timeout=timeout, poll_interval=poll_interval,
+    )
+
+
+def request_screen_blackout(server: str, credentials: dict, node_id: str,
+                            seconds: int = 300, timeout: int = 30,
+                            poll_interval: float = 1.5) -> dict:
+    return request_typed_device_command(
+        server, credentials, node_id, "device.screen.blackout",
+        args={"seconds": seconds}, timeout=timeout, poll_interval=poll_interval,
+    )
+
+
+def request_screen_wake(server: str, credentials: dict, node_id: str,
+                        timeout: int = 30, poll_interval: float = 1.5) -> dict:
+    return request_typed_device_command(
+        server, credentials, node_id, "device.screen.blackout.stop",
+        timeout=timeout, poll_interval=poll_interval,
     )
 
 
@@ -262,6 +295,17 @@ def main() -> int:
     lock.add_argument("--node-id", required=True)
     lock.add_argument("--timeout", type=int, default=30)
 
+    blackout = sub.add_parser("screen-blackout")
+    blackout.add_argument("--controller-file", type=Path, required=True)
+    blackout.add_argument("--node-id", required=True)
+    blackout.add_argument("--seconds", type=int, default=300)
+    blackout.add_argument("--timeout", type=int, default=30)
+
+    wake = sub.add_parser("screen-wake")
+    wake.add_argument("--controller-file", type=Path, required=True)
+    wake.add_argument("--node-id", required=True)
+    wake.add_argument("--timeout", type=int, default=30)
+
     download = sub.add_parser("download")
     download.add_argument("--controller-file", type=Path, required=True)
     download.add_argument("--node-id", required=True)
@@ -334,6 +378,10 @@ def main() -> int:
             result = request_bridge_status(args.server, credentials, args.node_id, args.timeout)
         elif args.action == "screen-lock":
             result = request_screen_lock(args.server, credentials, args.node_id, args.timeout)
+        elif args.action == "screen-blackout":
+            result = request_screen_blackout(args.server, credentials, args.node_id, args.seconds, args.timeout)
+        elif args.action == "screen-wake":
+            result = request_screen_wake(args.server, credentials, args.node_id, args.timeout)
         else:
             target = f"/api/controller/nodes/{urllib.parse.quote(args.node_id, safe='')}/commands"
             result = request(args.server, "POST", target,

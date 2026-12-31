@@ -250,6 +250,47 @@ class NetworkServerTests(unittest.TestCase):
             ).fetchone()["n"]
         self.assertEqual(remaining, 0)
 
+    def test_screen_blackout_is_bounded_typed_and_revocable(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "Blackout PC"},
+                                  {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        node_id = node["device_id"]
+        path = f"/api/controller/nodes/{node_id}/commands"
+        self.store.grant(controller_id, node_id, ["device.screen.blackout"])
+
+        for index, seconds in enumerate((0, 29, 301, True, "60"), start=1):
+            body, headers = self.sign(
+                controller_id, controller["controller_secret"], "POST", path,
+                {"action": "device.screen.blackout", "args": {"seconds": seconds}},
+                nonce=f"b{index:015x}",
+            )
+            status, _ = self.app.handle("POST", path, {}, headers, body)
+            self.assertEqual(status, 400)
+
+        body, headers = self.sign(
+            controller_id, controller["controller_secret"], "POST", path,
+            {"action": "device.screen.blackout", "args": {"seconds": 300}},
+            nonce="b333333333333333",
+        )
+        status, queued = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 202)
+        self.assertLessEqual(queued["expires_at"] - time.time(), 60)
+
+        stop = self.store.enqueue_command(
+            controller_id, node_id, "device.screen.blackout.stop", {},
+        )
+        self.assertEqual(stop["status"], "pending")
+
+        self.store.revoke_grants(controller_id, node_id, ["device.screen.blackout"])
+        with self.store.lock:
+            remaining = self.store.db.execute(
+                "SELECT COUNT(*) AS n FROM commands WHERE controller_id=? AND device_id=? "
+                "AND action IN ('device.screen.blackout','device.screen.blackout.stop')",
+                (controller_id, node_id),
+            ).fetchone()["n"]
+        self.assertEqual(remaining, 0)
+
     def test_capability_revocation_takes_effect_immediately(self):
         node = self.enroll()
         _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},

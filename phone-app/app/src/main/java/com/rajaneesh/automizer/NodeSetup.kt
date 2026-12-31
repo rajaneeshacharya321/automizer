@@ -280,6 +280,7 @@ fun NodeRoot() {
                     "Automizer checks the real Shizuku binder and its permission, then reads the actual privilege UID through the Shizuku API. This does not execute a shell command or enable arbitrary remote shell access.")
                 NodeShizukuPanel()
                 NodeDeviceLockPanel()
+                NodeBlackoutPermissionPanel()
                 Text("You can finish Node setup without Shizuku. You can return to this status from the Node home screen later.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -365,6 +366,7 @@ private fun NodeSplash(
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         NodeShizukuPanel()
         NodeDeviceLockPanel()
+        NodeBlackoutPermissionPanel()
         updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(26.dp))
         Outline("Check for updates", Modifier.fillMaxWidth(), onClick = onUpdate)
@@ -452,6 +454,32 @@ private fun NodeDeviceLockPanel() {
         if (!active) {
             Outline("Enable Device Administrator", Modifier.fillMaxWidth()) {
                 runCatching { context.startActivity(NodeDeviceActions.lockSetupIntent(context)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NodeBlackoutPermissionPanel() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(NodeBlackoutService.isEnabled(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(3_000L)
+            enabled = NodeBlackoutService.isEnabled(context)
+        }
+    }
+    Panel {
+        Text("Optional temporary screen blackout", style = MaterialTheme.typography.titleMedium)
+        NodeStatusRow("Accessibility service", if (enabled) "Granted" else "Not enabled")
+        Text(
+            "Allows a separately authorized Controller to black out this phone's display for up to five minutes. Tap anywhere on the phone to restore it immediately. This service cannot read screen content, perform gestures or type.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (!enabled) {
+            Outline("Enable blackout service", Modifier.fillMaxWidth()) {
+                runCatching { NodeBlackoutService.openSettings(context) }
             }
         }
     }
