@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -164,23 +165,28 @@ fun RemoteControlPanel() {
         PanelTitle("Remote phone control")
         Text(
             "Control this phone from the paired PC across networks. The phone makes the connection; no ADB or " +
-                "same-Wi-Fi connection is required. Each session is visible, owner-started and limited to 10 minutes."
+                "same-Wi-Fi connection is required. Each session is visible, owner-started and limited to 10 minutes.",
+            style = MaterialTheme.typography.bodyMedium,
         )
         Text(
-            if (enrolled) "Device registered with the PC." else "This phone has not been registered yet."
+            if (enrolled) "Device registered with the PC." else "This phone has not been registered yet.",
+            style = MaterialTheme.typography.bodySmall,
         )
         Text(
             if (accessibilityEnabled) "Accessibility: enabled" else
-                "Accessibility: required for taps, swipes, navigation and text entry."
+                "Accessibility: required for taps, swipes, navigation and text entry.",
+            style = MaterialTheme.typography.bodySmall,
         )
         Text(
             if (notificationsAllowed) "Notifications: enabled" else
-                "Notifications must be enabled so the active session and Stop action are visible."
+                "Notifications must be enabled so the active session and Stop action are visible.",
+            style = MaterialTheme.typography.bodySmall,
         )
         if (sessionId.isNotBlank()) {
-            Text("A remote-control session is recorded as active on this phone.")
+            Text("A remote-control session is recorded as active on this phone.",
+                style = MaterialTheme.typography.bodySmall)
         }
-        message?.let { Text(it) }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!enrolled) {
                 Primary("Register this phone", enabled = !busy && Store.host.isNotBlank() && Store.code.isNotBlank()) {
