@@ -13,11 +13,12 @@ if (!(Test-Path "$h\release.jks")) {
 $gradle = Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists\gradle-9.*\*\gradle-9.*\bin\gradle.bat" | Sort-Object FullName | Select-Object -Last 1
 if (!$gradle) { throw "Gradle 9 is not on this PC: open any Android Studio project once." }
 $ErrorActionPreference = "Continue"   # Gradle writes warnings to stderr; its exit code says whether it failed
-& $gradle.FullName --offline --console=plain -q :app:assembleRelease :app:assembleDebuggableRelease
+& $gradle.FullName --offline --console=plain -q :app:assembleControllerRelease :app:assembleControllerDebuggableRelease :app:assembleNodeRelease
 if ($LASTEXITCODE) { throw "build failed" }
 $ErrorActionPreference = "Stop"
 New-Item build -ItemType Directory -Force | Out-Null
-Copy-Item app\build\outputs\apk\release\app-release.apk build\automizer.apk -Force
-Copy-Item app\build\outputs\apk\debuggableRelease\app-debuggableRelease.apk build\automizer-debuggable.apk -Force
-$version = (Get-Content app\build\outputs\apk\release\output-metadata.json -Raw | ConvertFrom-Json).elements[0].versionCode
-"built build\automizer.apk and build\automizer-debuggable.apk, version code $version (tag the release phone-<this>)"
+Copy-Item app\build\outputs\apk\controller\release\app-controller-release.apk build\automizer.apk -Force
+Copy-Item app\build\outputs\apk\controller\debuggableRelease\app-controller-debuggableRelease.apk build\automizer-debuggable.apk -Force
+Copy-Item app\build\outputs\apk\node\release\app-node-release.apk build\automizer-node.apk -Force
+$version = (Get-Content app\build\outputs\apk\node\release\output-metadata.json -Raw | ConvertFrom-Json).elements[0].versionCode
+"built build\automizer.apk, build\automizer-debuggable.apk and build\automizer-node.apk, version code $version (tag the release phone-<this>)"

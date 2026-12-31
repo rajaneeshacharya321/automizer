@@ -13,6 +13,20 @@ android {
     namespace = "com.rajaneesh.automizer"
     compileSdk = 37
 
+    flavorDimensions += "edition"
+    productFlavors {
+        create("controller") {
+            dimension = "edition"
+            applicationId = "com.rajaneesh.automizer"
+            buildConfigField("String", "APP_EDITION", "\"controller\"")
+        }
+        create("node") {
+            dimension = "edition"
+            applicationId = "com.rajaneesh.automizer.node"
+            buildConfigField("String", "APP_EDITION", "\"node\"")
+        }
+    }
+
     defaultConfig {
         applicationId = "com.rajaneesh.automizer"
         minSdk = 26
@@ -57,6 +71,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

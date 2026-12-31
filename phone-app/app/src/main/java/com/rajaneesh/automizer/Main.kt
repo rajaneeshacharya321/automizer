@@ -11,16 +11,26 @@ import kotlinx.coroutines.launch
 class Main : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Store.open(applicationContext)
+        if (BuildConfig.APP_EDITION == "node") {
+            NodeMaintenance.schedule(applicationContext)
+        } else {
+            Store.open(applicationContext)
+            AppState.start(applicationContext)
+        }
         enableEdgeToEdge()
-        AppState.start(applicationContext)
-        setContent { App() }
+        setContent {
+            if (BuildConfig.APP_EDITION == "node") NodeApp() else App()
+        }
         if (savedInstanceState == null) Updater.onInstallResult(this, intent)
     }
 
     override fun onResume() {
         super.onResume()
-        AppState.scope.launch { Updater.check(applicationContext, manual = false) }
+        if (BuildConfig.APP_EDITION == "node") {
+            NodeMaintenance.schedule(applicationContext)
+        } else {
+            AppState.scope.launch { Updater.check(applicationContext, manual = false) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

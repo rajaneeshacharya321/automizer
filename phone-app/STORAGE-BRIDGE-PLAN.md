@@ -1,9 +1,9 @@
 # Automizer Storage Bridge and device hierarchy
 
-Status: architecture and first local persistence/policy layer only. The hierarchy policy and
-`adb.shell` grant are not wired into a Network Server yet. No server registry/transport,
-Shizuku client, phone scanner, remote ADB command route, transfer engine or device-management
-UI is enabled yet.
+Status: architecture, local persistence/policy layer and a separate Android Node setup/update
+package are present. The hierarchy policy and `adb.shell` grant are not wired into a Network
+Server yet. No server registry/transport, Shizuku client, phone scanner, remote ADB command
+route, transfer engine or device-management UI is enabled yet.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -320,6 +320,29 @@ Instead, initialize an on-device privilege bridge during Phone Node enrollment:
   not delete old entries; completed scans preserve explicitly inaccessible subtrees.
 - Tests cover tier denial, mutual peer approval, path traversal rejection, device/volume
   isolation and partial-scan safety.
+
+## Android Node package checkpoint (31 Dec 2026)
+
+- Gradle now builds a separate `node` flavor with application ID
+  `com.rajaneesh.automizer.node`; the existing Controller keeps
+  `com.rajaneesh.automizer` and its current launcher flow.
+- The Node manifest removes Controller-only camera, microphone, contact, phone, location,
+  broad-storage, overlay, usage, secure-settings, Accessibility, notification-listener,
+  device-admin and remote-session components. It uses a persistent read-only Storage Access
+  Framework tree grant instead of requesting all-files access.
+- First launch guides the owner through storage selection, notifications, battery background
+  guidance and Android's per-package install permission. Required grants are checked against
+  Android's actual state before local setup can be marked complete.
+- After setup, the launcher is a minimal Automizer Node splash with a repair entry point.
+- A persistent Android JobScheduler job checks GitHub Releases daily when network access is
+  available. A boot/package-replaced receiver ensures the job is scheduled after reboot and
+  app replacement. The updater selects `automizer-node.apk` for this package.
+- Android can still defer jobs or require owner approval for an APK installation. The app
+  cannot guarantee force-stop immunity, OEM autostart behaviour or silent installation on
+  every device. Battery exemption improves reliability but is not a universal guarantee.
+- This is a local setup/lifecycle package checkpoint, **not yet a remotely enrolled Node**.
+  Network Server enrollment, command routing, storage scanning/index upload and file transfers
+  remain unimplemented and are stated as such in the Node launcher.
 
 The API endpoints, Android scanner, transfer bytes, schedules and user interfaces remain
 future delivery steps and must not be represented as working until implemented and tested.

@@ -13,13 +13,16 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
-/** Releases on GitHub are tagged phone-<versionCode> with the APK attached; a newer one is downloaded and installed. */
+/** GitHub releases use phone-<versionCode>; the Node and Controller select separate APK assets. */
 object Updater {
     private const val LATEST = "https://api.github.com/repos/rajaneeshacharya321/automizer/releases/latest"
+    private const val RETRY_AFTER_MS = 6L * 60L * 60L * 1000L
     var status by mutableStateOf<String?>(null)
-    private var tried = 0L      // one try per run, so a cancelled install is not asked again and again
+    private var triedAt = 0L
 
     fun version(context: Context): Long {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -30,21 +33,41 @@ object Updater {
     suspend fun check(context: Context, manual: Boolean) {
         try {
             withContext(Dispatchers.IO) {
-                val release = JSONObject(URL(LATEST).readText())
+                val metadata = (URL(LATEST).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "Automizer-Android-Updater")
+                }
+                val release = try {
+                    metadata.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+                } finally {
+                    metadata.disconnect()
+                }
                 val newest = release.getString("tag_name").removePrefix("phone-").toLong()
                 if (newest <= version(context)) {
                     if (manual) status = "You have the latest version."
-                } else if (manual || newest > tried) {
-                    tried = newest
+                } else if (manual || System.currentTimeMillis() - triedAt >= RETRY_AFTER_MS) {
+                    triedAt = System.currentTimeMillis()
                     status = "Downloading version $newest…"
                     val keepDebuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-                    val desiredAssetName = if (keepDebuggable) "automizer-debuggable.apk" else "automizer.apk"
+                    val desiredAssetName = when {
+                        BuildConfig.APP_EDITION == "node" -> "automizer-node.apk"
+                        keepDebuggable -> "automizer-debuggable.apk"
+                        else -> "automizer.apk"
+                    }
                     val assets = release.getJSONArray("assets")
                     val desiredAsset = (0 until assets.length())
                         .map { assets.getJSONObject(it) }
                         .firstOrNull { it.optString("name") == desiredAssetName }
                         ?: error("Release is missing the required $desiredAssetName asset")
-                    install(context, desiredAsset.getString("browser_download_url"))
+                    val downloadUrl = desiredAsset.getString("browser_download_url")
+                    require(URL(downloadUrl).protocol == "https" && URL(downloadUrl).host == "github.com") {
+                        "Update asset URL is not an approved HTTPS GitHub URL"
+                    }
+                    val digest = desiredAsset.optString("digest").takeIf { it.startsWith("sha256:") }
+                        ?.removePrefix("sha256:")
+                    install(context, downloadUrl, digest)
                     status = "Installing version $newest…"
                 }
             }
@@ -53,21 +76,50 @@ object Updater {
         }
     }
 
-    private fun install(context: Context, url: String) {
+    private fun install(context: Context, url: String, expectedSha256: String?) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
-        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-        installer.openSession(installer.createSession(params)).use { session ->
-            URL(url).openStream().use { input ->
-                session.openWrite("app", 0, -1).use { out ->
-                    input.copyTo(out)
-                    session.fsync(out)
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 60_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Automizer-Android-Updater")
+        }
+        val sessionId = installer.createSession(params)
+        try {
+            installer.openSession(sessionId).use { session ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                connection.inputStream.use { input ->
+                    session.openWrite("automizer.apk", 0, connection.contentLengthLong).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            digest.update(buffer, 0, count)
+                        }
+                        session.fsync(output)
+                    }
                 }
+                if (expectedSha256 != null) {
+                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                    require(actual.equals(expectedSha256, ignoreCase = true)) {
+                        "Update SHA-256 digest did not match GitHub release metadata"
+                    }
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                session.commit(PendingIntent.getActivity(context, 0, Intent(context, Main::class.java), flags).intentSender)
             }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-            session.commit(PendingIntent.getActivity(context, 0, Intent(context, Main::class.java), flags).intentSender)
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
+        } finally {
+            connection.disconnect()
         }
     }
 

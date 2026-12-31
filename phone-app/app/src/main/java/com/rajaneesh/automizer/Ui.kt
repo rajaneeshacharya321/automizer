@@ -286,6 +286,16 @@ fun App() {
     }
 }
 
+/** The bottom-tier package deliberately has no Controller navigation or device-control UI. */
+@Composable
+fun NodeApp() {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light, shapes = shapes, typography = type) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            NodeRoot()
+        }
+    }
+}
+
 /** Runs `load` now and every 5 s while the app is on screen, so changes made on the PC appear by themselves. */
 @Composable
 fun LiveEffect(key: Any?, load: suspend () -> Unit) {
