@@ -7,6 +7,11 @@ import android.content.Intent
 import org.json.JSONObject
 
 object NodeDeviceActions {
+    fun isDeviceOwner(context: Context): Boolean {
+        val manager = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        return manager.isDeviceOwnerApp(context.packageName)
+    }
+
     fun isLockPermissionActive(context: Context): Boolean {
         val manager = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         return manager.isAdminActive(ComponentName(context, Admin::class.java))
@@ -45,6 +50,30 @@ object NodeDeviceActions {
                 .put("ok", false)
                 .put("status", "temporarily_unavailable")
                 .put("message", "Android could not complete the lock request.")
+        }
+    }
+
+    fun rebootNow(context: Context): JSONObject {
+        if (!isDeviceOwner(context)) {
+            return JSONObject()
+                .put("ok", false)
+                .put("status", "needs_device_owner")
+                .put("message", "Android allows app-initiated device reboot only for a Device Owner or a privileged system app. Ordinary Device Administrator activation is insufficient.")
+        }
+        return try {
+            val manager = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            manager.reboot(ComponentName(context, Admin::class.java))
+            JSONObject().put("ok", true).put("status", "reboot_requested")
+                .put("message", "Android accepted the owner-authorized reboot request.")
+        } catch (error: IllegalStateException) {
+            JSONObject().put("ok", false).put("status", "device_busy")
+                .put("message", "Android refused to reboot while a phone call is active.")
+        } catch (error: SecurityException) {
+            JSONObject().put("ok", false).put("status", "needs_device_owner")
+                .put("message", "Android did not recognize Automizer Node as the Device Owner.")
+        } catch (error: RuntimeException) {
+            JSONObject().put("ok", false).put("status", "temporarily_unavailable")
+                .put("message", "Android could not complete the reboot request.")
         }
     }
 }

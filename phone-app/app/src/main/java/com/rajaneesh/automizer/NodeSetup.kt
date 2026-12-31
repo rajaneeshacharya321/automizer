@@ -433,10 +433,12 @@ private fun NodeShizukuPanel() {
 private fun NodeDeviceLockPanel() {
     val context = LocalContext.current
     var active by remember { mutableStateOf(NodeDeviceActions.isLockPermissionActive(context)) }
+    var deviceOwner by remember { mutableStateOf(NodeDeviceActions.isDeviceOwner(context)) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(3_000L)
             active = NodeDeviceActions.isLockPermissionActive(context)
+            deviceOwner = NodeDeviceActions.isDeviceOwner(context)
         }
     }
     Panel {
@@ -456,6 +458,18 @@ private fun NodeDeviceLockPanel() {
                 runCatching { context.startActivity(NodeDeviceActions.lockSetupIntent(context)) }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Text("Optional remote device restart", style = MaterialTheme.typography.titleMedium)
+        NodeStatusRow("Device Owner", if (deviceOwner) "Provisioned" else "Not provisioned")
+        Text(
+            if (deviceOwner) {
+                "This phone is provisioned as a Device Owner. A Controller still needs the separate device.reboot grant before it can request a restart."
+            } else {
+                "Android permits app-requested device reboot only for a fully provisioned Device Owner or privileged system app. Enabling ordinary Device Administrator is not enough. Standard personal-phone setup cannot grant this role from inside the app."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

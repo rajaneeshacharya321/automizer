@@ -32,7 +32,7 @@ MAX_CLOCK_SKEW = 300
 # Only scopes backed by working endpoints are grantable in this release.
 ALLOWED_CAPABILITIES = frozenset({
     "storage.read", "storage.sync", "device.bridge.status", "device.screen.lock",
-    "device.screen.blackout",
+    "device.screen.blackout", "device.reboot",
 })
 
 
@@ -230,6 +230,11 @@ class NetworkStore:
                        AND action IN ('device.screen.blackout','device.screen.blackout.stop')""",
                     (controller_id, device_id),
                 )
+            if "device.reboot" in capabilities:
+                self.db.execute(
+                    "DELETE FROM commands WHERE controller_id=? AND device_id=? AND action='device.reboot'",
+                    (controller_id, device_id),
+                )
             self.db.commit()
         return {"controller_id": controller_id, "device_id": device_id,
                 "revoked_capabilities": sorted(set(capabilities))}
@@ -350,6 +355,8 @@ class NetworkStore:
             required = "device.bridge.status"
         elif action == "device.screen.lock" and not args:
             required = "device.screen.lock"
+        elif action == "device.reboot" and not args:
+            required = "device.reboot"
         elif action == "device.screen.blackout" and set(args) == {"seconds"}:
             seconds = args.get("seconds")
             if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds not in range(30, 301):
@@ -364,7 +371,7 @@ class NetworkStore:
         command_id = uuid.uuid4().hex
         now = _now()
         expires_at = now + (60 if action in {
-            "device.screen.lock", "device.screen.blackout", "device.screen.blackout.stop"
+            "device.screen.lock", "device.reboot", "device.screen.blackout", "device.screen.blackout.stop"
         } else 120 if action == "device.bridge.status" else 900)
         if action == "storage.transfer.prepare":
             expires_at = self.transfers.status(controller_id, device_id, args["job_id"])["expires_at"]
@@ -387,6 +394,7 @@ class NetworkStore:
         required = {
             "device.bridge.status": "device.bridge.status",
             "device.screen.lock": "device.screen.lock",
+            "device.reboot": "device.reboot",
             "device.screen.blackout": "device.screen.blackout",
             "device.screen.blackout.stop": "device.screen.blackout",
         }.get(row["action"] if row else "")
@@ -573,6 +581,7 @@ class NetworkApplication:
                         required = {
                             "device.bridge.status": "device.bridge.status",
                             "device.screen.lock": "device.screen.lock",
+                            "device.reboot": "device.reboot",
                             "device.screen.blackout": "device.screen.blackout",
                             "device.screen.blackout.stop": "device.screen.blackout",
                         }.get(action, "storage.sync")

@@ -3,10 +3,10 @@
 Status: architecture, local persistence/policy layer, standalone Android Node package,
 authenticated Node metadata transport, read-only resumable Node-to-Controller file export,
 optional local Shizuku readiness/setup, server-routed typed Shizuku status reporting,
-a separately granted one-shot Android screen-lock operation, and bounded locally dismissible
-phone screen blackout are present. The Controller desktop/mobile UIs are not yet integrated
-with the new Network Server. Remote Shizuku shell commands, remote unlock, two-way sync and
-other remote device-control routes are not enabled.
+a separately granted one-shot Android screen-lock operation, bounded locally dismissible
+phone screen blackout, and a Device Owner-gated remote reboot action are present. The Controller
+desktop/mobile UIs are not yet integrated with the new Network Server. Remote Shizuku shell
+commands, remote unlock, two-way sync and other remote device-control routes are not enabled.
 
 ## Node product experience (owner clarification, 31 Dec 2026)
 
@@ -480,3 +480,16 @@ until implemented and tested.
 - CLI: screen-blackout and screen-wake. Tests cover duration validation, separate grant,
   expiry, revocation and typed CLI requests. Full Python suite and Android Node/Controller
   release builds pass. No live phone permission activation or overlay test was performed.
+
+## Device Owner-gated reboot checkpoint (31 Dec 2026)
+
+- Added the exact typed device.reboot command, separate per-Controller grant, 60-second
+  expiry, command-result polling, immediate queue cancellation on grant revocation and CLI.
+- The Node calls DevicePolicyManager.reboot only if Android reports the app is already the
+  Device Owner. Ordinary Device Administrator is not sufficient. If not provisioned, it
+  returns needs_device_owner and never attempts an arbitrary shell reboot.
+- Android's Device Owner role is established during managed-device provisioning, not by
+  an in-app permission prompt. This feature is therefore available only on suitably
+  provisioned devices; normal personal-phone installs will report it unavailable.
+- The command is owner-authorized and can reboot immediately; a busy-call state is reported.
+  No live reboot was performed. Unlock remains manual through the phone's normal credential.

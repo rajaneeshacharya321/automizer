@@ -146,6 +146,20 @@ Android Accessibility Settings and the Controller to hold the separate grant. Re
 cancels queued start/stop requests; an already-active overlay remains locally dismissible
 and self-expires.
 
+Remote device reboot is available only on devices where Automizer Node is already provisioned
+as the Android Device Owner. Ordinary Device Administrator activation is not sufficient:
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com grant --controller-file <controller-file> --node-id <node-id> --capabilities device.reboot
+
+    ..\pcbridge\.venv\Scripts\python.exe network_admin.py --server https://network.example.com device-reboot --controller-file <controller-file> --node-id <node-id>
+
+Android restricts DevicePolicyManager.reboot to Device Owner or a privileged system app.
+Most personally configured phones cannot grant this role from the app; device-owner
+provisioning is an administrator-managed setup step and may require a fresh device.
+If the Node is not Device Owner, the request returns needs_device_owner and does not
+attempt shell-based reboot. The command is HMAC-authenticated, has a 60-second expiry
+and is removed when its separate grant is revoked.
+
 The request is HMAC-authenticated, bound to the requesting Controller and Node,
 expires after two minutes, and returns one of the Node's readiness states plus UID 2000
 (ADB shell) or UID 0 (root) when available. The Node re-checks its local Shizuku binder
@@ -183,10 +197,11 @@ The Network Server now supports read-only Node-to-Controller file export with
 and whole-file SHA-256 verification, 120 chunk requests/minute per identity,
 bounded file/concurrency/spool quotas, job expiry, cancellation, and server-side
 staging cleanup. The typed Node commands are storage.scan, storage.transfer.prepare and
-device.bridge.status, device.screen.lock and device.screen.blackout; each is scoped
-to the Controller's individual grant for that Node. Bridge status is informational only.
-Screen lock uses the Android Device Administrator API. Screen blackout uses a dedicated
-AccessibilityService that cannot inspect screen content or inject input.
+device.bridge.status, device.screen.lock, device.screen.blackout and device.reboot;
+each is scoped to the Controller's individual grant for that Node. Bridge status is
+informational only. Screen lock uses the Android Device Administrator API. Screen blackout
+uses a dedicated AccessibilityService that cannot inspect screen content or inject input.
+Device reboot returns needs_device_owner unless the Node was provisioned as Android Device Owner.
 
 Still not implemented: two-way sync or remote writes/deletes, Controller
 desktop/mobile UI integration, arbitrary remote screen/accessibility control, allowlisted

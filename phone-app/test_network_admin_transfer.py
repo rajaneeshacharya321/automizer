@@ -6,8 +6,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from network_admin import (
-    download_node_file, request_bridge_status, request_screen_blackout,
-    request_screen_lock, request_screen_wake,
+    download_node_file, request_bridge_status, request_device_reboot,
+    request_screen_blackout, request_screen_lock, request_screen_wake,
 )
 
 
@@ -73,6 +73,21 @@ class ControllerDownloadTests(unittest.TestCase):
         self.assertEqual(result["result"]["status"], "blackout_stopped")
         self.assertEqual(request.call_args_list[0].args[3],
                          {"action": "device.screen.blackout.stop", "args": {}})
+
+    def test_device_reboot_cli_uses_fixed_no_argument_action(self):
+        responses = [
+            {"command_id": "9" * 32, "status": "pending"},
+            {"command_id": "9" * 32, "status": "completed",
+             "result": {"ok": False, "status": "needs_device_owner"}},
+        ]
+        with patch("network_admin.request", side_effect=responses) as request:
+            result = request_device_reboot(
+                "https://network.example", {"controller_id": "controller-x"},
+                "node-x", timeout=5, poll_interval=0,
+            )
+        self.assertEqual(result["result"]["status"], "needs_device_owner")
+        self.assertEqual(request.call_args_list[0].args[3],
+                         {"action": "device.reboot", "args": {}})
 
     def test_download_writes_only_after_hash_verification(self):
         payload = b"exported phone bytes"

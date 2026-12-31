@@ -8,6 +8,7 @@ Examples:
   python network_admin.py --server https://network.example scan --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example bridge-status --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example screen-lock --controller-file <file> --node-id <id>
+  python network_admin.py --server https://network.example device-reboot --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example screen-blackout --controller-file <file> --node-id <id> --seconds 300
   python network_admin.py --server https://network.example screen-wake --controller-file <file> --node-id <id>
   python network_admin.py --server https://network.example remove-grant --controller-file <file> --node-id <id> --capabilities storage.read
@@ -109,7 +110,7 @@ def save_controller(data: dict) -> Path:
 def request_typed_device_command(server: str, credentials: dict, node_id: str,
                                   action: str, args: dict | None = None, timeout: int = 90,
                                   poll_interval: float = 1.5) -> dict:
-    allowed = {"device.bridge.status", "device.screen.lock",
+    allowed = {"device.bridge.status", "device.screen.lock", "device.reboot",
                "device.screen.blackout", "device.screen.blackout.stop"}
     if action not in allowed:
         raise ValueError("Unsupported typed device operation.")
@@ -151,6 +152,14 @@ def request_screen_lock(server: str, credentials: dict, node_id: str,
                         timeout: int = 30, poll_interval: float = 1.5) -> dict:
     return request_typed_device_command(
         server, credentials, node_id, "device.screen.lock",
+        timeout=timeout, poll_interval=poll_interval,
+    )
+
+
+def request_device_reboot(server: str, credentials: dict, node_id: str,
+                         timeout: int = 30, poll_interval: float = 1.5) -> dict:
+    return request_typed_device_command(
+        server, credentials, node_id, "device.reboot",
         timeout=timeout, poll_interval=poll_interval,
     )
 
@@ -295,6 +304,11 @@ def main() -> int:
     lock.add_argument("--node-id", required=True)
     lock.add_argument("--timeout", type=int, default=30)
 
+    reboot = sub.add_parser("device-reboot")
+    reboot.add_argument("--controller-file", type=Path, required=True)
+    reboot.add_argument("--node-id", required=True)
+    reboot.add_argument("--timeout", type=int, default=30)
+
     blackout = sub.add_parser("screen-blackout")
     blackout.add_argument("--controller-file", type=Path, required=True)
     blackout.add_argument("--node-id", required=True)
@@ -378,6 +392,8 @@ def main() -> int:
             result = request_bridge_status(args.server, credentials, args.node_id, args.timeout)
         elif args.action == "screen-lock":
             result = request_screen_lock(args.server, credentials, args.node_id, args.timeout)
+        elif args.action == "device-reboot":
+            result = request_device_reboot(args.server, credentials, args.node_id, args.timeout)
         elif args.action == "screen-blackout":
             result = request_screen_blackout(args.server, credentials, args.node_id, args.seconds, args.timeout)
         elif args.action == "screen-wake":

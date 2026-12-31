@@ -189,6 +189,12 @@ object NodeNetwork {
                         }
                         NodeDeviceActions.lockNow(context)
                     }
+                    "device.reboot" -> {
+                        require((command.optJSONObject("args") ?: JSONObject()).length() == 0) {
+                            "Device reboot accepts no arguments."
+                        }
+                        NodeDeviceActions.rebootNow(context)
+                    }
                     "device.screen.blackout" -> {
                         val args = command.optJSONObject("args") ?: JSONObject()
                         require(args.length() == 1 && args.has("seconds")) {

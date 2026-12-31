@@ -291,6 +291,44 @@ class NetworkServerTests(unittest.TestCase):
             ).fetchone()["n"]
         self.assertEqual(remaining, 0)
 
+    def test_device_reboot_requires_its_own_grant_and_short_lived_typed_command(self):
+        node = self.enroll()
+        _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "Reboot PC"},
+                                  {"authorization": "Bearer admin-secret"})
+        controller_id = controller["controller_id"]
+        node_id = node["device_id"]
+        path = f"/api/controller/nodes/{node_id}/commands"
+        body, headers = self.sign(controller_id, controller["controller_secret"], "POST", path,
+                                  {"action": "device.reboot", "args": {}})
+        status, _ = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 403)
+
+        self.store.grant(controller_id, node_id, ["device.reboot"])
+        body, headers = self.sign(
+            controller_id, controller["controller_secret"], "POST", path,
+            {"action": "device.reboot", "args": {"delay": 5}},
+            nonce="c111111111111111",
+        )
+        status, _ = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 400)
+
+        body, headers = self.sign(
+            controller_id, controller["controller_secret"], "POST", path,
+            {"action": "device.reboot", "args": {}},
+            nonce="c222222222222222",
+        )
+        status, queued = self.app.handle("POST", path, {}, headers, body)
+        self.assertEqual(status, 202)
+        self.assertLessEqual(queued["expires_at"] - time.time(), 60)
+
+        self.store.revoke_grants(controller_id, node_id, ["device.reboot"])
+        with self.store.lock:
+            remaining = self.store.db.execute(
+                "SELECT COUNT(*) AS n FROM commands WHERE command_id=?",
+                (queued["command_id"],),
+            ).fetchone()["n"]
+        self.assertEqual(remaining, 0)
+
     def test_capability_revocation_takes_effect_immediately(self):
         node = self.enroll()
         _, controller = self.call("POST", "/api/admin/controllers", {"display_name": "PC"},
