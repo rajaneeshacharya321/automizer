@@ -493,3 +493,26 @@ until implemented and tested.
   provisioned devices; normal personal-phone installs will report it unavailable.
 - The command is owner-authorized and can reboot immediately; a busy-call state is reported.
   No live reboot was performed. Unlock remains manual through the phone's normal credential.
+
+## Android 15 emulator integration smoke test (31 Dec 2026)
+
+- First launch exposed a missing Node-flavor ACCESS_NETWORK_STATE permission required by
+  JobScheduler connectivity constraints. Added the normal permission to the Node-only
+  manifest; the Controller manifest is unchanged. Node then launched successfully.
+- Completed the six-step Node wizard on Medium_Phone_API_37.0: selected the Documents
+  SAF tree read-only, allowed notifications and install-unknown-apps for the test package,
+  enrolled through a local-only Network Server using adb reverse, and finished setup
+  without Shizuku, Device Administrator, Device Owner or Accessibility privileges.
+- The local test server issued a tier-0 Node identity and recorded it online. The first
+  storage metadata scan completed with one root directory entry and zero files. No file
+  contents were read or uploaded.
+- Created a temporary Controller and granted bridge-status, screen-lock, screen-blackout,
+  reboot and storage.read capabilities. Real authenticated Node command round-trips returned:
+  bridge status=setup_required; screen lock=needs_owner_setup; blackout=needs_owner_setup;
+  blackout stop=not_running; reboot=needs_device_owner. No lock, blackout or reboot action
+  was executed. This verifies delivery, Node-side checks, result posting and Controller polling.
+- Added a manual "Check in & refresh storage index" button for immediate owner-triggered
+  heartbeat, command polling and metadata refresh. The Network Server remains localhost-only
+  for this test; no public HTTPS deployment was performed.
+- The emulator's battery exemption was not enabled. Android/OEM power policy may still defer
+  periodic jobs; the wizard explains this. No physical OPPO test has been performed.

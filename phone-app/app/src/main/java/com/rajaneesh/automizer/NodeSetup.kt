@@ -191,7 +191,7 @@ fun NodeRoot() {
             0 -> {
                 NodeSetupCard("A separate, limited-purpose app", "Automizer Node is the bottom-tier device package. It does not contain the Controller dashboard and cannot manage other devices.")
                 NodeSetupCard("What this setup does", "Choose exactly which shared folder the Node may read, enable update installation, and review background reliability settings. You approve each Android permission yourself.")
-                NodeSetupCard("What it does not request", "No Accessibility, Device Administrator, contacts, microphone, camera, location or broad all-files permission is required for this setup.")
+                NodeSetupCard("What core setup does not require", "Storage enrollment does not require Accessibility, Device Administrator, contacts, microphone, camera, location or broad all-files permission. Screen blackout and remote lock are separate optional features later in setup.")
             }
             1 -> {
                 NodeSetupCard("Choose a folder the Node may read", "Android's document picker grants access only to the folder you select. The Node stores a persistent read-only grant; it does not gain access to app-private or protected Android directories.")
@@ -272,8 +272,8 @@ fun NodeRoot() {
                 NodeSetupCard("Security", "The Node identity secret is encrypted with an Android Keystore key. Network traffic is authenticated per device. Use HTTPS for every server outside localhost; the app refuses remote plaintext HTTP URLs.")
             }
             5 -> {
-                NodeSetupCard("Optional device-command bridge",
-                    "Shizuku can expose a limited ADB-shell or root identity to this app after you install and start it yourself. This is optional; storage indexing and file export work without it.")
+                NodeSetupCard("Optional Shizuku status bridge",
+                    "Shizuku lets Automizer verify whether its bridge is running and whether it has ADB-shell or root identity. This optional check does not enable remote shell commands; storage indexing and file export work without it.")
                 NodeSetupCard("Owner-controlled setup",
                     "On Android 11+, open Shizuku and follow its Wireless debugging pairing and start instructions. Then explicitly authorize Automizer Node. The app cannot silently enable debugging, pair devices or restart Shizuku after a reboot.")
                 NodeSetupCard("What this check does",
@@ -344,6 +344,13 @@ private fun NodeSplash(
     onRepair: () -> Unit,
     onUpdate: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var checkInBusy by remember { mutableStateOf(false) }
+    var checkInMessage by remember { mutableStateOf<String?>(null) }
+    val networkStatus = NodeNetwork.status(context)
+    val networkLabel = networkStatus.lastStatus.substringBefore(" · ")
+    val networkDetail = networkStatus.lastStatus.substringAfter(" · ", "")
     Column(
         Modifier.fillMaxSize().padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -361,14 +368,37 @@ private fun NodeSplash(
         NodeStatusRow("Automatic update schedule", if (snapshot.updateJobScheduled) "Scheduled" else "Not scheduled")
         NodeStatusRow("Background check-in", if (snapshot.syncJobScheduled) "Scheduled" else "Not scheduled")
         NodeStatusRow("Install permission", if (snapshot.canInstallUpdates) "Allowed" else "Missing")
-        NodeStatusRow("Network service", NodeNetwork.status(LocalContext.current).lastStatus)
+        NodeStatusRow("Network service", networkLabel)
+        if (networkDetail.isNotBlank()) {
+            Text(networkDetail, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(NodeNetwork.serverUrl(LocalContext.current), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         NodeShizukuPanel()
         NodeDeviceLockPanel()
         NodeBlackoutPermissionPanel()
         updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        checkInMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(26.dp))
+        Primary(
+            if (checkInBusy) "Checking in…" else "Check in & refresh storage index",
+            Modifier.fillMaxWidth(),
+            enabled = !checkInBusy && NodeNetwork.isEnrolled(context),
+        ) {
+            scope.launch {
+                checkInBusy = true
+                checkInMessage = "Sending authenticated check-in and refreshing the metadata index…"
+                try {
+                    NodeNetwork.sync(context, forceScan = true)
+                    checkInMessage = "Connected. Storage metadata index refreshed."
+                } catch (error: Exception) {
+                    checkInMessage = "Check-in failed; background retry remains scheduled: ${error.message ?: error.javaClass.simpleName}"
+                } finally {
+                    checkInBusy = false
+                }
+            }
+        }
         Outline("Check for updates", Modifier.fillMaxWidth(), onClick = onUpdate)
         TextButton(onClick = onRepair) { Text("Setup and permission repair") }
         Spacer(Modifier.height(12.dp))
@@ -513,8 +543,8 @@ private fun NodeStatusRow(title: String, status: String) {
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyMedium)
         Text(status, style = MaterialTheme.typography.labelLarge, color = when (status) {
-            "Ready", "Granted", "Allowed", "Unrestricted", "Scheduled" -> MaterialTheme.colorScheme.primary
-            "Missing", "Required" -> MaterialTheme.colorScheme.error
+            "Ready", "Granted", "Allowed", "Unrestricted", "Scheduled", "Connected" -> MaterialTheme.colorScheme.primary
+            "Missing", "Required", "Offline" -> MaterialTheme.colorScheme.error
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         })
     }
