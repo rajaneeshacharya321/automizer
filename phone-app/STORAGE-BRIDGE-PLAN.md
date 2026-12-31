@@ -3,6 +3,76 @@
 Status: architecture and first persistence/policy layer. No phone scanner, network routes,
 transfer engine or management UI is enabled yet.
 
+## Node product experience (owner clarification, 31 Dec 2026)
+
+The bottom-tier app is not a reduced controller. It is an **enrollment/setup shell that
+becomes a headless node**. It never exposes operational device controls, storage browsing,
+controller dashboards or commands to other nodes.
+
+### Two phases
+
+1. **Setup / enrollment:** a guided, one-time wizard identifies the device, explains the
+   capabilities the owner selected for it, requests each required Android/Windows permission
+   through the official OS flow, pairs it with a controller, records the granted scopes, and
+   verifies the resulting capability state. The wizard distinguishes required, optional,
+   denied, unavailable and later-revoked capabilities. It must never claim that a permission
+   was granted merely because its settings page was opened.
+2. **Headless node:** after enrollment, the launcher Activity becomes a quiet, branded static
+   Automizer Node splash with no operational controls. The worker/service components operate
+   independently of that Activity. Opening the app does not expose a controller UI. A setup
+   entry point is available only for re-enrollment or permission repair when explicitly
+   needed (for example, following a reset or revoked permission); it does not grant new
+   authority without controller/owner approval.
+
+The launcher may use a distinctive abstract image or Automizer Node artwork, but must not
+impersonate an unrelated game or app. The user should always be able to identify which
+software is installed and which controller it is paired with during enrollment.
+
+### Permission and capability onboarding
+
+- Show a capability checklist based on the actual grants requested by the controller and
+  the node's platform. Do not request every permission in the manifest indiscriminately.
+- Explain purpose, data exposed, and effect before opening the system's permission/settings
+  screen. Re-check the system state on return and show the exact result.
+- **Storage read:** prefer Android Storage Access Framework tree grants for selected areas.
+  Where broad shared-storage indexing is an essential, disclosed backup/file-management core
+  function, offer the `MANAGE_EXTERNAL_STORAGE` Settings grant and report its remaining
+  protected paths accurately. All-files access does not unlock app-private data or every
+  protected Android directory.
+- **Storage write/delete:** a separate scope from reading. Default to read-only and
+  phone-to-PC copy. Do not request destructive access unless the owner explicitly enables a
+  controller feature that needs it.
+- **Background execution:** explain battery optimization and network constraints. Use
+  WorkManager for deferrable scans/sync; show pending/deferred status honestly. If a truly
+  continuous operation needs a foreground service, it must display the OS-required ongoing
+  notification and be started within Android's allowed conditions.
+- **Notifications:** request notification permission when needed for visible transfer status,
+  failure alerts or foreground-service notifications.
+- **Device Admin / Device Owner:** optional and only when a named device-policy capability
+  actually requires it. Explain the exact policy actions. Ordinary Device Admin activation
+  requires an explicit user confirmation and is not equivalent to fully managed Device Owner.
+- **Accessibility:** never treat this as a generic automation permission or request it for
+  storage syncing. Only include it where the product has a legitimate accessibility use,
+  explains it transparently, and satisfies the platform's accessibility-service policy.
+- **Automatic updates:** enable the supported self-update path where Android permits it;
+  retain a clear recovery/update path and handle `STATUS_PENDING_USER_ACTION` when the OS
+  requires the owner to approve installation.
+- ADB / Developer Options are development and maintenance paths, not prerequisites for the
+  production node's normal storage bridge.
+
+### No-controller-authority invariant
+
+The node package has no device picker for managing peers, no outbound command composer,
+no node-to-node discovery/control feature and no role switch. Its outbound network client
+may only check in, send the data the owner granted, receive authenticated instructions from
+its enrolled controller, and report execution/results. Tier is bound to its server-side
+enrollment record; a client cannot self-promote.
+
+For Android, use a distinct Node application ID/build flavor from the full Controller app so
+the two can coexist and update independently. Do not convert an installed Controller into a
+Node through an ordinary updater package. Apply the analogous separation to PC Controller
+and PC Node installation/service packages.
+
 ## Product model
 
 Automizer is a multi-device ecosystem. Devices have stable IDs, platform, trust tier,
@@ -80,9 +150,10 @@ Tier 50 is reserved for a future middle tier but is not accepted by the current 
    per-device quotas, integrity verification, safe destination containment and atomic writes.
 6. **Scheduler:** reconnect trigger, daily/weekly schedules, filters, retries and conflict
    policy. Default to copy-only and phone-to-PC.
-7. **Node variants:** PC Node and Android Phone Node, with no general control UI. Keep only
-   enrollment/permission/recovery surfaces required by the owner and OS. The full controller
-   variants remain unchanged as top-tier apps.
+7. **Node variants:** separate PC Node and Android Phone Node packages. Implement the guided
+   first-run setup/enrollment wizard, permission/capability verification, then switch to a
+   static branded launcher and headless workers. No general control UI or impersonation of
+   another app. The full controller variants remain unchanged as top-tier apps.
 8. **Controller peer links:** two-sided invitations/approval and scoped mutual access.
 9. **Later:** middle tiers, group policy, delegated controllers and more advanced two-way sync.
 
@@ -101,6 +172,9 @@ Tier 50 is reserved for a future middle tier but is not accepted by the current 
   silently delete local backup copies.
 - Only devices under the same owner/account trust domain are paired. An online device is
   not automatically trusted merely because it is on the same Wi-Fi.
+- The node's minimal launcher appearance is not a mechanism for hiding its identity or
+  bypassing platform permission/notification requirements. OS-visible permission prompts,
+  admin activation and foreground-service notices remain explicit and truthful.
 
 ## First-layer implementation
 
