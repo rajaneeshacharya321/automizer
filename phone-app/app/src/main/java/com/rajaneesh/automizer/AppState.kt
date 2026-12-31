@@ -48,6 +48,7 @@ sealed interface Page {
     data class WakePage(val message: String, val only: Set<String> = emptySet(), val pickNone: Boolean = false) : Page
     data object ContinueCampaignPage : Page
     data object FindPhonePage : Page
+    data object PowerPage : Page
 }
 
 object AppState {

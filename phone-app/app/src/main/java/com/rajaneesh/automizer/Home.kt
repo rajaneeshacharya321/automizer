@@ -76,6 +76,7 @@ fun HomeScreen() {
                     Outline("New task") { newTask = true }
                     Outline("PC screen") { AppState.go(Section.Screen) }
                     Outline("Find phone") { AppState.push(Page.FindPhonePage) }
+                    Outline("Power & Recovery") { AppState.push(Page.PowerPage) }
                     Outline("Check status") {
                         AppState.change { Api.post("/api/chat", "channel" to AppState.channel, "message" to "/check") }
                         AppState.go(Section.Agents)

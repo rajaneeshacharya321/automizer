@@ -350,6 +350,7 @@ private fun Shell() {
                 is Page.WakePage -> WakeScreen(page)
                 is Page.ContinueCampaignPage -> ContinueCampaignScreen()
                 is Page.FindPhonePage -> FindPhoneScreen()
+                is Page.PowerPage -> PowerScreen()
                 null -> when (AppState.section) {
                     Section.Home -> HomeScreen()
                     Section.Projects -> ProjectsScreen()
