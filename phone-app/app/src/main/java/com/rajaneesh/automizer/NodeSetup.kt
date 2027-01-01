@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -336,34 +339,57 @@ fun NodeRoot() {
 private fun NodeManagedScreen(snapshot: NodeSetupSnapshot) {
     val context = LocalContext.current
     val networkLabel = NodeNetwork.status(context).lastStatus.substringBefore(" · ").ifBlank { "Waiting for connection" }
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    val statusText = if (snapshot.requiredReady) {
+        "Managed and enrolled · $networkLabel"
+    } else {
+        "Management is limited. An Android permission or network enrollment is unavailable."
+    }
+    val statusColor = if (snapshot.requiredReady) Color(0xFF80CBC4) else Color(0xFFFFCC80)
+
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center,
     ) {
-        Text("A", style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.Black)
-        Spacer(Modifier.height(12.dp))
-        Text("AUTOMIZER NODE", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(28.dp))
-        Text("This phone is managed by Automizer.", style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
-        Text("Restricted Node · Tier 0", style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(22.dp))
-        Text(
-            if (snapshot.requiredReady) "Managed and enrolled · $networkLabel"
-            else "Management is limited. An Android permission or network enrollment is no longer available. Contact the device owner.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (snapshot.requiredReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-        )
-        Spacer(Modifier.height(24.dp))
-        Text(
-            "This device has no local control panel. Its background check-ins and scheduled updates continue while Android permits them. Device permissions and uninstall controls remain governed by Android.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                "AUTOMIZER NODE",
+                style = MaterialTheme.typography.titleLarge,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(28.dp))
+            Text(
+                "This phone is managed by Automizer.",
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "RESTRICTED NODE · TIER 0",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color(0xFF9E9E9E),
+            )
+            Spacer(Modifier.height(24.dp))
+            Text(
+                statusText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = statusColor,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(28.dp))
+            Text(
+                "No local control panel is provided. Background check-ins and scheduled updates continue when Android permits them. Android permissions and uninstall controls remain governed by Android.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF9E9E9E),
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 @Composable
