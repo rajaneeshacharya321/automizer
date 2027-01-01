@@ -22,7 +22,7 @@ object NodeDeviceActions {
             .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, ComponentName(context, Admin::class.java))
             .putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Automizer Node can lock this phone only when a Controller has been separately granted device.screen.lock. Unlocking still requires the phone's normal PIN, pattern or password.",
+                "Node can lock this phone only when a Controller has been separately granted device.screen.lock. Unlocking still requires the phone's normal PIN, pattern or password.",
             )
 
     fun lockNow(context: Context): JSONObject {
@@ -70,7 +70,7 @@ object NodeDeviceActions {
                 .put("message", "Android refused to reboot while a phone call is active.")
         } catch (error: SecurityException) {
             JSONObject().put("ok", false).put("status", "needs_device_owner")
-                .put("message", "Android did not recognize Automizer Node as the Device Owner.")
+                .put("message", "Android did not recognize Node as the Device Owner.")
         } catch (error: RuntimeException) {
             JSONObject().put("ok", false).put("status", "temporarily_unavailable")
                 .put("message", "Android could not complete the reboot request.")

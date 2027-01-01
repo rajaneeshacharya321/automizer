@@ -40,7 +40,7 @@ data class NodeShizukuStatus(
         NodeShizukuReadiness.SHIZUKU_STOPPED_AFTER_REBOOT ->
             "Shizuku was previously verified, but the phone has rebooted. Start Shizuku again from its app; Android does not allow Automizer to silently restart its service."
         NodeShizukuReadiness.SHIZUKU_NOT_AUTHORIZED ->
-            "Shizuku is running. Explicitly grant Automizer Node permission in the Shizuku prompt before using the optional bridge."
+            "Shizuku is running. Explicitly grant Node permission in the Shizuku prompt before using the optional bridge."
         NodeShizukuReadiness.READY ->
             if (uid == 0) "Shizuku is authorized with root identity (UID 0)."
             else "Shizuku is authorized with ADB shell identity (UID 2000)."

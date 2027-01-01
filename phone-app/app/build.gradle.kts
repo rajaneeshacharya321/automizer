@@ -25,6 +25,7 @@ android {
         create("node") {
             dimension = "edition"
             applicationId = "com.rajaneesh.automizer.node"
+            manifestPlaceholders["nodeName"] = "Node"   // the Node app's name
             buildConfigField("String", "APP_EDITION", "\"node\"")
         }
     }

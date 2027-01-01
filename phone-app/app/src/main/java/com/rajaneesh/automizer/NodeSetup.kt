@@ -178,7 +178,7 @@ fun NodeRoot() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 26.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("AUTOMIZER NODE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+        Text("NODE", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold)
         Text("Device setup", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("Step ${step + 1} of 6", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -187,7 +187,7 @@ fun NodeRoot() {
 
         when (step) {
             0 -> {
-                NodeSetupCard("A separate, limited-purpose app", "Automizer Node is the bottom-tier device package. It does not contain the Controller dashboard and cannot manage other devices.")
+                NodeSetupCard("A separate, limited-purpose app", "Node is the bottom-tier device package. It does not contain the Controller dashboard and cannot manage other devices.")
                 NodeSetupCard("What this setup does", "Choose exactly which shared folder the Node may read, enable update installation, and review background reliability settings. You approve each Android permission yourself.")
                 NodeSetupCard("What core setup does not require", "Storage enrollment does not require Accessibility, Device Administrator, contacts, microphone, camera, location or broad all-files permission. Screen blackout and remote lock are separate optional features later in setup.")
             }
@@ -215,7 +215,7 @@ fun NodeRoot() {
                 }
             }
             3 -> {
-                NodeSetupCard("Allow Automizer Node to install its own updates", "This is the Android 'Install unknown apps' permission for this package. It is required for the Node's direct APK update path. Android may still require your approval for an individual update on some devices or OS versions.")
+                NodeSetupCard("Allow Node to install its own updates", "This is the Android 'Install unknown apps' permission for this package. It is required for the Node's direct APK update path. Android may still require your approval for an individual update on some devices or OS versions.")
                 NodeStatusRow("Install updates", if (snapshot.canInstallUpdates) "Allowed" else "Required")
                 if (!snapshot.canInstallUpdates) {
                     Primary("Allow app updates", Modifier.fillMaxWidth()) {
@@ -273,7 +273,7 @@ fun NodeRoot() {
                 NodeSetupCard("Optional Shizuku status bridge",
                     "Shizuku lets Automizer verify whether its bridge is running and whether it has ADB-shell or root identity. This optional check does not enable remote shell commands; storage indexing and file export work without it.")
                 NodeSetupCard("Owner-controlled setup",
-                    "On Android 11+, open Shizuku and follow its Wireless debugging pairing and start instructions. Then explicitly authorize Automizer Node. The app cannot silently enable debugging, pair devices or restart Shizuku after a reboot.")
+                    "On Android 11+, open Shizuku and follow its Wireless debugging pairing and start instructions. Then explicitly authorize Node. The app cannot silently enable debugging, pair devices or restart Shizuku after a reboot.")
                 NodeSetupCard("What this check does",
                     "Automizer checks the real Shizuku binder and its permission, then reads the actual privilege UID through the Shizuku API. This does not execute a shell command or enable arbitrary remote shell access.")
                 NodeShizukuPanel()
@@ -361,7 +361,7 @@ private fun NodeManagedScreen(snapshot: NodeSetupSnapshot) {
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
-                "AUTOMIZER NODE",
+                "NODE",
                 style = MaterialTheme.typography.titleLarge,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
@@ -429,7 +429,7 @@ private fun NodeShizukuPanel() {
                 .onFailure { message = "Android could not open Shizuku or its setup page." }
         }
         if (status.readiness == NodeShizukuReadiness.SHIZUKU_NOT_AUTHORIZED) {
-            Primary("Request Automizer Node access", Modifier.fillMaxWidth()) {
+            Primary("Request Node access", Modifier.fillMaxWidth()) {
                 runCatching { NodeShizuku.requestPermission() }
                     .onFailure { message = "Shizuku permission request failed: ${it.message}" }
                 status = NodeShizuku.inspect(context)

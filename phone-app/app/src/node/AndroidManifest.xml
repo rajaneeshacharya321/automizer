@@ -33,7 +33,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <application android:label="Automizer Node" tools:replace="android:label">
+    <application android:label="${nodeName}" android:icon="@mipmap/node_icon" android:roundIcon="@mipmap/node_icon" tools:replace="android:label,android:icon,android:roundIcon">
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -52,7 +52,7 @@
             tools:node="remove" />
         <service
             android:name=".NodeBlackoutService"
-            android:label="Automizer Node temporary screen blackout"
+            android:label="Node temporary screen blackout"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>

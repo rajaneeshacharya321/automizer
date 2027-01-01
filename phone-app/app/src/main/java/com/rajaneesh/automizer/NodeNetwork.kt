@@ -214,7 +214,7 @@ object NodeNetwork {
             }
             if (shouldScan) {
                 val tree = NodeSetupStore.selectedFolder(context)
-                    ?: error("Storage folder permission was revoked; open Automizer Node to repair setup.")
+                    ?: error("Storage folder permission was revoked; open Node to repair setup.")
                 val snapshot = NodeStorageScanner.scan(context, tree)
                 signedRequest(context, "POST", "/api/node/storage/snapshot", snapshot)
                 networkPrefs.edit().putLong("last_scan_at", System.currentTimeMillis()).apply()

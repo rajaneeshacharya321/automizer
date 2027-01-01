@@ -60,7 +60,7 @@ class NodeBlackoutService : AccessibilityService() {
                 isFocusable = true
             }
             val message = TextView(this).apply {
-                text = "AUTOMIZER NODE\n\nScreen blackout active\nTap anywhere to restore the display"
+                text = "NODE\n\nScreen blackout active\nTap anywhere to restore the display"
                 setTextColor(Color.WHITE)
                 textSize = 18f
                 typeface = Typeface.DEFAULT_BOLD
@@ -135,7 +135,7 @@ class NodeBlackoutService : AccessibilityService() {
         fun start(seconds: Int): JSONObject {
             val service = current ?: return JSONObject().put("ok", false)
                 .put("status", "needs_owner_setup")
-                .put("message", "The owner must enable Automizer Node's optional Accessibility service.")
+                .put("message", "The owner must enable Node's optional Accessibility service.")
             return service.showBlackout(seconds)
         }
 
