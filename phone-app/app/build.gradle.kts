@@ -8,6 +8,8 @@ plugins {
 val keys = File(System.getProperty("user.home"), ".automizer")     // signing key, outside the project
 val revision = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
     .standardOutput.asText.get().trim().toInt()                    // version goes up with every commit
+val versionOffset = providers.gradleProperty("versionOffset").orNull?.toIntOrNull() ?: 1
+val appVersion = revision + versionOffset
 
 android {
     namespace = "com.rajaneesh.automizer"
@@ -31,8 +33,8 @@ android {
         applicationId = "com.rajaneesh.automizer"
         minSdk = 26
         targetSdk = 36
-        versionCode = revision
-        versionName = "1.$revision"
+        versionCode = appVersion
+        versionName = "1.$appVersion"
     }
 
     signingConfigs {

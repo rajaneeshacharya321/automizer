@@ -110,7 +110,7 @@ object NodeSetupStore {
 @Composable
 fun NodeRoot() {
     val context = LocalContext.current
-    var complete by remember { mutableStateOf(NodeSetupStore.isComplete(context) && NodeSetupStore.snapshot(context).requiredReady) }
+    var complete by remember { mutableStateOf(NodeSetupStore.isComplete(context)) }
     var step by remember { mutableStateOf(0) }
     var refresh by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -126,7 +126,6 @@ fun NodeRoot() {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refresh++
-                if (!NodeSetupStore.snapshot(context).requiredReady) complete = false
             }
         }
         lifecycle.lifecycle.addObserver(observer)
@@ -167,12 +166,8 @@ fun NodeRoot() {
     }
 
     if (complete) {
-        NodeSplash(
-            snapshot = snapshot,
-            updateStatus = Updater.status,
-            onRepair = { step = 0; complete = false },
-            onUpdate = { scope.launch { Updater.check(context, manual = true); refresh++ } },
-        )
+        NodeManagedScreen(snapshot = snapshot)
+
         return
     }
 
@@ -338,75 +333,39 @@ fun NodeRoot() {
 }
 
 @Composable
-private fun NodeSplash(
-    snapshot: NodeSetupSnapshot,
-    updateStatus: String?,
-    onRepair: () -> Unit,
-    onUpdate: () -> Unit,
-) {
+private fun NodeManagedScreen(snapshot: NodeSetupSnapshot) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var checkInBusy by remember { mutableStateOf(false) }
-    var checkInMessage by remember { mutableStateOf<String?>(null) }
-    val networkStatus = NodeNetwork.status(context)
-    val networkLabel = networkStatus.lastStatus.substringBefore(" · ")
-    val networkDetail = networkStatus.lastStatus.substringAfter(" · ", "")
+    val networkLabel = NodeNetwork.status(context).lastStatus.substringBefore(" · ").ifBlank { "Waiting for connection" }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
+        Modifier.fillMaxSize().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top,
+        verticalArrangement = Arrangement.Center,
     ) {
         Text("A", style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Black)
-        Text("AUTOMIZER NODE", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text("Bottom-tier device package", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(26.dp))
-        NodeStatusRow("Local setup", if (snapshot.requiredReady) "Ready" else "Repair needed")
-        NodeStatusRow("Storage read grant", if (snapshot.storageRead) "Ready" else "Missing")
-        NodeStatusRow("Network Server enrollment", if (snapshot.serverEnrolled) "Enrolled" else "Missing")
-        NodeStatusRow("Automatic update schedule", if (snapshot.updateJobScheduled) "Scheduled" else "Not scheduled")
-        NodeStatusRow("Background check-in", if (snapshot.syncJobScheduled) "Scheduled" else "Not scheduled")
-        NodeStatusRow("Install permission", if (snapshot.canInstallUpdates) "Allowed" else "Missing")
-        NodeStatusRow("Network service", networkLabel)
-        if (networkDetail.isNotBlank()) {
-            Text(networkDetail, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Text(NodeNetwork.serverUrl(LocalContext.current), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        NodeShizukuPanel()
-        NodeDeviceLockPanel()
-        NodeBlackoutPermissionPanel()
-        updateStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        checkInMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        Spacer(Modifier.height(26.dp))
-        Primary(
-            if (checkInBusy) "Checking in…" else "Check in & refresh storage index",
-            Modifier.fillMaxWidth(),
-            enabled = !checkInBusy && NodeNetwork.isEnrolled(context),
-        ) {
-            scope.launch {
-                checkInBusy = true
-                checkInMessage = "Sending authenticated check-in and refreshing the metadata index…"
-                try {
-                    NodeNetwork.sync(context, forceScan = true)
-                    checkInMessage = "Connected. Storage metadata index refreshed."
-                } catch (error: Exception) {
-                    checkInMessage = "Check-in failed; background retry remains scheduled: ${error.message ?: error.javaClass.simpleName}"
-                } finally {
-                    checkInBusy = false
-                }
-            }
-        }
-        Outline("Check for updates", Modifier.fillMaxWidth(), onClick = onUpdate)
-        TextButton(onClick = onRepair) { Text("Setup and permission repair") }
         Spacer(Modifier.height(12.dp))
-        Text("The Node checks in to its Network Server and publishes a read-only storage index. File export requires a Controller's storage.read grant. Remote screen/device control remains a separate capability.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("AUTOMIZER NODE", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(28.dp))
+        Text("This phone is managed by Automizer.", style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        Text("Restricted Node · Tier 0", style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(22.dp))
+        Text(
+            if (snapshot.requiredReady) "Managed and enrolled · $networkLabel"
+            else "Management is limited. An Android permission or network enrollment is no longer available. Contact the device owner.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (snapshot.requiredReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        )
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "This device has no local control panel. Its background check-ins and scheduled updates continue while Android permits them. Device permissions and uninstall controls remain governed by Android.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
-
 @Composable
 private fun NodeShizukuPanel() {
     val context = LocalContext.current

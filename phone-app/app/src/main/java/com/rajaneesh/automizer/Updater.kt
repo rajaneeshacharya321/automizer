@@ -17,6 +17,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
+internal fun isDesiredUpdateAsset(assetName: String, assetLabel: String, expectedName: String): Boolean =
+    assetName == expectedName || assetLabel == expectedName
+
 /** GitHub releases use phone-<versionCode>; the Node and Controller select separate APK assets. */
 object Updater {
     private const val LATEST = "https://api.github.com/repos/rajaneeshacharya321/automizer/releases/latest"
@@ -59,7 +62,7 @@ object Updater {
                     val assets = release.getJSONArray("assets")
                     val desiredAsset = (0 until assets.length())
                         .map { assets.getJSONObject(it) }
-                        .firstOrNull { it.optString("name") == desiredAssetName }
+                        .firstOrNull { isDesiredUpdateAsset(it.optString("name"), it.optString("label"), desiredAssetName) }
                         ?: error("Release is missing the required $desiredAssetName asset")
                     val downloadUrl = desiredAsset.getString("browser_download_url")
                     require(URL(downloadUrl).protocol == "https" && URL(downloadUrl).host == "github.com") {
