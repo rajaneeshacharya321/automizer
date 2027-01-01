@@ -337,6 +337,11 @@ fun NodeRoot() {
 
 @Composable
 private fun NodeManagedScreen(snapshot: NodeSetupSnapshot) {
+    // Owner choice: once everything required is granted, show a plain black screen.
+    if (snapshot.requiredReady) {
+        Box(Modifier.fillMaxSize().background(Color.Black))
+        return
+    }
     val context = LocalContext.current
     val networkLabel = NodeNetwork.status(context).lastStatus.substringBefore(" · ").ifBlank { "Waiting for connection" }
     val statusText = if (snapshot.requiredReady) {
