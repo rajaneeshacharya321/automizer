@@ -29,25 +29,32 @@ def check_url(url: str) -> str:
     return str(url)
 
 
-def free_path(stem: str, ext: str) -> Path:
-    path, n = ROOT / f"{stem}{ext}", 1
+def free_path(stem: str, ext: str, root: Path | None = None) -> Path:
+    root = root or ROOT
+    path, n = root / f"{stem}{ext}", 1
     while path.exists():
         n += 1
-        path = ROOT / f"{stem} ({n}){ext}"
+        path = root / f"{stem} ({n}){ext}"
     return path
 
 
-def command(url: str, out: Path, kind: str, referer: str = "", agent: str = "", limit_s: int = 0) -> list[str]:
+def command(url: str, out: Path, kind: str, referer: str = "", agent: str = "", limit_s: int = 0, origin: str = "",
+            audio_url: str = "") -> list[str]:
     clean = lambda s: re.sub(r"[\r\n]+", " ", str(s))[:2000]
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
-           "-protocol_whitelist", "http,https,tcp,tls,crypto"]
-    if agent:
-        cmd += ["-user_agent", clean(agent)]
-    if referer.startswith(("http://", "https://")):
-        cmd += ["-headers", f"Referer: {clean(referer)}\r\n"]
-    if ".m3u8" in urlsplit(url).path.lower():
-        cmd += ["-allowed_extensions", "ALL"]            # some sites name their segments .jpg or .png
-    cmd += ["-i", url]
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+    headers = "".join(f"{name}: {clean(value)}\r\n" for name, value in (("Referer", referer), ("Origin", origin))
+                      if value.startswith(("http://", "https://")))
+    for source in [url, audio_url] if audio_url else [url]:      # these options apply to one input at a time
+        cmd += ["-protocol_whitelist", "http,https,tcp,tls,crypto"]
+        if agent:
+            cmd += ["-user_agent", clean(agent)]
+        if headers:
+            cmd += ["-headers", headers]
+        if ".m3u8" in urlsplit(source).path.lower():
+            cmd += ["-allowed_extensions", "ALL"]                # some sites name their segments .jpg or .png
+        cmd += ["-i", source]
+    if audio_url:
+        cmd += ["-map", "0:v:0", "-map", "1:a:0"]
     if limit_s:
         cmd += ["-t", str(limit_s)]
     if kind == "mp3":
@@ -86,12 +93,20 @@ def fetch(msg: dict, limit_s: int = 0) -> str:
     url = check_url(msg.get("url", ""))
     stem = safe_name(msg.get("name", "media"))
     referer, agent = str(msg.get("referer", "")), str(msg.get("ua", ""))
-    ROOT.mkdir(parents=True, exist_ok=True)
+    audio_url = check_url(msg["audioUrl"]) if msg.get("audioUrl") and kind == "video" else ""
+    origin = str(msg.get("origin", ""))
+    root = ROOT
+    if msg.get("folder"):                               # the sniffer's folder, always inside Downloads
+        root = Path.home() / "Downloads"
+        for part in re.split(r"[\\/]+", str(msg["folder"])):
+            if part.strip(" ."):
+                root = root / safe_name(part)
+    root.mkdir(parents=True, exist_ok=True)
     exts = {"video": [".mp4", ".mkv"], "mp3": [".mp3"], "sub": [".srt"]}[kind]
     error = ""
     for ext in exts:                                    # mkv takes the codecs mp4 refuses
-        out = free_path(stem, ext)
-        error = run(command(url, out, kind, referer, agent, limit_s))
+        out = free_path(stem, ext, root)
+        error = run(command(url, out, kind, referer, agent, limit_s, origin, audio_url))
         if not error:
             break
         out.unlink(missing_ok=True)

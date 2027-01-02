@@ -1,0 +1,56 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><link rel="stylesheet" href="popup.css"></head>
+<body>
+  <header>
+    <h1 id="title">Automizer</h1>
+    <div class="opts">
+      <label>Video as
+        <select id="container" title="TS always works and plays in VLC. MP4 is fragmented/experimental.">
+          <option value="ts">TS (safest)</option>
+          <option value="mp4">MP4 (experimental)</option>
+        </select>
+      </label>
+      <label>Folder <input id="folder" placeholder="Media" size="12" title="Inside Downloads. Keep video and subtitles in the same folder so VLC pairs them."></label>
+    </div>
+    <div class="opts subs-only">
+      <label>Subtitles
+        <select id="fmt"><option value="original">Original</option><option value="srt">Convert to SRT</option><option value="vtt">Convert to VTT</option></select>
+      </label>
+      <label>Languages <input id="sublangs" placeholder="e.g. en, es (blank = all)" size="18" title="Only these subtitle languages are saved with Download + subs / Download all subs"></label>
+      <label><input type="checkbox" id="strip"> Remove bold/italic</label>
+      <label title="Off: every download goes straight into the folder above, no dialog. On: you pick a place for the first file; that place becomes the new folder for later downloads (if it is inside your Downloads folder)."><input type="checkbox" id="saveas"> Ask where to save</label>
+    </div>
+    <div id="loc" class="meta"></div>
+  </header>
+  <nav class="tabs">
+    <button id="tab-video" class="tab on">Videos</button>
+    <button id="tab-sub" class="tab subs-only">Subtitles</button>
+    <button id="tab-all" class="tab" title="Download the videos found in all your open tabs, one after another, into the folder above">All tabs</button>
+    <button id="tab-req" class="tab" title="Everything the page loaded. Use this if a stream wasn't detected.">Requests</button>
+  </nav>
+  <div id="reqbar" hidden><input id="reqfilter" placeholder="Filter requests (e.g. m3u8, mp4, playlist, master)..." style="width:100%"></div>
+  <div id="allbar" hidden>
+    <div class="bar">
+      <label>Tabs <select id="scope"><option value="window">This window</option><option value="all">All windows</option></select></label>
+      <label>Get <select id="bmode"><option value="video">Videos</option><option value="videosubs">Videos + subtitles</option><option value="mp3">MP3 only</option></select></label>
+      <button id="allsel" title="Tick or untick every tab">Select all / none</button>
+    </div>
+    <button id="allgo" class="primary wide" disabled>Download</button>
+    <div id="batchbox" class="item" hidden></div>
+  </div>
+  <main id="list"></main>
+  <div id="status" role="status"></div>
+  <footer>
+    <button id="grab" class="subs-only" title="Read subtitle cues directly from the video player's memory">Grab from player</button>
+    <button id="allsubs" class="subs-only">Download all subs</button>
+    <button id="clear">Clear</button>
+  </footer>
+  <section class="meta">
+    <label><input id="handsOn" type="checkbox"> Let agents use this browser <span id="state"></span></label>
+    <label><input id="cookies" type="checkbox"> Cookie access (agents can read and change logins)</label>
+  </section>
+  <script src="popup.js"></script>
+  <script src="hands.js"></script>
+</body>
+</html>
