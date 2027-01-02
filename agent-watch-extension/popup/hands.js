@@ -10,4 +10,10 @@
   for (const id of ["handsOn", "cookies"]) box(id).onchange = () => chrome.storage.local.set({ [id]: box(id).checked });
   chrome.storage.onChanged.addListener((changes, area) => area === "local" && show());
   show();
+  // No answer from the tab means the sniffer's scripts are not in it; the recorder only works if they load with the page.
+  chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+    if (!/^https?:/.test(tab?.url || "")) return;
+    chrome.tabs.sendMessage(tab.id, { type: "ping" }, { frameId: 0 }).catch(() => { box("stale").hidden = false; });
+    box("reload").onclick = () => chrome.tabs.reload(tab.id).then(() => window.close());
+  });
 })();

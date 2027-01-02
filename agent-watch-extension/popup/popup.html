@@ -23,6 +23,7 @@
     </div>
     <div id="loc" class="meta"></div>
   </header>
+  <div id="stale" class="meta" hidden style="padding:8px 12px">This tab was opened before the extension loaded, so nothing on it can be recorded. <button id="reload">Reload tab</button></div>
   <nav class="tabs">
     <button id="tab-video" class="tab on">Videos</button>
     <button id="tab-sub" class="tab subs-only">Subtitles</button>
@@ -46,7 +47,7 @@
     <button id="allsubs" class="subs-only">Download all subs</button>
     <button id="clear">Clear</button>
   </footer>
-  <section class="meta">
+  <section class="meta" style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:8px 12px">
     <label><input id="handsOn" type="checkbox"> Let agents use this browser <span id="state"></span></label>
     <label><input id="cookies" type="checkbox"> Cookie access (agents can read and change logins)</label>
   </section>
