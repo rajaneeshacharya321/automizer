@@ -1,3 +1,5 @@
+// Agent control lives in hands.js (the tests run this file alone, without importScripts).
+if (typeof importScripts === "function") importScripts("hands.js");
 // Passes reports from the chat tabs to Automizer (local websocket only).
 let ws = null, ready = false, connecting = false;
 const latest = new Map();   // tab id -> last report, re-sent after a reconnect
@@ -63,7 +65,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 });
 // Tabs already open when the extension loads or reloads have no working copy of the scripts: give them one.
 chrome.runtime.onInstalled.addListener(async () => {
-  for (const tab of await chrome.tabs.query({ url: chrome.runtime.getManifest().host_permissions })) {
+  for (const tab of await chrome.tabs.query({ url: chrome.runtime.getManifest().content_scripts[0].matches })) {
     for (const s of chrome.runtime.getManifest().content_scripts)
       chrome.scripting.executeScript({ target: { tabId: tab.id }, files: s.js, world: s.world || "ISOLATED" }).catch(() => {});
   }

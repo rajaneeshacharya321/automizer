@@ -67,7 +67,7 @@ function makeHarness({ deferIdentity = false, failFirstFetch = false, failFirstI
         version: "0.3.14",
         host_permissions: ["https://claude.ai/*", "https://chatgpt.com/*"],
         content_scripts: [
-          { js: ["reset_hook.js"], world: "MAIN" },
+          { matches: ["https://claude.ai/*", "https://chatgpt.com/*"], js: ["reset_hook.js"], world: "MAIN" },
           { js: ["content.js"] },
         ],
       }),
