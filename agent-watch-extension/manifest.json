@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Automizer",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Automizer: chat status, media downloads with audio and subtitles, and agent control of this browser when you switch it on.",
   "permissions": [
     "alarms",
@@ -58,7 +58,8 @@
         "https://chatgpt.com/*"
       ],
       "js": [
-        "content.js"
+        "content.js",
+        "popups.js"
       ],
       "run_at": "document_idle"
     },
