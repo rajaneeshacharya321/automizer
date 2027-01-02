@@ -19,7 +19,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import input_lock
+from . import input_lock, media
 from .limit_switch import provider_key
 from .agents import parse_reset_time
 from .scout import HELLO_TIMEOUT_S, ScoutHub
@@ -794,6 +794,7 @@ class WatchHub(ScoutHub):
 
     def __init__(self, cfg, audit, agents=None):
         self.cfg, self.audit, self.agents = cfg, audit, agents
+        self.downloads: set = set()
         self.store = Store(Path(cfg.data_dir) / "watch.json")
         fixed = Path(cfg.data_dir) / "watch_token.txt"      # optional owner-chosen code (watch_install --token)
         self.token = (fixed.read_text(encoding="utf-8-sig").strip() if fixed.is_file() else "") or secrets.token_urlsafe(24)      # new at every start; the extension re-reads it
@@ -865,6 +866,12 @@ class WatchHub(ScoutHub):
                     now = version
                 if now != version:
                     await sock.send_text(json.dumps({"type": "version", "version": now}))
+            if isinstance(m, dict) and m.get("type") == "download":
+                send = lambda reply: sock.send_text(json.dumps(reply))
+                await send({"type": "download_started", "id": m.get("id")})
+                task = asyncio.create_task(media.handle(m, send))
+                self.downloads.add(task)                    # keeps the task alive until it ends
+                task.add_done_callback(self.downloads.discard)
             if isinstance(m, dict) and m.get("type") == "report":
                 self.report(m)
             elif isinstance(m, dict) and m.get("type") == "remove":

@@ -1,7 +1,19 @@
 <!doctype html>
 <meta charset="utf-8">
-<style>body{width:270px;font:13px "Segoe UI",sans-serif;margin:12px}label{display:block;margin:10px 0}small{color:#777}</style>
-<b>Automizer</b> <span id="state"></span>
+<style>
+body{width:340px;font:13px "Segoe UI",sans-serif;margin:12px;color:#1d1d22;background:#fff}
+header{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600}header span{font-size:12px;font-weight:400;color:#777}
+h4{margin:14px 0 6px}label{display:block;margin:8px 0}small{color:#777}
+.row{display:flex;gap:6px;align-items:center;margin:4px 0}.row div{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button{border:0;border-radius:6px;padding:5px 9px;background:#6c55f0;color:#fff;cursor:pointer}
+@media (prefers-color-scheme:dark){body{color:#eee;background:#1e1e22}}
+</style>
+<header><img src="icons/48.png" width="24" height="24" alt="">Automizer <span id="state"></span></header>
+<h4>Media on this tab</h4>
+<div id="media"></div>
+<div class="row"><div><small>Every tab's main video:</small></div><button data-all="video">Videos</button><button data-all="mp3">MP3s</button></div>
+<div id="jobs"></div>
+<h4>Agent control</h4>
 <label><input id="handsOn" type="checkbox"> Let agents use this browser</label>
 <label><input id="cookies" type="checkbox"> Cookie access (agents can read and change logins)</label>
 <small>Only one profile can be controlled at a time. Chat status reporting is always on.</small>

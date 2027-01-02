@@ -1,5 +1,5 @@
 // Agent control lives in hands.js (the tests run this file alone, without importScripts).
-if (typeof importScripts === "function") importScripts("hands.js");
+if (typeof importScripts === "function") importScripts("hands.js", "sniffer.js");
 // Passes reports from the chat tabs to Automizer (local websocket only).
 let ws = null, ready = false, connecting = false;
 const latest = new Map();   // tab id -> last report, re-sent after a reconnect
